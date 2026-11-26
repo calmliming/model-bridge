@@ -345,14 +345,14 @@ export async function setAccountStatus(id: string, status: 'active' | 'disabled'
  *  - `1`–`100` sets this account's own threshold.
  */
 export async function setAccountAutopause(id: string, percent: number | null): Promise<void> {
-  const [row] = await db.select({ metadata: accounts.metadata }).from(accounts).where(eq(accounts.id, id))
-  const metadata = metadataObject(row?.metadata)
   if (percent == null) {
-    delete metadata.autopausePercent
-  } else {
-    metadata.autopausePercent = Math.max(0, Math.min(100, Math.trunc(percent)))
+    await db.update(accounts)
+      .set({ metadata: sql`COALESCE(${accounts.metadata}, '{}'::jsonb) - 'autopausePercent'` })
+      .where(eq(accounts.id, id))
+    return
   }
-  await db.update(accounts).set({ metadata }).where(eq(accounts.id, id))
+  const normalized = Math.max(0, Math.min(100, Math.trunc(percent)))
+  await updateAccountMetadata(id, { autopausePercent: normalized })
 }
 
 /** Sets a per-account in-flight request cap. Null clears the cap. */
@@ -389,7 +389,7 @@ async function persistTokens(store: AccountStore, id: string, tokens: TokenSet):
   await store.update(accounts)
     .set({
       oauthAccessToken: encrypt(tokens.accessToken),
-      oauthRefreshToken: encrypt(tokens.refreshToken),
+      ...(tokens.refreshToken ? { oauthRefreshToken: encrypt(tokens.refreshToken) } : {}),
       tokenExpiresAt: tokens.expiresAt,
     })
     .where(eq(accounts.id, id))
@@ -445,7 +445,10 @@ async function refreshLockedAccountToken(id: string, onlyIfExpiring: boolean): P
     // refreshes cannot exhaust the pool while the holder needs another slot.
     const [account] = await store.select().from(accounts).where(eq(accounts.id, id)).for('update')
     if (!account?.oauthRefreshToken) throw new Error('account has no refresh token')
-    const refreshedWhileWaiting = before && account.oauthAccessToken !== before.oauthAccessToken
+    const refreshedWhileWaiting =
+      before &&
+      (account.oauthAccessToken !== before.oauthAccessToken ||
+        account.oauthRefreshToken !== before.oauthRefreshToken)
     const stillFresh = !account.tokenExpiresAt || account.tokenExpiresAt >= Date.now() + REFRESH_AHEAD_MS
     if (account.oauthAccessToken && (refreshedWhileWaiting || (onlyIfExpiring && stillFresh))) {
       return { token: decryptAccountSecret(account.oauthAccessToken) }
@@ -481,4 +484,22 @@ export async function ensureFreshToken(account: {
   }
   if (!account.oauthAccessToken) throw new Error('account has no access token')
   return decryptAccountSecret(account.oauthAccessToken)
+}
+
+/**
+ * Reloads an OAuth account after an unexpected 401 to check whether a
+ * background refresh or another replica already rotated its access token.
+ * Never triggers a new refresh: an unchanged token retains normal 401 policy.
+ */
+export async function reloadRotatedAccessToken(
+  id: string,
+  rejectedToken: string,
+): Promise<string | null> {
+  if (!rejectedToken) return null
+  const latest = await getAccount(id)
+  if (!latest || latest.status === 'disabled' || !latest.oauthRefreshToken || !latest.oauthAccessToken) {
+    return null
+  }
+  const token = decryptAccountSecret(latest.oauthAccessToken)
+  return token && token !== rejectedToken ? token : null
 }

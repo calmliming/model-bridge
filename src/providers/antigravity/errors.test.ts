@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { antigravityClientError, sanitizeAntigravityErrorText, sanitizeAntigravityResponse } from './errors'
+import { antigravityClientError, sanitizeAntigravityErrorText, sanitizeAntigravityResponse, sanitizeAntigravitySseBlock } from './errors'
 
 describe('Antigravity client error sanitization', () => {
   it('redacts account identities and credentials while keeping useful error text', () => {
@@ -43,5 +43,11 @@ describe('Antigravity client error sanitization', () => {
       thoughtSignature: 'signature', functionCall: { name: 'lookup', args: { project: 'public-docs' } } }] }, finishReason: 'STOP' }],
     usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 2 } }
     expect(sanitizeAntigravityResponse({ response })).toBe(response)
+  })
+
+  it('preserves bare and heartbeat SSE comment frames while stripping arbitrary metadata comments', () => {
+    expect(sanitizeAntigravitySseBlock(':')).toBe(':')
+    expect(sanitizeAntigravitySseBlock(': keepalive')).toBe(': keepalive')
+    expect(sanitizeAntigravitySseBlock(': private-project-42')).toBe('')
   })
 })

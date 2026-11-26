@@ -245,7 +245,17 @@ export function chatCompletionsToResponses(request: Record<string, unknown>): Re
 
     if (role === 'system' || role === 'developer') {
       if (!text) continue
-      instructions.push(text)
+      // Leading system/developer turns become top-level instructions; mid-conversation
+      // system turns keep their chronological position as developer items in input.
+      if (input.length === 0) {
+        instructions.push(text)
+      } else {
+        input.push({
+          type: 'message',
+          role: 'developer',
+          content: [{ type: 'input_text', text }],
+        })
+      }
       continue
     }
 
@@ -308,6 +318,28 @@ export function chatCompletionsToResponses(request: Record<string, unknown>): Re
   }
   if (typeof body.user === 'string' && body.user) out.user = body.user
   if (typeof body.user_id === 'string' && body.user_id) out.user = body.user_id
+  if (body.response_format && typeof body.response_format === 'object' && !Array.isArray(body.response_format)) {
+    const rf = body.response_format as Record<string, unknown>
+    let format: Record<string, unknown> | null = null
+    if (rf.type === 'text' || rf.type === 'json_object') {
+      format = { type: rf.type }
+    } else if (rf.type === 'json_schema' && rf.json_schema && typeof rf.json_schema === 'object' && !Array.isArray(rf.json_schema)) {
+      const schema = rf.json_schema as Record<string, unknown>
+      // Chat Completions defaults strict to false while Responses defaults to true;
+      // make the default explicit so schemas without strict aren't rejected upstream.
+      format = {
+        ...schema,
+        type: 'json_schema',
+        strict: typeof schema.strict === 'boolean' ? schema.strict : false,
+      }
+    }
+    if (format) {
+      const existingText = out.text && typeof out.text === 'object' && !Array.isArray(out.text)
+        ? out.text as Record<string, unknown>
+        : {}
+      out.text = { ...existingText, format }
+    }
+  }
   if (Array.isArray(body.tools)) {
     const tools = (body.tools as ChatTool[]).map(convertTool).filter((tool) => tool !== null)
     if (tools.length) out.tools = tools
@@ -326,6 +358,11 @@ function usageDataFromResponses(usage: ResponsesUsage | undefined): UsageData {
     undefined,
     cacheWrites,
   )
+  const cacheCreation = d?.cache_creation ?? usage?.cache_creation
+  if (cacheCreation !== undefined && parsed.cacheCreateTokens === cacheWrites) {
+    const tokens1h = parseCacheWrite1hTokens(parsed.cacheCreateTokens, cacheCreation)
+    if (tokens1h !== undefined) parsed.cacheCreate1hTokens = tokens1h
+  }
   return applyCacheWriteDetails(parsed, cacheWrites, d)
 }
 
@@ -333,12 +370,20 @@ function chatUsageFromResponses(usage: ResponsesUsage | undefined): ChatUsage | 
   if (!usage) return undefined
   const prompt = usage.input_tokens ?? 0
   const completion = usage.output_tokens ?? 0
-  const cached = usage.input_tokens_details?.cached_tokens ?? usage.cached_tokens ?? usage.prompt_cache_hit_tokens ?? 0
+  const d = usage.input_tokens_details
+  const cached = d?.cached_tokens ?? usage.cached_tokens ?? usage.prompt_cache_hit_tokens ?? 0
+  const cacheWrites = reportedCacheWrites(usage, d)
+  const details: ChatUsage['prompt_tokens_details'] = {}
+  if (cached > 0) details.cached_tokens = cached
+  if (typeof cacheWrites === 'number' && cacheWrites > 0) details.cache_write_tokens = cacheWrites
+  if (d?.cache_write_tokens_details) details.cache_write_tokens_details = d.cache_write_tokens_details
+  const cacheCreation = d?.cache_creation ?? usage.cache_creation
+  if (cacheCreation) details.cache_creation = cacheCreation
   return {
     prompt_tokens: prompt,
     completion_tokens: completion,
     total_tokens: prompt + completion,
-    ...(cached > 0 ? { prompt_tokens_details: { cached_tokens: cached } } : {}),
+    ...(Object.keys(details).length ? { prompt_tokens_details: details } : {}),
   }
 }
 
@@ -664,11 +709,16 @@ export function responsesSseToChatCompletion(
   let content = ''
   let refusal = ''
   let output: ResponsesOutputItem[] | undefined
+  const doneItems = new Map<number, ResponsesOutputItem>()
+  let nextDoneFallbackIndex = 0
   let rawUsage: ResponsesUsage | undefined
   let failure: { code: string; message: string; httpStatus?: number } | undefined
   let incompleteFinish: 'length' | 'content_filter' | null = null
   let serviceTier: string | undefined
   const calls = createFunctionCallTracker()
+
+  const rebuiltDoneOutput = (): ResponsesOutputItem[] =>
+    [...doneItems.entries()].sort(([a], [b]) => a - b).map(([, item]) => item)
 
   for (const event of parseResponsesSseEvents(text)) {
     calls.feed(event)
@@ -683,11 +733,20 @@ export function responsesSseToChatCompletion(
     if (e.type === 'response.refusal.delta' && typeof e.delta === 'string') {
       refusal += e.delta
     }
+    if (e.type === 'response.output_item.done' && e.item) {
+      const idx = typeof e.output_index === 'number' && Number.isInteger(e.output_index)
+        ? e.output_index
+        : nextDoneFallbackIndex++
+      doneItems.set(idx, e.item)
+    }
     if (e.type === 'response.completed' && e.response) {
       rawUsage = e.response.usage
-      output = e.response.output
-      if (!content) content = textFromOutputItems(e.response.output)
-      if (!refusal) refusal = refusalFromOutputItems(e.response.output)
+      const effectiveOutput = Array.isArray(e.response.output) && e.response.output.length > 0
+        ? e.response.output
+        : rebuiltDoneOutput()
+      output = effectiveOutput
+      if (!content) content = textFromOutputItems(effectiveOutput)
+      if (!refusal) refusal = refusalFromOutputItems(effectiveOutput)
     }
     // A mid-stream terminal failure (upstream sent 200 then failed/incomplete).
     // Capture it so we don't return an empty, successful-looking completion.
@@ -696,9 +755,12 @@ export function responsesSseToChatCompletion(
       if (e.type === 'response.incomplete') {
         // Truncation with usable content isn't an error: it becomes a normal
         // completion whose finish_reason says why it stopped (length / filter).
-        if (!output && e.response?.output) output = e.response.output
-        if (!content) content = textFromOutputItems(e.response?.output)
-        if (!refusal) refusal = refusalFromOutputItems(e.response?.output)
+        const effectiveOutput = Array.isArray(e.response?.output) && e.response.output.length > 0
+          ? e.response.output
+          : rebuiltDoneOutput()
+        if (!output && effectiveOutput.length > 0) output = effectiveOutput
+        if (!content) content = textFromOutputItems(effectiveOutput)
+        if (!refusal) refusal = refusalFromOutputItems(effectiveOutput)
         incompleteFinish = finishReasonFromIncomplete(e.response?.incomplete_details?.reason)
       }
       const err = e.response?.error ?? e.error ?? (e as ResponsesStreamEvent['error'])

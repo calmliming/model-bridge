@@ -69,4 +69,46 @@ describe('Responses function argument reconciliation', () => {
     })).toMatchObject({ reasoning: { effort: 'none' }, service_tier: 'ultrafast',
       prompt_cache_key: 'session-1', prompt_cache_options: { ttl: '30m' } })
   })
+
+  it('rebuilds buffered message text and refusal from output_item.done when completed.output is empty', () => {
+    const text = [
+      {
+        type: 'response.output_item.done',
+        output_index: 1,
+        item: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'world' }] },
+      },
+      {
+        type: 'response.output_item.done',
+        output_index: 0,
+        item: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'hello ' }] },
+      },
+      {
+        type: 'response.completed',
+        response: { id: 'resp_done', model: 'gpt-6.2-sol', output: [], usage: { input_tokens: 5, output_tokens: 2 } },
+      },
+    ].map(event => `data: ${JSON.stringify(event)}\n\n`).join('')
+
+    const result = responsesSseToChatCompletion(text, 'gpt-6.2-sol')
+    expect(result.body).toMatchObject({
+      choices: [{ message: { role: 'assistant', content: 'hello world' }, finish_reason: 'stop' }],
+    })
+  })
+
+  it('ignores xAI server-side search custom_tool_call items (xs_/as_) in tool tracking', () => {
+    const events = [
+      { type: 'response.output_item.added', output_index: 0, item: { type: 'custom_tool_call', id: 'ctc_1', call_id: 'xs_search_1', name: 'x_search', input: '{"q":"ai"}' } },
+      { type: 'response.output_item.added', output_index: 1, item: { type: 'custom_tool_call', id: 'ctc_2', call_id: 'as_doc_1', name: 'attachment_search', input: '{}' } },
+      { type: 'response.output_text.delta', delta: 'Summary.' },
+      { type: 'response.completed', response: { output: [
+        { type: 'custom_tool_call', id: 'ctc_1', call_id: 'xs_search_1', name: 'x_search' },
+        { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Summary.' }] },
+      ] } },
+    ]
+    expect(toolArguments(events)).toBe('')
+    const buffered = responsesSseToChatCompletion(events.map(e => `data: ${JSON.stringify(e)}\n\n`).join(''), 'grok-4.6')
+    expect(buffered.body).toMatchObject({
+      choices: [{ message: { role: 'assistant', content: 'Summary.' }, finish_reason: 'stop' }],
+    })
+    expect((buffered.body.choices as any)[0].message.tool_calls).toBeUndefined()
+  })
 })

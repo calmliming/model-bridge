@@ -18,11 +18,19 @@ export async function registerDashboardRoutes(app: FastifyInstance, webDist: str
     // The same URL serves HTML navigation and authenticated JSON API requests.
     reply.header('Vary', 'Accept')
     if (request.headers.accept?.includes('text/html')) {
+      reply.header('Cache-Control', 'no-store')
       return reply.sendFile('index.html')
     }
   })
 
-  await app.register(fastifyStatic, { root: webDist })
+  await app.register(fastifyStatic, {
+    root: webDist,
+    setHeaders(res, filePath) {
+      if (filePath.endsWith('/index.html') || filePath.endsWith('\\index.html')) {
+        res.header('Cache-Control', 'no-store')
+      }
+    },
+  })
   app.setNotFoundHandler((request, reply) => {
     if (
       request.url.startsWith('/api') ||
@@ -32,6 +40,7 @@ export async function registerDashboardRoutes(app: FastifyInstance, webDist: str
     ) {
       return reply.code(404).send({ error: 'not found' })
     }
+    reply.header('Cache-Control', 'no-store')
     return reply.sendFile('index.html') // SPA history fallback
   })
 }

@@ -22,6 +22,8 @@ const search = ref('')
 const activeCategory = ref<string>('all')
 const activeProvider = ref<'all' | ProviderId>('all')
 const selected = ref<PlazaModel | null>(null)
+const copiedModelId = ref<string | null>(null)
+let copiedTimer: ReturnType<typeof setTimeout> | null = null
 const priceClock = ref(Date.now())
 const livePrices = ref<Record<string, ModelTokenPrice>>({})
 let priceClockTimer: ReturnType<typeof setInterval> | null = null
@@ -47,6 +49,7 @@ onMounted(() => {
 onUnmounted(() => {
   stopped = true
   if (priceClockTimer) clearInterval(priceClockTimer)
+  if (copiedTimer) clearTimeout(copiedTimer)
 })
 
 // Filter by model manufacturer; the supply channel is shown on media cards.
@@ -171,6 +174,20 @@ async function copy(text: string) {
   }
 }
 
+async function copyModelId(id: string) {
+  try {
+    await navigator.clipboard.writeText(id)
+    copiedModelId.value = id
+    if (copiedTimer) clearTimeout(copiedTimer)
+    copiedTimer = setTimeout(() => {
+      if (copiedModelId.value === id) copiedModelId.value = null
+    }, 1500)
+    message.success(`已复制模型 ID：${id}`)
+  } catch {
+    message.error('复制失败，请手动选择文本')
+  }
+}
+
 function openDetail(model: PlazaModel) {
   selected.value = model
 }
@@ -258,12 +275,15 @@ function openDetail(model: PlazaModel) {
       v-if="filtered.length"
       class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3"
     >
-      <button
+      <div
         v-for="model in filtered"
         :key="`${model.provider}:${model.id}`"
-        type="button"
-        class="group flex flex-col rounded-2xl border border-gray-200 bg-white p-4 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:border-primary-300 hover:shadow-md dark:border-dark-700 dark:bg-dark-900 dark:hover:border-primary-500/40"
+        role="button"
+        tabindex="0"
+        class="group flex cursor-pointer flex-col rounded-2xl border border-gray-200 bg-white p-4 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:border-primary-300 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-primary-500/40 dark:border-dark-700 dark:bg-dark-900 dark:hover:border-primary-500/40"
         @click="openDetail(model)"
+        @keydown.enter.self="openDetail(model)"
+        @keydown.space.prevent.self="openDetail(model)"
       >
         <div class="flex items-start gap-3">
           <span
@@ -289,9 +309,24 @@ function openDetail(model: PlazaModel) {
                 {{ badgeLabel(model.badge) }}
               </span>
             </div>
-            <span class="block truncate text-xs text-gray-400 dark:text-dark-400">
-              {{ PROVIDERS[model.provider].label }} · {{ model.id }}
-            </span>
+            <div class="mt-0.5 flex items-center gap-1.5">
+              <span class="min-w-0 flex-1 truncate text-xs text-gray-400 dark:text-dark-400">
+                {{ PROVIDERS[model.provider].label }} · {{ model.id }}
+              </span>
+              <button
+                type="button"
+                class="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium transition-colors"
+                :class="
+                  copiedModelId === model.id
+                    ? 'bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-300'
+                    : 'bg-gray-100 text-gray-500 hover:bg-primary-50 hover:text-primary-600 dark:bg-dark-800 dark:text-dark-300 dark:hover:bg-primary-500/15 dark:hover:text-primary-300'
+                "
+                :aria-label="`复制模型 ID ${model.id}`"
+                @click.stop="copyModelId(model.id)"
+              >
+                {{ copiedModelId === model.id ? '已复制' : '复制 ID' }}
+              </button>
+            </div>
           </div>
         </div>
 
@@ -334,7 +369,7 @@ function openDetail(model: PlazaModel) {
             </span>
           </span>
         </div>
-      </button>
+      </div>
     </div>
 
     <div
@@ -367,11 +402,16 @@ function openDetail(model: PlazaModel) {
           >
             {{ PROVIDERS[selected.provider].initials }}
           </span>
-          <div class="min-w-0">
+          <div class="min-w-0 flex-1">
             <div class="text-sm font-medium text-gray-500 dark:text-dark-300">
               {{ PROVIDERS[selected.provider].label }}
             </div>
-            <code class="text-xs text-gray-400 dark:text-dark-400">{{ selected.id }}</code>
+            <div class="mt-0.5 flex flex-wrap items-center gap-2">
+              <code class="break-all text-xs text-gray-400 dark:text-dark-400">{{ selected.id }}</code>
+              <UiButton size="tiny" secondary @click="copyModelId(selected.id)">
+                {{ copiedModelId === selected.id ? '已复制' : '复制 ID' }}
+              </UiButton>
+            </div>
           </div>
         </div>
 

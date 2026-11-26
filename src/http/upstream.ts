@@ -7,7 +7,15 @@ import {
   isConfiguredUpstreamHost,
 } from './urlGuard'
 
-const guardedDispatcher = new Agent({ connect: { lookup: guardedUpstreamLookup } })
+// Enable TCP keepalive probes quickly (~15s idle) so half-open dead upstream
+// connections surface promptly instead of stalling for minutes.
+const guardedDispatcher = new Agent({
+  connect: {
+    lookup: guardedUpstreamLookup,
+    keepAlive: true,
+    keepAliveInitialDelay: 15_000,
+  },
+})
 
 /**
  * 出站代理解析顺序：UPSTREAM_PROXY_URL → HTTPS_PROXY → HTTP_PROXY。
@@ -42,7 +50,10 @@ let proxyAgentUrl: string | undefined
 function proxyDispatcher(url: string): ProxyAgent {
   if (!proxyAgent || proxyAgentUrl !== url) {
     void proxyAgent?.close()
-    proxyAgent = new ProxyAgent(url)
+    proxyAgent = new ProxyAgent({
+      uri: url,
+      requestTls: { keepAlive: true, keepAliveInitialDelay: 15_000 } as Record<string, unknown>,
+    })
     proxyAgentUrl = url
   }
   return proxyAgent

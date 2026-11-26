@@ -82,6 +82,19 @@ for (const [provider, create] of Object.entries({ kimi: createKimiResponsesStrea
       expect(events.filter(e => e.type === 'response.function_call_arguments.delta').map(e => e.delta)).toEqual(['{"a":1}', '{}'])
       expect(events.at(-1).response.output.map((x: any) => x.call_id)).toEqual(['call_a', 'call_b'])
     })
+    it('assembles tool names split across multiple stream deltas without duplicating repeated names', () => {
+      const stream = create()
+      const events = [
+        ...stream.transform(chunk({ tool_calls: [{ index: 0, id: 'call_split', function: { name: 'get_', arguments: '' } }] })),
+        ...stream.transform(chunk({ tool_calls: [{ index: 0, function: { name: 'weather', arguments: '' } }] })),
+        ...stream.transform(chunk({ tool_calls: [{ index: 0, function: { name: 'get_weather', arguments: '{"city":"Tokyo"}' } }] }, 'tool_calls')),
+        ...stream.flush(),
+      ] as any[]
+      const added = events.find(e => e.type === 'response.output_item.added' && e.item.type === 'function_call')
+      expect(added.item.name).toBe('get_weather')
+      const finalCall = events.at(-1).response.output.find((item: any) => item.type === 'function_call')
+      expect(finalCall).toMatchObject({ call_id: 'call_split', name: 'get_weather', arguments: '{"city":"Tokyo"}' })
+    })
   })
 }
 

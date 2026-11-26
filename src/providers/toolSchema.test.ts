@@ -57,4 +57,40 @@ describe('tool schema compatibility', () => {
     expect(result.required).toBeUndefined()
     expect(result.oneOf).toBeUndefined()
   })
+
+  it('avoids copying clean tool schemas and drops Python-re-incompatible OpenAI regex constraints', () => {
+    const clean = {
+      model: 'gpt-6.2-sol',
+      tools: [{ type: 'function', name: 'safe', parameters: { type: 'object', properties: { q: { type: 'string', pattern: '^[a-z]+$' } } } }],
+    }
+    expect(sanitizeToolSchemas(clean)).toBe(clean)
+
+    const withUnsupportedRegex = {
+      model: 'gpt-6.2-sol',
+      tools: [{
+        type: 'function',
+        name: 'filter',
+        parameters: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            slug: { type: 'string', pattern: '^(?!admin)[a-z]+$', default: '(?!keep-default)' },
+            unicode: { type: 'string', pattern: '^\\p{L}+$' },
+            ok: { type: 'string', pattern: '^[a-z0-9_-]+$' },
+          },
+          patternProperties: {
+            '^(?<name>[a-z]+)$': { type: 'string' },
+            '^x-': { type: 'number' },
+          },
+        },
+      }],
+    }
+    const normalized = normalizeOpenaiResponsesBody(withUnsupportedRegex)
+    const params = ((normalized.tools as Array<{ parameters: Record<string, unknown> }>)[0]!).parameters
+    expect((params.properties as Record<string, Record<string, unknown>>).slug).toEqual({ type: 'string', default: '(?!keep-default)' })
+    expect((params.properties as Record<string, Record<string, unknown>>).unicode).toEqual({ type: 'string' })
+    expect((params.properties as Record<string, Record<string, unknown>>).ok).toEqual({ type: 'string', pattern: '^[a-z0-9_-]+$' })
+    expect(params.patternProperties).toEqual({ '^x-': { type: 'number' } })
+    expect(params).not.toHaveProperty('additionalProperties')
+  })
 })

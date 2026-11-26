@@ -9,8 +9,19 @@ export interface ClaudeUsage {
   speed?: 'fast' | 'standard'
 }
 
+function cacheCreationBreakdownSum(split?: EphemeralCacheCreation | null): number {
+  if (!split) return 0
+  const short = typeof split.ephemeral_5m_input_tokens === 'number' && Number.isSafeInteger(split.ephemeral_5m_input_tokens) && split.ephemeral_5m_input_tokens > 0
+    ? split.ephemeral_5m_input_tokens : 0
+  const long = typeof split.ephemeral_1h_input_tokens === 'number' && Number.isSafeInteger(split.ephemeral_1h_input_tokens) && split.ephemeral_1h_input_tokens > 0
+    ? split.ephemeral_1h_input_tokens : 0
+  return short + long
+}
+
 export function parseClaudeUsage(u: ClaudeUsage | undefined): UsageData {
-  const cacheCreateTokens = u?.cache_creation_input_tokens ?? 0
+  const reportedTotal = typeof u?.cache_creation_input_tokens === 'number' && Number.isFinite(u.cache_creation_input_tokens) && u.cache_creation_input_tokens > 0
+    ? u.cache_creation_input_tokens : 0
+  const cacheCreateTokens = reportedTotal > 0 ? reportedTotal : cacheCreationBreakdownSum(u?.cache_creation)
   const cacheCreate1hTokens = parseCacheWrite1hTokens(cacheCreateTokens, u?.cache_creation)
   return {
     inputTokens: u?.input_tokens ?? 0,
@@ -68,6 +79,10 @@ export function createStreamParser() {
           // providers disagree on whether input_tokens already includes them.
           if (value === 0 && usage[key] > 0) continue
           usage[key] = value
+        }
+        if (usage.cacheCreateTokens === 0 && e.usage.cache_creation) {
+          const derived = cacheCreationBreakdownSum(e.usage.cache_creation)
+          if (derived > 0) usage.cacheCreateTokens = derived
         }
         if (e.usage.cache_creation !== undefined || usage.cacheCreateTokens !== previousCacheTotal) {
           const tokens = parseCacheWrite1hTokens(usage.cacheCreateTokens, e.usage.cache_creation)

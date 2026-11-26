@@ -69,4 +69,24 @@ describe('Claude stream usage parser', () => {
       { type: 'message_delta', usage: { input_tokens: -1, output_tokens: '12', cache_read_input_tokens: Number.NaN } },
     ])).toMatchObject({ inputTokens: 50, outputTokens: 0, cacheReadTokens: 0 })
   })
+
+  it('derives total cache creation tokens from ephemeral 5m/1h breakdown when aggregate is absent', () => {
+    const payload = {
+      usage: {
+        input_tokens: 100,
+        output_tokens: 20,
+        cache_creation: { ephemeral_5m_input_tokens: 300, ephemeral_1h_input_tokens: 700 },
+      },
+    }
+    expect(parseJsonUsage(payload)).toMatchObject({
+      inputTokens: 100,
+      outputTokens: 20,
+      cacheCreateTokens: 1000,
+      cacheCreate1hTokens: 700,
+    })
+    expect(parse([
+      { type: 'message_start', message: { usage: { input_tokens: 100, output_tokens: 1 } } },
+      { type: 'message_delta', usage: { output_tokens: 20, cache_creation: { ephemeral_5m_input_tokens: 300, ephemeral_1h_input_tokens: 700 } } },
+    ])).toMatchObject({ cacheCreateTokens: 1000, cacheCreate1hTokens: 700 })
+  })
 })

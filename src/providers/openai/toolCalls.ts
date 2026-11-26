@@ -3,7 +3,20 @@ interface FunctionItem {
   id?: string
   call_id?: string
   name?: string
+  namespace?: string
+  encrypted_content?: string
+  encrypted_function_args?: unknown
   arguments?: string
+}
+
+/**
+ * xAI runs Responses `custom_tool_call` items whose `call_id` begins with
+ * `xs_` (X Search) or `as_` (attachment search) server-side; clients must not
+ * receive them as executable tool calls.
+ */
+export function isXaiServerSideSearchCall(item: { type?: unknown; call_id?: unknown } | null | undefined): boolean {
+  if (!item || item.type !== 'custom_tool_call' || typeof item.call_id !== 'string') return false
+  return item.call_id.startsWith('xs_') || item.call_id.startsWith('as_')
 }
 
 interface ToolEvent {
@@ -47,7 +60,14 @@ export function createFunctionCallTracker() {
     if (item?.call_id) byCallId.set(item.call_id, call)
     if (outputIndex != null) byOutput.set(outputIndex, call)
     if (item) {
-      call.item = { ...call.item, ...item }
+      const prev = call.item
+      call.item = { ...prev, ...item }
+      // Preserve non-empty opaque/encrypted fields when a later event omits or blanks them.
+      if (!call.item.namespace && prev.namespace) call.item.namespace = prev.namespace
+      if (!call.item.encrypted_content && prev.encrypted_content) call.item.encrypted_content = prev.encrypted_content
+      if (call.item.encrypted_function_args === undefined && prev.encrypted_function_args !== undefined) {
+        call.item.encrypted_function_args = prev.encrypted_function_args
+      }
       // Empty terminal fields must not erase arguments assembled earlier.
       if (typeof item.arguments === 'string' && item.arguments) call.arguments = item.arguments
     }
@@ -76,13 +96,14 @@ export function createFunctionCallTracker() {
     feed(raw: unknown): Record<string, unknown>[] {
       const event = raw as ToolEvent | null
       if (!event) return []
+      if (isXaiServerSideSearchCall(event.item)) return []
       if (event.item?.type === 'function_call') return note(event)
       if (event.type === 'response.function_call_arguments.delta' || event.type === 'response.function_call_arguments.done') {
         return note(event)
       }
       if (event.type === 'response.completed' || event.type === 'response.incomplete') {
         return (event.response?.output ?? []).flatMap((item, output_index) =>
-          item.type === 'function_call' ? note({ item, output_index }) : [],
+          !isXaiServerSideSearchCall(item) && item.type === 'function_call' ? note({ item, output_index }) : [],
         )
       }
       return []

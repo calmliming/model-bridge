@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 
+import { findConflictingRequestField, RequestFieldConflictError } from '../../http/requestFieldConflict'
 import { parseOpenAIUsagePayload } from './usage'
 import { relayOpenaiImageResponses } from './relay'
 import { emptyUsage, type UsageData } from '../types'
@@ -105,6 +106,8 @@ function contentDispositionParam(header: string, name: string): string {
 }
 
 function parseMultipartBody(body: Buffer, contentType: string): Record<string, unknown> {
+  const conflict = findConflictingRequestField(contentType, body)
+  if (conflict) throw new RequestFieldConflictError(conflict)
   const boundaryMatch = contentType.match(/boundary=(?:"([^"]+)"|([^;]+))/i)
   const boundary = (boundaryMatch?.[1] ?? boundaryMatch?.[2] ?? '').trim()
   if (!boundary) throw new Error('multipart boundary is required')
@@ -779,10 +782,18 @@ export function createOpenAIImagesStreamTransform(request: OpenAIImagesRequestBo
       return output
     },
     flush(): unknown[] {
-      return []
+      if (failed || emitted.size > 0) return []
+      failed = true
+      const error: ImageUpstreamError = {
+        status: 502,
+        type: 'upstream_error',
+        code: 'image_generation_no_output',
+        message: 'Image stream ended without a final image.',
+      }
+      return [namedEvent('error', { type: 'error', ...errorBody(error) })]
     },
     status(): 'success' | 'error' {
-      return failed ? 'error' : 'success'
+      return failed || emitted.size === 0 ? 'error' : 'success'
     },
   }
 }

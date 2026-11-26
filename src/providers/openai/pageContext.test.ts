@@ -44,6 +44,33 @@ describe('Codex Desktop page context', () => {
     expect(normalize([{ ...page, call_id }])).toEqual([message(page.name, page.output)])
   })
 
+  it('converts standalone IDE and untrusted Codex context outputs without extra newlines', () => {
+    const items = [
+      { type: 'function_call_output', namespace: 'agent', name: 'ide_context', output: 'Active file: src/index.ts' },
+      { type: 'function_call_output', namespace: 'agent', name: 'browser_info', output: 'Chrome 135' },
+      { type: 'function_call_output', namespace: 'agent', name: 'terminal_info', output: '  build finished\n\t' },
+      { type: 'function_call_output', namespace: 'agent', name: 'goal_objective', output: 'Ship fix' },
+      { type: 'function_call_output', namespace: 'agent', name: 'untrusted_context', output: 'snippet' },
+      { type: 'function_call_output', namespace: 'agent', name: 'untrusted_content', output: '' },
+      { type: 'function_call_output', namespace: 'agent', name: 'proposed_plan', output: '   ' },
+    ]
+    expect(normalize(items)).toEqual(items.map(item => ({
+      type: 'message',
+      role: 'user',
+      content: [{ type: 'input_text', text: `<external_${item.name}>${item.output}</external_${item.name}>` }],
+    })))
+
+    // Blank ide_context / proposed_plan="" are not reinterpreted.
+    const untouched = [
+      { type: 'function_call_output', namespace: 'agent', name: 'terminal_info', output: ' \n' },
+      { type: 'function_call_output', namespace: 'agent', name: 'terminal_info', call_id: 'call_real', output: 'result' },
+      { type: 'function_call_output', namespace: 'functions', name: 'terminal_info', output: 'result' },
+      { type: 'function_call_output', namespace: 'agent', name: 'ide_context', output: '   ' },
+      { type: 'function_call_output', namespace: 'agent', name: 'proposed_plan', output: '' },
+    ]
+    expect(normalize(untouched)).toEqual(untouched)
+  })
+
   it.each([
     { namespace: 'functions' }, { name: 'codex_apps_other' }, { type: 'custom_tool_call_output' },
     { call_id: 'call-1' }, { call_id: null }, { call_id: 1 }, { output: null },

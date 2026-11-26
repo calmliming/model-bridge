@@ -46,17 +46,28 @@ export function buildAuthorizeUrl(state: string, challenge: string): string {
 
 interface RawTokenResponse {
   access_token: string
-  refresh_token: string
+  refresh_token?: string
   expires_in?: number
   id_token?: string
 }
 
-function toTokenSet(data: RawTokenResponse): TokenSet {
+function toTokenSet(data: RawTokenResponse, previousRefreshToken?: string): TokenSet {
+  if (typeof data.access_token !== 'string' || !data.access_token.trim()) {
+    throw new Error('OpenAI token endpoint did not return an access token')
+  }
+  const refreshToken =
+    typeof data.refresh_token === 'string' && data.refresh_token.trim()
+      ? data.refresh_token
+      : (previousRefreshToken ?? '')
   const identity = extractOpenAIIdentity(data.id_token)
+  const expiresIn =
+    typeof data.expires_in === 'number' && Number.isFinite(data.expires_in) && data.expires_in > 0
+      ? data.expires_in
+      : 3600
   return {
     accessToken: data.access_token,
-    refreshToken: data.refresh_token,
-    expiresAt: Date.now() + (data.expires_in ?? 3600) * 1000,
+    refreshToken,
+    expiresAt: Date.now() + expiresIn * 1000,
     // Persist the ChatGPT identity under `metadata.openai` so quota/reset can
     // address the right account without re-decoding tokens. Empty when the
     // id_token is absent (e.g. a refresh that doesn't re-issue one).
@@ -112,5 +123,5 @@ export async function refreshToken(refreshTokenValue: string): Promise<TokenSet>
   if (!res.ok) {
     throw new Error(`token refresh failed (${res.status}): ${await res.text()}`)
   }
-  return toTokenSet((await res.json()) as RawTokenResponse)
+  return toTokenSet((await res.json()) as RawTokenResponse, refreshTokenValue)
 }

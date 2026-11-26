@@ -44,7 +44,26 @@ function validPageContext(name: string, output: string): boolean {
   return !!snapshot.trim() && (total > 1 || validSnapshot(snapshot))
 }
 
-/** Desktop page snapshots are external user context, not model-issued tool results. */
+function validUntrustedContext(name: string, output: string): boolean {
+  switch (name) {
+    case 'browser_info':
+    case 'terminal_info':
+    case 'goal_objective':
+    case 'untrusted_context':
+    case 'ide_context':
+      return output.trim() !== ''
+    case 'untrusted_content':
+      // Codex's fallback for an unnamed context source can carry any text, including empty.
+      return true
+    case 'proposed_plan':
+      // Codex splits an approved plan by byte length, so a chunk can be all whitespace.
+      return output !== ''
+    default:
+      return validPageContext(name, output)
+  }
+}
+
+/** Desktop page snapshots and IDE/external contexts are user context, not model-issued tool results. */
 export function normalizeCodexPageContext(body: Row): Row {
   if (!Array.isArray(body.input)) return body
   let changed = false
@@ -53,15 +72,11 @@ export function normalizeCodexPageContext(body: Row): Row {
     if (!item || item.type !== 'function_call_output' || item.namespace !== 'agent' ||
       typeof item.name !== 'string' || typeof item.output !== 'string') return raw
     if ('call_id' in item && (typeof item.call_id !== 'string' || item.call_id.trim())) return raw
-    let text: string
-    if (item.name === 'terminal_info' && item.output.trim()) {
-      text = `<external_terminal_info>${item.output}</external_terminal_info>`
-    } else if (validPageContext(item.name, item.output)) {
-      text = `<external_${item.name}>\n${item.output}\n</external_${item.name}>`
-    } else {
-      return raw
-    }
+    if (!validUntrustedContext(item.name, item.output)) return raw
     changed = true
+    const text = validPageContext(item.name, item.output)
+      ? `<external_${item.name}>\n${item.output}\n</external_${item.name}>`
+      : `<external_${item.name}>${item.output}</external_${item.name}>`
     return { type: 'message', role: 'user', content: [{ type: 'input_text', text }] }
   })
   return changed ? { ...body, input } : body

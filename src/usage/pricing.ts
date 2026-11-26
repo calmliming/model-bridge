@@ -1461,8 +1461,15 @@ export function resolveUsagePrice(provider: string, model: string, usage: UsageD
     sameTokenPrice(base, OPENAI_GPT62_ASTRA)
   const effectiveBase = useGpt62AstraFlex ? OPENAI_GPT62_ASTRA_FLEX : base
   const doublePrice = (gpt6 && (tier === 'fast' || tier === 'priority')) || (claude52 && tier === 'fast')
-  const ultrafastMultiplier = gpt62 && tier === 'ultrafast'
-    ? (atMs < OPENAI_ULTRAFAST_STANDARD_AT ? 3 : 6)
+  const gpt6Ultrafast6x =
+    (provider === 'openai' || provider === 'sub2api') &&
+    (/^gpt-6-astra(?:$|-)/i.test(model.trim()) || isGpt61SolModel(model))
+  const ultrafastMultiplier = tier === 'ultrafast'
+    ? gpt62
+      ? (atMs < OPENAI_ULTRAFAST_STANDARD_AT ? 3 : 6)
+      : gpt6Ultrafast6x
+        ? 6
+        : null
     : null
   // Keep standard rates unless the reported tier has a known multiplier or
   // an explicit operator rule.

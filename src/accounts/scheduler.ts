@@ -384,3 +384,30 @@ export async function penalizeAccountModel(
   ` }).where(eq(accounts.id, id))
 
 }
+
+/**
+ * Removes a single model cooldown key from `metadata.modelCooldowns` without
+ * touching other models or concurrent cooldown writes.
+ */
+export async function clearAccountModelCooldown(
+  id: string,
+  model: string,
+): Promise<void> {
+  if (!model) return
+  const key = canonicalModelCooldownKey(model)
+  await db.update(accounts).set({
+    metadata: sql`
+      jsonb_set(
+        COALESCE(${accounts.metadata}, '{}'::jsonb),
+        '{modelCooldowns}',
+        (CASE WHEN jsonb_typeof(${accounts.metadata}->'modelCooldowns') = 'object'
+          THEN ${accounts.metadata}->'modelCooldowns' ELSE '{}'::jsonb END) - ${key}::text,
+        true
+      )
+    `,
+  }).where(and(
+    eq(accounts.id, id),
+    sql`jsonb_typeof(${accounts.metadata}->'modelCooldowns') = 'object'`,
+    sql`(${accounts.metadata}->'modelCooldowns') ? ${key}::text`,
+  ))
+}

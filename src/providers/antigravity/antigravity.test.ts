@@ -40,6 +40,27 @@ describe('Antigravity Messages conversion', () => {
     expect(input).toEqual(original)
   })
 
+  it('splits trailing user text after tool_result in the final turn into a separate user turn', () => {
+    const input = {
+      messages: [
+        { role: 'assistant', content: [{ type: 'tool_use', id: 'call-1', name: 'read', input: { path: 'a.ts' } }] },
+        {
+          role: 'user',
+          content: [
+            { type: 'tool_result', tool_use_id: 'call-1', content: 'file body' },
+            { type: 'text', text: 'Step budget reminder: wrap up.' },
+          ],
+        },
+      ],
+    }
+    const result = messagesToGemini(input, scope.model) as { contents: Array<{ role: string; parts: unknown[] }> }
+    expect(result.contents).toEqual([
+      { role: 'model', parts: [{ functionCall: { id: 'call-1', name: 'read', args: { path: 'a.ts' } } }] },
+      { role: 'user', parts: [{ functionResponse: { id: 'call-1', name: 'read', response: { result: 'file body' } } }] },
+      { role: 'user', parts: [{ text: 'Step budget reminder: wrap up.' }] },
+    ])
+  })
+
   it('keeps tool names, arguments, signed thinking and image input across turns', () => {
     const input = { model: scope.model, stream: true, max_tokens: 1000, system: 'System', messages: [
       { role: 'user', content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AA==' } }] },

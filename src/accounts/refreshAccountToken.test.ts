@@ -50,7 +50,7 @@ vi.mock('../providers/registry', () => registry)
 vi.mock('../middleware/limits', () => ({ currentConcurrency: vi.fn(async () => 0) }))
 vi.mock('./scheduler', () => scheduler)
 
-import { ensureFreshToken, refreshAccountToken } from './manager'
+import { ensureFreshToken, refreshAccountToken, reloadRotatedAccessToken } from './manager'
 
 const goodTokens = {
   accessToken: 'new-access',
@@ -180,5 +180,29 @@ describe('refreshAccountToken', () => {
     await expect(refreshAccountToken('acct-1')).rejects.toThrow('network failed')
     await expect(refreshAccountToken('acct-1')).resolves.toBe('new-access')
     expect(refresh).toHaveBeenCalledTimes(2)
+  })
+
+  it('preserves existing refresh token when provider response omits a new refresh token', async () => {
+    registry.getProvider.mockReturnValue({
+      id: 'openai',
+      refreshToken: vi.fn().mockResolvedValue({ accessToken: 'fresh-access', refreshToken: '', expiresAt: 2_000_000_000_000 }),
+    })
+
+    const token = await refreshAccountToken('acct-1')
+    expect(token).toBe('fresh-access')
+    expect(state.account.oauthAccessToken).toBe('fresh-access')
+    expect(state.account.oauthRefreshToken).toBe('enc-refresh')
+  })
+
+  it('reloads a concurrently rotated OAuth access token only when active and changed', async () => {
+    state.account = baseAccount({ oauthAccessToken: 'rotated-access' })
+    expect(await reloadRotatedAccessToken('acct-1', 'old-access')).toBe('rotated-access')
+    expect(await reloadRotatedAccessToken('acct-1', 'rotated-access')).toBeNull()
+
+    state.account = baseAccount({ status: 'disabled', oauthAccessToken: 'rotated-access' })
+    expect(await reloadRotatedAccessToken('acct-1', 'old-access')).toBeNull()
+
+    state.account = baseAccount({ oauthRefreshToken: null, oauthAccessToken: 'rotated-access' })
+    expect(await reloadRotatedAccessToken('acct-1', 'old-access')).toBeNull()
   })
 })

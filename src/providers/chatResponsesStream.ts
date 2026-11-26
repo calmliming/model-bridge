@@ -146,9 +146,17 @@ export function createChatResponsesStreamTransform(defaultModel: string): Stream
               outputs.push(entry)
             }
             if (!entry.added && typeof tc.id === 'string' && tc.id) { entry.item.call_id = tc.id; entry.callIdKnown = true }
-            if (typeof tc.function?.name === 'string' && tc.function.name) entry.item.name ||= tc.function.name
-            if (entry.item.name && entry.callIdKnown && !entry.added) add(out, entry)
-            if (typeof tc.function?.arguments === 'string') entry.item.arguments += tc.function.arguments
+            if (typeof tc.function?.name === 'string' && tc.function.name) {
+              if (!entry.item.name) entry.item.name = tc.function.name
+              else if (!entry.added && tc.function.name !== entry.item.name) entry.item.name += tc.function.name
+            }
+            const argDelta = typeof tc.function?.arguments === 'string' ? tc.function.arguments : ''
+            if (argDelta) entry.item.arguments += argDelta
+            // Wait until arguments start arriving (or close() on finish_reason)
+            // so tool names split across multiple stream deltas assemble intact.
+            if (entry.item.name && entry.callIdKnown && !entry.added && entry.item.arguments.length > 0) {
+              add(out, entry)
+            }
             if (entry.added) {
               const rest = entry.item.arguments.slice(entry.sentArgs)
               if (rest) emit(out, 'response.function_call_arguments.delta', { output_index: entry.index, item_id: entry.item.id, delta: rest })

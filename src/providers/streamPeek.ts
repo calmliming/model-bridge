@@ -21,6 +21,8 @@ export interface PeekResult {
   retryReason: string | null
   /** Preserve an upstream terminal for provider-aware retry/cooldown policy. */
   failureEvent?: unknown
+  /** True when the peek deadline expired before the upstream sent a single byte. */
+  timedOutWithoutBytes?: boolean
 }
 
 function eventData(block: string): string | null {
@@ -73,9 +75,13 @@ export async function peekSseStart(
   }
 
   const deadline = Date.now() + maxWaitMs
+  let timedOut = false
   while (verdict === 'continue' && !done && !readError) {
     const remaining = deadline - Date.now()
-    if (remaining <= 0) break
+    if (remaining <= 0) {
+      timedOut = true
+      break
+    }
     pending ??= reader.read()
     let timer: ReturnType<typeof setTimeout> | undefined
     const timeout = new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), remaining) })
@@ -88,7 +94,10 @@ export async function peekSseStart(
     } finally {
       clearTimeout(timer)
     }
-    if (!result) break // Waited long enough; the pending read carries over.
+    if (!result) {
+      timedOut = true
+      break // Waited long enough; the pending read carries over.
+    }
     pending = null
     if (result.done) {
       done = true
@@ -145,5 +154,6 @@ export async function peekSseStart(
     response: new Response(replay, { status: upstream.status, statusText: upstream.statusText, headers: upstream.headers }),
     retryReason,
     ...(typeof verdict === 'object' && verdict.failureEvent !== undefined ? { failureEvent: verdict.failureEvent } : {}),
+    ...(timedOut && chunks.length === 0 ? { timedOutWithoutBytes: true } : {}),
   }
 }

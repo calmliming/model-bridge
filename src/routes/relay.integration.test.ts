@@ -9,8 +9,8 @@ const mocks = vi.hoisted(() => ({
   fetch: vi.fn(), query: vi.fn(), connect: vi.fn(),
   consumeSubscriptionUsage: vi.fn(), resolveActiveSubscription: vi.fn(),
   consumeWeightedSubscriptionUsage: vi.fn(),
-  pickAccount: vi.fn(), markAccountUsed: vi.fn(), penalizeAccount: vi.fn(), penalizeAccountModel: vi.fn(),
-  ensureFreshToken: vi.fn(),
+  pickAccount: vi.fn(), markAccountUsed: vi.fn(), penalizeAccount: vi.fn(), penalizeAccountModel: vi.fn(), clearAccountModelCooldown: vi.fn(), disableAccount: vi.fn(),
+  ensureFreshToken: vi.fn(), reloadRotatedAccessToken: vi.fn(),
   cachedAntigravityModels: vi.fn(),
   cachedAccountCatalogs: vi.fn(),
   resolvePrice: vi.fn(),
@@ -18,7 +18,10 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('../db/index', () => ({
-  db: { update: () => ({ set: () => ({ where: async () => undefined }) }) },
+  db: {
+    select: () => ({ from: () => ({ where: async () => [] }) }),
+    update: () => ({ set: () => ({ where: async () => undefined }) }),
+  },
   pool: { query: mocks.query, connect: mocks.connect },
 }))
 vi.mock('../keys/manager', () => ({
@@ -31,10 +34,17 @@ vi.mock('../accounts/scheduler', () => ({
   markAccountUsed: mocks.markAccountUsed,
   penalizeAccount: mocks.penalizeAccount,
   penalizeAccountModel: mocks.penalizeAccountModel,
-  disableAccount: async () => undefined,
+  clearAccountModelCooldown: mocks.clearAccountModelCooldown,
+  modelCooldownUntil: (metadata: unknown, model: string): number | null => {
+    const map = (metadata as { modelCooldowns?: Record<string, unknown> } | null)?.modelCooldowns
+    const value = map?.[model] ?? map?.['claude-fable-5']
+    return typeof value === 'number' ? value : null
+  },
+  disableAccount: mocks.disableAccount,
 }))
 vi.mock('../accounts/manager', () => ({
   ensureFreshToken: mocks.ensureFreshToken,
+  reloadRotatedAccessToken: mocks.reloadRotatedAccessToken,
   accountConcurrencyKey: (id: string) => `account:${id}`,
   updateAccountQuota: async () => undefined,
 }))
@@ -106,7 +116,9 @@ beforeEach(async () => {
   mocks.markAccountUsed.mockResolvedValue(undefined)
   mocks.penalizeAccount.mockResolvedValue(undefined)
   mocks.penalizeAccountModel.mockResolvedValue(undefined)
+  mocks.clearAccountModelCooldown.mockResolvedValue(undefined)
   mocks.ensureFreshToken.mockResolvedValue('test-upstream-token')
+  mocks.reloadRotatedAccessToken.mockResolvedValue(null)
   mocks.cachedAntigravityModels.mockResolvedValue(['gemini-3.8-flash', 'claude-sonnet-5'])
   mocks.cachedAccountCatalogs.mockResolvedValue({ providerModels: {}, catalogModels: {} })
   mocks.key = {
@@ -1594,7 +1606,8 @@ describe('upstream compatibility regressions', () => {
       { type: 'response.completed', response: { usage: { output_tokens: 999 } } }]))
     const response = await request({ ...prompt, stream: true }, url)
     expect(response.body.match(/failed once/g)).toHaveLength(1)
-    expect(response.body).not.toContain('999')
+    const outputTokens = events(response.body).map(event => event.response?.usage?.output_tokens ?? event.usage?.completion_tokens)
+    expect(outputTokens).not.toContain(999)
     expect(mocks.logs).toHaveLength(1)
     expect(mocks.logs[0]?.[22]).toBe('error')
   }))
@@ -2711,4 +2724,196 @@ describe('Responses overload and edge-block recovery', () => {
       await waitForPendingUsage()
     }
   })
+})
+
+describe('Sub2API v0.2.22-v0.2.24 security and failover regressions', () => {
+  it('rejects duplicate JSON fields and multipart spoofing before account selection, while accepting BOM JSON', async () => {
+    const app = Fastify()
+    registerRelayRoutes(app)
+    const origin = await app.listen({ host: '127.0.0.1', port: 0 })
+    try {
+      const dupResponses = await fetch(`${origin}/v1/responses`, {
+        method: 'POST',
+        headers: { authorization: 'Bearer mb-test', 'content-type': 'application/json' },
+        body: '{"model":"gpt-5.6-luna","model":"gpt-6.2-astra","input":"hi"}',
+      })
+      expect(dupResponses.status).toBe(400)
+      expect(await dupResponses.json()).toMatchObject({ error: { type: 'invalid_request_error' } })
+
+      const dupMessages = await fetch(`${origin}/v1/messages`, {
+        method: 'POST',
+        headers: { authorization: 'Bearer mb-test', 'content-type': 'application/json' },
+        body: '{"model":"claude-haiku-5-5","Model":"claude-opus-5-5","messages":[]}',
+      })
+      expect(dupMessages.status).toBe(400)
+      expect(await dupMessages.json()).toMatchObject({ type: 'error', error: { type: 'invalid_request_error' } })
+
+      // Multipart spoofed onto a non-image JSON relay endpoint is rejected.
+      const boundary = '----SpoofBoundary'
+      const spoofed = await fetch(`${origin}/v1/messages`, {
+        method: 'POST',
+        headers: { authorization: 'Bearer mb-test', 'content-type': `multipart/form-data; boundary=${boundary}` },
+        body: `--${boundary}\r\nContent-Disposition: form-data; name="model"\r\n\r\nclaude-sonnet-5\r\n--${boundary}--\r\n`,
+      })
+      expect(spoofed.status).toBe(400)
+      expect(mocks.pickAccount).not.toHaveBeenCalled()
+      expect(mocks.fetch).not.toHaveBeenCalled()
+
+      // Valid UTF-8 BOM-prefixed JSON succeeds cleanly.
+      mocks.fetch.mockResolvedValueOnce(Response.json({
+        id: 'resp_bom',
+        object: 'response',
+        status: 'completed',
+        model: 'gpt-6.2-sol',
+        output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'ok' }] }],
+        usage: { input_tokens: 5, output_tokens: 2 },
+      }))
+      const bomPayload = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(JSON.stringify({ model: 'gpt-6.2-sol', input: 'hi', stream: false }))])
+      const bomRes = await fetch(`${origin}/v1/responses`, {
+        method: 'POST',
+        headers: { authorization: 'Bearer mb-test', 'content-type': 'application/json' },
+        body: bomPayload,
+      })
+      expect(bomRes.status).toBe(200)
+    } finally {
+      await app.close()
+      await waitForPendingUsage()
+    }
+  })
+
+  it('cools at most one Antigravity account per request on bare 429 across failover attempts', () => withRelay(async request => {
+    mocks.key.allowedProviders = ['antigravity']
+    mocks.accounts = [1, 2, 3].map(n => ({ id: `ag-${n}`, concurrencyLimit: null, metadata: { project: `p-${n}` } }))
+    const bare429 = () => Response.json({ error: { code: 429, message: 'Resource has been exhausted.' } }, { status: 429 })
+    mocks.fetch.mockResolvedValueOnce(bare429()).mockResolvedValueOnce(bare429()).mockResolvedValueOnce(bare429())
+
+    const response = await request({ model: 'claude-sonnet-5', messages: [{ role: 'user', content: 'large prompt' }], stream: false }, '/api/antigravity/v1/messages')
+    expect(response.status).toBe(429)
+    // All 3 accounts were tried, yet only the first account received a cooldown penalty.
+    expect(mocks.ensureFreshToken.mock.calls.map(([account]) => account.id)).toEqual(['ag-1', 'ag-2', 'ag-3'])
+    expect(mocks.penalizeAccountModel).toHaveBeenCalledTimes(1)
+    expect(mocks.penalizeAccountModel.mock.calls[0]?.[0]).toBe('ag-1')
+    expect(mocks.penalizeAccount).not.toHaveBeenCalled()
+  }))
+
+  it('fails over on OpenAI 403 tool/feature refusal without cooling or disabling OAuth accounts', () => withRelay(async request => {
+    mocks.accounts = [
+      { id: 'oa-1', concurrencyLimit: null, metadata: null },
+      { id: 'oa-2', concurrencyLimit: null, metadata: null },
+    ]
+    mocks.fetch
+      .mockResolvedValueOnce(Response.json({ detail: 'Literature search is unavailable.' }, { status: 403 }))
+      .mockResolvedValueOnce(Response.json({
+        id: 'resp_ok',
+        object: 'response',
+        status: 'completed',
+        model: 'gpt-6.2-astra',
+        output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Found papers' }] }],
+        usage: { input_tokens: 10, output_tokens: 4 },
+      }))
+
+    const response = await request({ model: 'gpt-6.2-astra', input: 'search literature', stream: false }, '/v1/responses')
+    expect(response.status).toBe(200)
+    expect(response.body).toContain('Found papers')
+    expect(mocks.ensureFreshToken.mock.calls.map(([account]) => account.id)).toEqual(['oa-1', 'oa-2'])
+    expect(mocks.penalizeAccount).not.toHaveBeenCalled()
+    expect(mocks.penalizeAccountModel).not.toHaveBeenCalled()
+    expect(mocks.disableAccount).not.toHaveBeenCalled()
+  }))
+
+  it('fails over to another account on upstream HTTP 408 Request Timeout', () => withRelay(async request => {
+    mocks.accounts = [
+      { id: 'oa-1', concurrencyLimit: null, metadata: null },
+      { id: 'oa-2', concurrencyLimit: null, metadata: null },
+    ]
+    mocks.fetch
+      .mockResolvedValueOnce(new Response('Request Timeout', { status: 408 }))
+      .mockResolvedValueOnce(openaiResponse())
+
+    const response = await request({ model: 'gpt-6.2-sol', input: 'hi', stream: true }, '/v1/responses')
+    expect(response.status).toBe(200)
+    expect(response.body).toContain('Paid answer')
+    expect(mocks.ensureFreshToken.mock.calls.map(([account]) => account.id)).toEqual(['oa-1', 'oa-2'])
+    expect(mocks.penalizeAccount).toHaveBeenCalledWith('oa-1', 'error', undefined)
+  }))
+
+  it('recovers a first 401 by replaying once on the same account when a concurrent refresh rotated its OAuth token', () => withRelay(async request => {
+    mocks.accounts = [{ id: 'cl-1', concurrencyLimit: null, metadata: null }]
+    mocks.ensureFreshToken.mockResolvedValueOnce('stale-token')
+    mocks.reloadRotatedAccessToken.mockResolvedValueOnce('fresh-rotated-token')
+    mocks.fetch
+      .mockResolvedValueOnce(Response.json({ error: { code: 'token_revoked', message: 'token rotated' } }, { status: 401 }))
+      .mockResolvedValueOnce(claudeResponse())
+
+    const response = await request({
+      model: 'claude-sonnet-5',
+      messages: [{ role: 'user', content: 'hi' }],
+      stream: true,
+    }, '/api/claude/v1/messages')
+    expect(response.status).toBe(200)
+    expect(response.body).toContain('Hello')
+    expect(mocks.fetch).toHaveBeenCalledTimes(2)
+    expect(new Headers(mocks.fetch.mock.calls[0]![1].headers).get('authorization')).toBe('Bearer stale-token')
+    expect(new Headers(mocks.fetch.mock.calls[1]![1].headers).get('authorization')).toBe('Bearer fresh-rotated-token')
+    expect(mocks.reloadRotatedAccessToken).toHaveBeenCalledWith('cl-1', 'stale-token')
+    expect(mocks.penalizeAccount).not.toHaveBeenCalled()
+    expect(mocks.disableAccount).not.toHaveBeenCalled()
+  }))
+
+  it('applies account cooldown when a Responses stream emits usage_limit_reached after output already started', () => withRelay(async request => {
+    mocks.fetch.mockResolvedValueOnce(sse([
+      { type: 'response.created', response: { id: 'resp_mid', model: 'gpt-6.2-sol' } },
+      { type: 'response.output_text.delta', delta: 'Partial text before limit' },
+      { type: 'response.failed', response: { error: { code: 'usage_limit_reached', message: 'usage limit reached', resets_in_seconds: 1200 } } },
+    ]))
+
+    const response = await request({ model: 'gpt-6.2-sol', input: 'hi', stream: true }, '/v1/responses')
+    expect(response.status).toBe(200)
+    expect(response.body).toContain('Partial text before limit')
+    expect(response.body).toContain('usage_limit_reached')
+    expect(mocks.penalizeAccount).toHaveBeenCalledWith('account-1', 'rate_limited', expect.any(Number))
+  }))
+
+  it('lifts a stale Claude Fable model cooldown when passive response headers show 7d_oi recovered', () => withRelay(async request => {
+    mocks.accounts = [{
+      id: 'cl-fable',
+      concurrencyLimit: null,
+      metadata: { modelCooldowns: { 'claude-fable-5': Date.now() + 3600_000 } },
+    }]
+    mocks.fetch.mockResolvedValueOnce(new Response(
+      JSON.stringify({ id: 'msg_ok', model: 'claude-sonnet-5', content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: 5, output_tokens: 2 } }),
+      {
+        status: 200,
+        headers: {
+          'content-type': 'application/json',
+          'anthropic-ratelimit-unified-5h-utilization': '0.1',
+          'anthropic-ratelimit-unified-7d_oi-utilization': '0.2',
+          'anthropic-ratelimit-unified-7d_oi-reset': String(Math.floor((Date.now() + 3600_000) / 1000)),
+        },
+      },
+    ))
+
+    const response = await request({
+      model: 'claude-sonnet-5',
+      messages: [{ role: 'user', content: 'hi' }],
+      stream: false,
+    }, '/api/claude/v1/messages')
+    expect(response.status).toBe(200)
+    expect(mocks.clearAccountModelCooldown).toHaveBeenCalledWith('cl-fable', 'claude-fable-5')
+  }))
+
+  it('records the latest per-turn configuration_update reasoning effort on Responses requests', () => withRelay(async request => {
+    const response = await request({
+      model: 'gpt-6.2-sol',
+      reasoning: { effort: 'low' },
+      input: [
+        { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'hi' }] },
+        { type: 'configuration_update', reasoning: { effort: 'xhigh' } },
+      ],
+      stream: true,
+    }, '/v1/responses')
+    expect(response.status).toBe(200)
+    expect(mocks.logs).toHaveLength(1)
+    expect(mocks.logs[0]?.[33]).toBe('xhigh')
+  }))
 })

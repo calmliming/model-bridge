@@ -9,7 +9,13 @@ const manager = vi.hoisted(() => ({
 
 const scheduler = vi.hoisted(() => ({
   clearAccountCooldown: vi.fn(),
+  clearAccountModelCooldown: vi.fn(),
   markAccountUsed: vi.fn(),
+  modelCooldownUntil: (metadata: unknown, model: string): number | null => {
+    const map = (metadata as { modelCooldowns?: Record<string, unknown> } | null)?.modelCooldowns
+    const value = map?.[model] ?? map?.['claude-fable-5']
+    return typeof value === 'number' ? value : null
+  },
   penalizeAccount: vi.fn(),
   penalizeAccountModel: vi.fn(),
 }))
@@ -232,5 +238,47 @@ describe('testAccountConnectivity (OpenAI probe model)', () => {
 
     expect(result.success).toBe(true)
     expect(probeModel()).toBe('gpt-6.2-sol')
+  })
+})
+
+describe('testAccountConnectivity (Claude Fable 7d_oi recovery)', () => {
+  const futureReset = Date.now() + 3600_000
+  const claudeAccount = {
+    ...deepseekAccount('active', null),
+    id: 'acct-cl',
+    provider: 'claude',
+    name: 'Claude',
+    metadata: { modelCooldowns: { 'claude-fable-5': futureReset } },
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    manager.ensureFreshToken.mockResolvedValue('claude-oauth-token')
+    manager.getAccount.mockResolvedValue(claudeAccount)
+    settings.getQuotaAutopausePercent.mockResolvedValue(100)
+  })
+
+  it('clears the stale Fable model cooldown when 7d_oi utilization recovers below threshold', async () => {
+    upstream.fetchWithConnectTimeout.mockResolvedValueOnce(Response.json({
+      five_hour: { utilization: 10, resets_at: new Date(futureReset).toISOString() },
+      seven_day_overage_included: { utilization: 25, resets_at: new Date(futureReset).toISOString() },
+    }))
+
+    const result = await testAccountConnectivity('acct-cl')
+
+    expect(result.success).toBe(true)
+    expect(scheduler.clearAccountModelCooldown).toHaveBeenCalledWith('acct-cl', 'claude-fable-5')
+    expect(scheduler.penalizeAccountModel).not.toHaveBeenCalled()
+  })
+
+  it('keeps the Fable model cooldown when 7d_oi is absent or still near exhaustion', async () => {
+    upstream.fetchWithConnectTimeout.mockResolvedValueOnce(Response.json({
+      five_hour: { utilization: 10, resets_at: new Date(futureReset).toISOString() },
+      seven_day_overage_included: { utilization: 97, resets_at: new Date(futureReset).toISOString() },
+    }))
+
+    await testAccountConnectivity('acct-cl')
+
+    expect(scheduler.clearAccountModelCooldown).not.toHaveBeenCalled()
   })
 })

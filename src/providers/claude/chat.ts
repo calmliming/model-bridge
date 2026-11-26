@@ -175,6 +175,13 @@ export function chatCompletionsToClaudeMessages(
   if (typeof body.top_p === 'number') out.top_p = body.top_p
   if (typeof body.stop === 'string') out.stop_sequences = [body.stop]
   else if (Array.isArray(body.stop)) out.stop_sequences = body.stop
+  // Preserve client metadata.user_id for Anthropic sticky/session attribution.
+  const metadata = body.metadata && typeof body.metadata === 'object' && !Array.isArray(body.metadata)
+    ? body.metadata as Record<string, unknown>
+    : null
+  if (typeof metadata?.user_id === 'string' && metadata.user_id.trim()) {
+    out.metadata = { user_id: metadata.user_id }
+  }
   return out
 }
 
@@ -210,10 +217,26 @@ interface OpenAIToolCall {
   function: { name: string; arguments: string }
 }
 
-function chatUsageFromCounts(u: UsageData): { prompt_tokens: number; completion_tokens: number; total_tokens: number } {
+function chatUsageFromCounts(u: UsageData): Record<string, unknown> {
   const prompt = u.inputTokens + u.cacheReadTokens + u.cacheCreateTokens
   const completion = u.outputTokens
-  return { prompt_tokens: prompt, completion_tokens: completion, total_tokens: prompt + completion }
+  const promptDetails: Record<string, unknown> = {}
+  if (u.cacheReadTokens > 0) promptDetails.cached_tokens = u.cacheReadTokens
+  if (u.cacheCreateTokens > 0) {
+    promptDetails.cache_creation_tokens = u.cacheCreateTokens
+    if (u.cacheCreate1hTokens !== undefined) {
+      promptDetails.cache_creation = {
+        ephemeral_5m_input_tokens: u.cacheCreateTokens - u.cacheCreate1hTokens,
+        ephemeral_1h_input_tokens: u.cacheCreate1hTokens,
+      }
+    }
+  }
+  return {
+    prompt_tokens: prompt,
+    completion_tokens: completion,
+    total_tokens: prompt + completion,
+    ...(Object.keys(promptDetails).length ? { prompt_tokens_details: promptDetails } : {}),
+  }
 }
 
 /** Converts a non-streaming Anthropic Messages JSON body to a Chat Completion. */

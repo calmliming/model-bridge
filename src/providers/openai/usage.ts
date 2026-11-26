@@ -1,17 +1,19 @@
 import { hasReportedUsage } from '../usageSource'
-import { emptyUsage, usageWithCachedInput, type UsageData } from '../types'
+import { emptyUsage, parseCacheWrite1hTokens, usageWithCachedInput, type EphemeralCacheCreation, type UsageData } from '../types'
 
 export interface CacheWriteUsage {
   cache_write_tokens?: number
   cache_creation_input_tokens?: number
   cache_write_input_tokens?: number
   cache_creation_tokens?: number
+  cache_creation?: EphemeralCacheCreation | null
 }
 
 export interface CacheWriteDetails {
   cache_write_tokens?: number
   cache_creation_tokens?: number
   cache_creation_input_tokens?: number
+  cache_creation?: EphemeralCacheCreation | null
   cache_write_tokens_details?: {
     ttl_30m_tokens?: number
     ttl_12h_tokens?: number
@@ -74,6 +76,11 @@ export function parseOpenAIUsagePayload(u: OpenAIUsage | undefined): UsageData {
     usage.outputTokens -= imageOutput
     usage.imageOutputTokens = imageOutput
   }
+  const cacheCreation = u?.input_tokens_details?.cache_creation ?? u?.cache_creation
+  if (cacheCreation !== undefined && usage.cacheCreateTokens === cacheWrites) {
+    const tokens1h = parseCacheWrite1hTokens(usage.cacheCreateTokens, cacheCreation)
+    if (tokens1h !== undefined) usage.cacheCreate1hTokens = tokens1h
+  }
   return applyCacheWriteDetails(usage, cacheWrites, u?.input_tokens_details)
 }
 
@@ -117,6 +124,11 @@ interface OpenAIStreamEvent {
   response?: OpenAIResponsePayload
 }
 
+function definedEntries<T extends object>(obj: T | undefined): Partial<T> {
+  if (!obj) return {}
+  return Object.fromEntries(Object.entries(obj).filter(([, value]) => value !== undefined)) as Partial<T>
+}
+
 /**
  * Accumulates usage from a Responses API SSE stream. The `response.completed`
  * event carries the final `response.usage`.
@@ -129,9 +141,20 @@ export function createStreamParser() {
       const e = event as OpenAIStreamEvent
       if (typeof e?.response?.service_tier === 'string') usage.serviceTier = e.response.service_tier
       if (e?.response?.usage && hasReportedUsage(e.response.usage)) {
-        reported = { ...reported, ...e.response.usage,
-          input_tokens_details: { ...reported.input_tokens_details, ...e.response.usage.input_tokens_details },
-          output_tokens_details: { ...reported.output_tokens_details, ...e.response.usage.output_tokens_details } }
+        const nextUsage = definedEntries(e.response.usage)
+        reported = {
+          ...reported,
+          ...nextUsage,
+          input_tokens_details: {
+            ...reported.input_tokens_details,
+            ...definedEntries(e.response.usage.input_tokens_details),
+          },
+          output_tokens_details: {
+            ...reported.output_tokens_details,
+            ...definedEntries(e.response.usage.output_tokens_details),
+          },
+        }
+        delete usage.cacheCreate1hTokens
         delete usage.cacheCreate12hTokens
         Object.assign(usage, applyImageMetadata(parseOpenAIUsagePayload(reported), e.response))
       }

@@ -299,6 +299,27 @@ describe('OpenAI Images streaming conversion', () => {
     expect(transform.status()).toBe('success')
   })
 
+  it('emits an error event and marks status as error when stream ends without any final image', () => {
+    const request = generation({ stream: true })
+    const transform = createOpenAIImagesStreamTransform(request)
+    transform.transform({
+      type: 'response.image_generation_call.partial_image',
+      partial_image_b64: 'cGFydGlhbA==',
+      partial_image_index: 0,
+      output_format: 'png',
+    })
+    const flushed = transform.flush()
+    expect(flushed).toEqual([{
+      __modelBridgeSseEvent: true,
+      event: 'error',
+      data: expect.objectContaining({
+        type: 'error',
+        error: expect.objectContaining({ code: 'image_generation_no_output' }),
+      }),
+    }])
+    expect(transform.status()).toBe('error')
+  })
+
   it('parses final upstream usage for billing', () => {
     const request = generation({ stream: true, size: '1024x1024' })
     const parser = createOpenAIImagesUsageParser(request)

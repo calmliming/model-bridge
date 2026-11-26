@@ -960,3 +960,18 @@ it('charges Grok 4.7 image input tokens at the same context tier as text', () =>
   expect(resolveUsagePrice('grok', 'grok-4.7', usage)?.imageInput).toBe(4)
   expect(estimateCost('grok', 'grok-4.7', usage)).toBe(0.800004)
 })
+
+it('charges GPT-6 Astra and GPT-6.1 Sol Ultra Fast at 6x', () => {
+  const usage = { ...emptyUsage(), inputTokens: 1_000_000, outputTokens: 1_000_000, serviceTier: 'ultrafast' }
+  for (const provider of ['openai', 'sub2api']) {
+    const solStd = resolveUsagePrice(provider, 'gpt-6.1-sol', { ...usage, serviceTier: undefined })!
+    const solUltra = resolveUsagePrice(provider, 'gpt-6.1-sol', usage)!
+    expect(solUltra.input).toBeCloseTo(solStd.input * 6, 8)
+    expect(solUltra.output).toBeCloseTo(solStd.output * 6, 8)
+
+    const astraStd = resolveUsagePrice(provider, 'gpt-6-astra', { ...usage, serviceTier: undefined })!
+    const astraUltra = resolveUsagePrice(provider, 'gpt-6-astra', usage)!
+    expect(astraUltra.input).toBeCloseTo(astraStd.input * 6, 8)
+    expect(astraUltra.output).toBeCloseTo(astraStd.output * 6, 8)
+  }
+})

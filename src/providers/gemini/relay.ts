@@ -110,6 +110,15 @@ function cleanSchema(value: unknown): unknown {
       out[key] = val
     }
   }
+  // Gemini requires a single scalar type string, not a JSON Schema type array
+  // such as ["string", "array"] or ["string", "null"].
+  if (Array.isArray(out.type)) {
+    const selected = out.type.find(
+      (item): item is string => typeof item === 'string' && item.trim() !== '' && item.trim().toLowerCase() !== 'null',
+    )
+    if (selected) out.type = selected
+    else delete out.type
+  }
   // Gemini expects homogeneous items, not tuple keywords. Keep every tuple
   // member as an item alternative instead of arbitrarily narrowing to one.
   const tuple = Array.isArray(out.prefixItems) ? out.prefixItems : Array.isArray(out.items) ? out.items : null
@@ -122,9 +131,16 @@ function cleanSchema(value: unknown): unknown {
     delete out.prefixItems
     out.type ??= 'array'
   }
-  if (String(out.type).toLowerCase() === 'array' &&
-      (!out.items || typeof out.items !== 'object' || Array.isArray(out.items) || !Object.keys(out.items).length)) {
-    out.items = { type: 'string' }
+  const hasValidItems =
+    !!out.items && typeof out.items === 'object' && !Array.isArray(out.items) && Object.keys(out.items).length > 0
+  if (out.type == null && hasValidItems) {
+    out.type = 'array'
+  }
+  if (typeof out.type === 'string' && out.type.toLowerCase() === 'array') {
+    if (!hasValidItems) out.items = { type: 'string' }
+  } else {
+    // Gemini rejects `items` on non-array schemas (e.g. `type: ["string", "array"]` narrowed to string).
+    delete out.items
   }
   // Gemini has no `const`, and its enum only constrains strings. A string
   // const becomes a single-value enum; other consts are dropped. With an

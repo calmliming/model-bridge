@@ -90,6 +90,15 @@ describe('chatCompletionsToClaudeMessages', () => {
     expect(out.tools).toEqual([{ name: 'f', description: 'd', input_schema: { type: 'object' } }])
     expect(out.tool_choice).toEqual({ type: 'any' })
   })
+
+  it('preserves client metadata.user_id on Chat Completions to Anthropic conversion', () => {
+    const out = chatCompletionsToClaudeMessages({
+      model: 'claude',
+      messages: [{ role: 'user', content: 'x' }],
+      metadata: { user_id: 'user_abc_session_123', ignored: 'nope' },
+    })
+    expect(out.metadata).toEqual({ user_id: 'user_abc_session_123' })
+  })
 })
 
 describe('mapStopReason', () => {
@@ -124,6 +133,33 @@ describe('claudeMessageToChatCompletion', () => {
     expect(choice.finish_reason).toBe('stop')
     expect(body.usage).toEqual({ prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 })
     expect(usage).toMatchObject({ inputTokens: 10, outputTokens: 5 })
+
+    const withCache = claudeMessageToChatCompletion(
+      {
+        id: 'msg_2',
+        model: 'claude-fable-5-2',
+        content: [{ type: 'text', text: 'cached' }],
+        stop_reason: 'end_turn',
+        usage: {
+          input_tokens: 100,
+          output_tokens: 20,
+          cache_read_input_tokens: 400,
+          cache_creation_input_tokens: 500,
+          cache_creation: { ephemeral_5m_input_tokens: 100, ephemeral_1h_input_tokens: 400 },
+        },
+      },
+      'fallback',
+    )
+    expect(withCache.body.usage).toEqual({
+      prompt_tokens: 1000,
+      completion_tokens: 20,
+      total_tokens: 1020,
+      prompt_tokens_details: {
+        cached_tokens: 400,
+        cache_creation_tokens: 500,
+        cache_creation: { ephemeral_5m_input_tokens: 100, ephemeral_1h_input_tokens: 400 },
+      },
+    })
   })
 
   it('converts tool_use blocks into tool_calls with tool_calls finish reason', () => {

@@ -53,9 +53,10 @@ export function sanitizeAntigravityResponse(payload: unknown): unknown {
 /** Normalize native Gemini frames before the generic SSE rewriting path. */
 export function sanitizeAntigravitySseBlock(block: string): string {
   const lines = block.split('\n')
-  // Preserve established heartbeat frames for clients that accept comments;
-  // other upstream framing metadata is not part of Gemini generation content.
-  const output = lines.filter(line => /^:\s*(?:upstream heartbeat|heartbeat|keepalive|ping)\s*$/i.test(line))
+  // Preserve bare SSE comment frames (`:`) and established heartbeat frames
+  // for clients that accept comments, while stripping arbitrary upstream
+  // comments that may embed private project/account metadata.
+  const output = lines.filter(line => /^:\s*(?:upstream heartbeat|heartbeat|keepalive|ping)?\s*$/i.test(line))
   const payload = lines.filter(line => line.trimStart().startsWith('data:'))
     .map(line => line.trimStart().slice(5).trimStart()).join('\n').trim()
   if (payload === '[DONE]') output.push('data: [DONE]')

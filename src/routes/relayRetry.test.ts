@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { config } from '../config'
-import { classifyBufferedResponsesFailure, classifyUpstreamFailure, isCloudflareBotBlockResponse } from './relay'
+import {
+  classifyBufferedResponsesFailure,
+  classifyMidStreamTerminalFailure,
+  classifyUpstreamFailure,
+  extractRequestedReasoningEffort,
+  isCloudflareBotBlockResponse,
+} from './relay'
 
 const now = Date.parse('2026-10-26T10:00:00Z')
 beforeEach(() => { vi.spyOn(Date, 'now').mockReturnValue(now) })
@@ -137,5 +143,54 @@ describe('Cloudflare 1010 classification', () => {
     expect(isCloudflareBotBlockResponse(text)).toBe(false)
     expect(await classifyUpstreamFailure('openai', new Response(text, { status: 403 })))
       .toEqual({ penalty: null, retryable: false })
+  })
+})
+
+describe('HTTP 408 timeout failover, mid-stream terminal classification, and per-turn effort', () => {
+  it('marks upstream HTTP 408 Request Timeout as retryable with error penalty', async () => {
+    for (const provider of ['openai', 'claude', 'gemini', 'antigravity']) {
+      expect(await classifyUpstreamFailure(provider, new Response('timeout', { status: 408 })))
+        .toEqual({ penalty: 'error', retryable: true })
+    }
+  })
+
+  it('classifies post-output mid-stream terminal errors for account side effects while keeping policy errors penalty-free', async () => {
+    const quotaFailure = await classifyMidStreamTerminalFailure('openai', {
+      type: 'response.failed',
+      response: { error: { code: 'usage_limit_reached', message: 'usage limit reached', resets_in_seconds: 1800 } },
+    }, 'gpt-6.2-sol')
+    expect(quotaFailure).toMatchObject({ penalty: 'rate_limited', accountScoped: true, resetAt: now + 1800_000 })
+
+    const revoked = await classifyMidStreamTerminalFailure('openai', {
+      type: 'error',
+      error: { code: 'token_revoked', status: 401, message: 'revoked' },
+    }, 'gpt-6.2-sol')
+    expect(revoked).toMatchObject({ disable: true })
+
+    const claudeRateLimit = await classifyMidStreamTerminalFailure('claude', {
+      type: 'error',
+      error: { type: 'rate_limit_error', message: 'rate limited' },
+    }, 'claude-sonnet-5')
+    expect(claudeRateLimit).toMatchObject({ penalty: 'rate_limited' })
+
+    const policy = await classifyMidStreamTerminalFailure('openai', {
+      type: 'response.failed',
+      response: { error: { code: 'cyber_policy', message: 'blocked by policy' } },
+    }, 'gpt-6.2-sol')
+    expect(policy).toEqual({ penalty: null, retryable: false })
+  })
+
+  it('prefers the latest input configuration_update effort over top-level reasoning.effort', () => {
+    expect(extractRequestedReasoningEffort({
+      reasoning: { effort: 'low' },
+      input: [
+        { type: 'message', role: 'user', content: 'turn 1' },
+        { type: 'configuration_update', reasoning: { effort: 'medium' } },
+        { type: 'configuration_update', reasoning: { effort: 'xhigh' } },
+      ],
+    })).toBe('xhigh')
+    expect(extractRequestedReasoningEffort({ reasoning: { effort: 'high' }, input: 'hi' })).toBe('high')
+    expect(extractRequestedReasoningEffort({ reasoning_effort: 'medium' })).toBe('medium')
+    expect(extractRequestedReasoningEffort({ input: 'hi' })).toBeNull()
   })
 })

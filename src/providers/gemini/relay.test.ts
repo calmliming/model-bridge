@@ -324,4 +324,33 @@ describe('sanitizeGeminiBody', () => {
     expect(sanitizeGeminiBody(body, 'gemini-3.6-flash')).toBe(body)
     expect(sanitizeGeminiBody(body, 'gemini-3.5-flash')).toBe(body)
   })
+
+  it('normalizes array type declarations and strips items from non-array schemas', () => {
+    const body = {
+      tools: [{
+        functionDeclarations: [{
+          name: 'search',
+          parameters: {
+            type: 'object',
+            properties: {
+              query: { type: ['string', 'array'], items: { type: 'string' } },
+              nullableTags: { type: ['null', 'array'] },
+              impliedList: { items: { type: 'number' } },
+              badStringItems: { type: 'string', items: { type: 'string' } },
+            },
+          },
+        }],
+      }],
+    }
+    const params = (sanitizeGeminiBody(body).tools as any)[0].functionDeclarations[0].parameters
+    expect(params).toEqual({
+      type: 'object',
+      properties: {
+        query: { type: 'string' },
+        nullableTags: { type: 'array', items: { type: 'string' } },
+        impliedList: { type: 'array', items: { type: 'number' } },
+        badStringItems: { type: 'string' },
+      },
+    })
+  })
 })

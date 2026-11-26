@@ -153,6 +153,7 @@ const CLAUDE_COMPAT_RULES: Array<[RegExp, ClaudeCompatRule]> = [
   [/^claude-(?:fable|mythos)-5-1(?:$|-)/i, { stripSampling: true, dropEnabledThinking: false }],
   [SONNET_55_PATTERN, { stripSampling: true, disabledThinking: 'between_tools', dropEnabledThinking: true }],
   [/^claude-opus-5[-.]5(?:$|-)/i, { stripSampling: false, dropEnabledThinking: true }],
+  [/^claude-opus-4[-.][78](?:$|-)/i, { stripSampling: true, dropEnabledThinking: false, allowForcedTools: true }],
   [/^claude-haiku-5[-.]5(?:$|-)/i, { stripSampling: true, disabledThinking: 'disabled', dropEnabledThinking: true, allowForcedTools: true }],
 ]
 
@@ -322,10 +323,38 @@ function systemHasCacheControl(system: SystemBlock[]): boolean {
  * The client's own tool/message breakpoints still constrain it: the total
  * must stay within the cap, and a 1h breakpoint may not follow a 5m one.
  */
+const CLAUDE_CODE_COMPACT_PREAMBLE = 'CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\n\n'
+
+/**
+ * Claude Code compaction requests summarize a conversation once and immediately
+ * discard the old history, so writing their cache breakpoint at 5m avoids
+ * paying 1h cache-write rates for throwaway context while still reading a 1h prefix.
+ */
+export function isClaudeCodeCompactionRequest(body: Record<string, unknown>): boolean {
+  if (!Array.isArray(body.messages)) return false
+  for (let i = body.messages.length - 1; i >= 0; i--) {
+    const raw = body.messages[i]
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue
+    const msg = raw as Record<string, unknown>
+    if (msg.role !== 'user') continue
+    if (typeof msg.content === 'string') return msg.content.startsWith(CLAUDE_CODE_COMPACT_PREAMBLE)
+    if (Array.isArray(msg.content)) {
+      return msg.content.some(block =>
+        !!block && typeof block === 'object' && !Array.isArray(block) &&
+        (block as Record<string, unknown>).type === 'text' &&
+        typeof (block as Record<string, unknown>).text === 'string' &&
+        ((block as Record<string, unknown>).text as string).startsWith(CLAUDE_CODE_COMPACT_PREAMBLE),
+      )
+    }
+    return false
+  }
+  return false
+}
+
 function withSystemCacheBreakpoint(system: SystemBlock[], body: Record<string, unknown>): SystemBlock[] {
   const client = clientCacheBreakpoints(body)
   if (client.count >= MAX_CACHE_BREAKPOINTS) return system
-  const cacheControl = client.messagesUseLongTtl ? LONG_CACHE_CONTROL : CACHE_CONTROL
+  const cacheControl = client.messagesUseLongTtl && !isClaudeCodeCompactionRequest(body) ? LONG_CACHE_CONTROL : CACHE_CONTROL
   for (let i = system.length - 1; i >= 0; i--) {
     if (isBillingHeaderBlock(system[i])) continue
     return [
@@ -347,21 +376,31 @@ function cacheControlOf(value: unknown): Record<string, unknown> | null {
 
 /** Breakpoints the client set on tools and message blocks, including tool_result content. */
 function clientCacheBreakpoints(body: Record<string, unknown>): { count: number; messagesUseLongTtl: boolean } {
-  let count = Array.isArray(body.tools) ? body.tools.filter(tool => cacheControlOf(tool)).length : 0
+  let count = 0
+  if (Array.isArray(body.tools)) {
+    for (const tool of body.tools) {
+      if (cacheControlOf(tool) && ++count >= MAX_CACHE_BREAKPOINTS) {
+        return { count, messagesUseLongTtl: false }
+      }
+    }
+  }
   let messagesUseLongTtl = false
   const visit = (blocks: unknown): void => {
-    if (!Array.isArray(blocks)) return
+    if (!Array.isArray(blocks) || count >= MAX_CACHE_BREAKPOINTS) return
     for (const block of blocks) {
       const cacheControl = cacheControlOf(block)
       if (cacheControl) {
         count++
         if (cacheControl.ttl === '1h') messagesUseLongTtl = true
+        if (count >= MAX_CACHE_BREAKPOINTS) return
       }
       if (block && typeof block === 'object') visit((block as Record<string, unknown>).content)
+      if (count >= MAX_CACHE_BREAKPOINTS) return
     }
   }
   for (const message of Array.isArray(body.messages) ? body.messages : []) {
     if (message && typeof message === 'object') visit((message as Record<string, unknown>).content)
+    if (count >= MAX_CACHE_BREAKPOINTS) break
   }
   return { count, messagesUseLongTtl }
 }

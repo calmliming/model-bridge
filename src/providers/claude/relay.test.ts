@@ -319,4 +319,32 @@ describe('normalizeClaudeMessagesBody', () => {
       expect(body).toMatchObject({ temperature: 0.2, thinking: { type: 'disabled' }, tool_choice: { type: 'any' } })
     }
   })
+
+  it('uses 5m cache TTL for Claude Code compaction requests even when earlier messages use 1h', () => {
+    const body = normalizeClaudeMessagesBody({
+      model: 'claude-sonnet-5',
+      system: 'Be helpful.',
+      messages: [
+        { role: 'user', content: [{ type: 'text', text: 'long history', cache_control: { type: 'ephemeral', ttl: '1h' } }] },
+        { role: 'user', content: [{ type: 'text', text: 'CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\n\nSummarize the conversation.' }] },
+      ],
+    })
+    const system = body.system as Array<{ cache_control?: Record<string, unknown> }>
+    expect(system.at(-1)?.cache_control).toEqual({ type: 'ephemeral' })
+  })
+
+  it.each(['claude-opus-4-7', 'claude-opus-4-8', 'claude-opus-4-8-20261001'])('strips deprecated sampling params for %s without touching forced tools', model => {
+    const body = normalizeClaudeMessagesBody({
+      model,
+      temperature: 1,
+      top_p: 0.9,
+      top_k: 40,
+      tool_choice: { type: 'any' },
+      messages: [{ role: 'user', content: 'hi' }],
+    })
+    expect(body).not.toHaveProperty('temperature')
+    expect(body).not.toHaveProperty('top_p')
+    expect(body).not.toHaveProperty('top_k')
+    expect(body.tool_choice).toEqual({ type: 'any' })
+  })
 })

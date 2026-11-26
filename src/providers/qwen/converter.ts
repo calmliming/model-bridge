@@ -42,6 +42,7 @@ export interface ChatCompletionsRequest {
   frequency_penalty?: number
   presence_penalty?: number
   response_format?: unknown
+  stop?: string | string[]
 }
 
 export const DEFAULT_QWEN_MODEL = 'qwen4-max'
@@ -124,6 +125,9 @@ export function responsesToChatCompletions(
   if (typeof body.frequency_penalty === 'number') out.frequency_penalty = body.frequency_penalty
   if (typeof body.presence_penalty === 'number') out.presence_penalty = body.presence_penalty
   if (body.response_format != null) out.response_format = body.response_format
+  if (typeof body.stop === 'string' || (Array.isArray(body.stop) && body.stop.every(item => typeof item === 'string'))) {
+    out.stop = body.stop as string | string[]
+  }
 
   assertChatImageSupport('qwen', out.model, messages)
   return out

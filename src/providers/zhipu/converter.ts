@@ -43,6 +43,7 @@ export interface ChatCompletionsRequest {
   frequency_penalty?: number
   presence_penalty?: number
   response_format?: unknown
+  stop?: string | string[]
   reasoning_effort?: string
 }
 
@@ -124,6 +125,9 @@ export function responsesToChatCompletions(
   if (typeof body.frequency_penalty === 'number') out.frequency_penalty = body.frequency_penalty
   if (typeof body.presence_penalty === 'number') out.presence_penalty = body.presence_penalty
   if (body.response_format != null) out.response_format = body.response_format
+  if (typeof body.stop === 'string' || (Array.isArray(body.stop) && body.stop.every(item => typeof item === 'string'))) {
+    out.stop = body.stop as string | string[]
+  }
 
   const effort = zhipuResponsesEffort(body, out.model)
   if (effort !== undefined) out.reasoning_effort = effort

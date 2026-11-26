@@ -17,7 +17,7 @@ const CODEX_RESPONSES_URL = 'https://chatgpt.com/backend-api/codex/responses'
 // Reverse-engineered; update here if OpenAI changes the requirements.
 const DEFAULT_INSTRUCTIONS = 'You are Codex, a helpful AI coding assistant.'
 const DEFAULT_OPENAI_BETA = 'responses=experimental'
-const FORBIDDEN_FIELDS = ['max_output_tokens', 'parallel_tool_calls'] as const
+const FORBIDDEN_FIELDS = ['max_output_tokens', 'parallel_tool_calls', 'stop'] as const
 const IMAGE_GENERATION_TOOL_TYPE = 'image_generation'
 // Declared only so replayed web_search_call history validates; cached-only so
 // it cannot reach the live web on the caller's behalf.
@@ -115,25 +115,65 @@ function normalizeResponseTools(body: Record<string, unknown>): void {
   })
 }
 
+const ADDITIONAL_TOOLS_UUID_ID = /^at_([0-9a-f]{8})-([0-9a-f]{4})-([0-9a-f]{4})-([0-9a-f]{4})-([0-9a-f]{12})$/i
+
+/** Compacts UUID-shaped `additional_tools` declaration IDs; other provider IDs stay opaque. */
+export function normalizeCodexAdditionalToolsId(id: string): string {
+  const match = ADDITIONAL_TOOLS_UUID_ID.exec(id)
+  if (!match) return id
+  return `at_${match[1]}${match[2]}${match[3]}${match[4]}${match[5]}`
+}
+
 /**
  * Reconciles Responses item IDs after a client has round-tripped custom/tool
- * search calls through a function-compatible adapter. The Codex endpoint
- * validates the prefix against the item type (`fc_`, `ctc_`, `tsc_`, ...), so
- * retaining a known foreign prefix causes the next replay to fail with 400.
- * Unknown prefixes are left untouched rather than guessed at.
+ * search calls through a function-compatible adapter, and compacts UUID-shaped
+ * `additional_tools` declaration IDs so Codex native tool discovery matches them.
  */
 function normalizeResponseInputItemIds(body: Record<string, unknown>): void {
   if (!Array.isArray(body.input)) return
-  body.input = body.input.map((rawItem) => {
+  const additionalToolsRemap = new Map<string, string>()
+  for (const rawItem of body.input) {
+    if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) continue
+    const item = rawItem as Record<string, unknown>
+    if (item.type === 'additional_tools' && typeof item.id === 'string') {
+      const normalized = normalizeCodexAdditionalToolsId(item.id)
+      if (normalized !== item.id) additionalToolsRemap.set(item.id, normalized)
+    }
+  }
+  let changed = false
+  const nextInput = body.input.map((rawItem) => {
     if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) return rawItem
     const item = rawItem as Record<string, unknown>
+    let updated: Record<string, unknown> | null = null
+    const ensureUpdated = () => (updated ??= { ...item })
+
+    if (item.type === 'additional_tools' && typeof item.id === 'string') {
+      const normalized = additionalToolsRemap.get(item.id)
+      if (normalized) ensureUpdated().id = normalized
+    } else if (additionalToolsRemap.size > 0) {
+      for (const refKey of ['additional_tools_id', 'declaration_id'] as const) {
+        const refVal = item[refKey]
+        if (typeof refVal === 'string') {
+          const normalized = additionalToolsRemap.get(refVal)
+          if (normalized) ensureUpdated()[refKey] = normalized
+        }
+      }
+    }
+
     const id = typeof item.id === 'string' ? item.id.trim() : ''
     const expected = RESPONSES_ITEM_PREFIX_BY_TYPE[String(item.type ?? '')]
-    if (!id || !expected || id.startsWith(expected)) return rawItem
-    const known = RESPONSES_ITEM_ID_PREFIXES.find((prefix) => id.startsWith(prefix))
-    if (!known) return rawItem
-    return { ...item, id: `${expected}${id.slice(known.length)}` }
+    if (id && expected && !id.startsWith(expected)) {
+      const known = RESPONSES_ITEM_ID_PREFIXES.find((prefix) => id.startsWith(prefix))
+      if (known) ensureUpdated().id = `${expected}${id.slice(known.length)}`
+    }
+
+    if (updated) {
+      changed = true
+      return updated
+    }
+    return rawItem
   })
+  if (changed) body.input = nextInput
 }
 
 /** Normalises an incoming Responses-API body to what the Codex backend accepts. */
@@ -141,7 +181,9 @@ export function normalizeOpenaiResponsesBody(
   body: Record<string, unknown>,
   options: { allowImageGeneration?: boolean } = {},
 ): Record<string, unknown> {
-  const out: Record<string, unknown> = { ...sanitizeToolSchemas(normalizeCodexPageContext(body)) }
+  const out: Record<string, unknown> = {
+    ...sanitizeToolSchemas(normalizeCodexPageContext(body), { dropUnsupportedOpenAIPatterns: true }),
+  }
   for (const field of FORBIDDEN_FIELDS) delete out[field]
   normalizeResponseTools(out)
   normalizeResponseInputItemIds(out)

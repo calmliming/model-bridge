@@ -193,6 +193,30 @@ describe('normalizeOpenaiResponsesBody', () => {
     expect(original.input?.[0]).toEqual({ type: 'custom_tool_call', id: 'fc_custom-1', input: '{}' })
   })
 
+  it('compacts UUID-shaped additional_tools declaration IDs and updates references while leaving opaque IDs alone', () => {
+    const uuidId = 'at_12345678-9abc-def0-1234-56789abcdef0'
+    const compactId = 'at_123456789abcdef0123456789abcdef0'
+    const original = {
+      model: 'gpt-6.2-sol',
+      input: [
+        { type: 'additional_tools', id: uuidId, tools: [{ type: 'function', name: 'lookup' }] },
+        { type: 'additional_tools', id: 'at_opaque_custom_id', tools: [] },
+        { type: 'tool_search_call', id: 'tsc_1', additional_tools_id: uuidId, arguments: '{}' },
+        { type: 'tool_search_output', id: 'tso_1', declaration_id: uuidId, output: '[]' },
+      ],
+    }
+
+    const body = normalizeOpenaiResponsesBody(original)
+
+    expect(body.input).toEqual([
+      { type: 'additional_tools', id: compactId, tools: [{ type: 'function', name: 'lookup' }] },
+      { type: 'additional_tools', id: 'at_opaque_custom_id', tools: [] },
+      { type: 'tool_search_call', id: 'tsc_1', additional_tools_id: compactId, arguments: '{}' },
+      { type: 'tool_search_output', id: 'tso_1', declaration_id: compactId, output: '[]' },
+    ])
+    expect((original.input[0] as Record<string, unknown>).id).toBe(uuidId)
+  })
+
   describe('web_search_call history', () => {
     const searchHistory = [
       { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'look it up' }] },

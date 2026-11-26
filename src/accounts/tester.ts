@@ -16,6 +16,7 @@ import {
 import {
   extractAccountQuota,
   extractClaudeOAuthUsageQuota,
+  isQuotaWindowRecovered,
   quotaPauseUntil,
   quotaWindowPauseUntil,
   resolveAutopausePercent,
@@ -24,7 +25,9 @@ import {
 import { getQuotaAutopausePercent } from '../db/settings'
 import {
   clearAccountCooldown,
+  clearAccountModelCooldown,
   markAccountUsed,
+  modelCooldownUntil,
   penalizeAccount,
   penalizeAccountModel,
 } from './scheduler'
@@ -455,10 +458,24 @@ export async function testAccountConnectivity(id: string): Promise<AccountTestRe
   const latencyMs = Date.now() - startedAt
 
   const threshold = resolveAutopausePercent(account.metadata, await getQuotaAutopausePercent())
+  const now = Date.now()
   for (const window of result.quota?.windows ?? []) {
-    if (window.key !== 'model' || !window.model) continue
-    const until = quotaWindowPauseUntil(window, threshold)
-    if (until) await penalizeAccountModel(account.id, window.model, 'rate_limited', until)
+    const modelKey =
+      window.key === 'model' && window.model
+        ? window.model
+        : window.key === 'weekly_fable'
+          ? 'claude-fable-5'
+          : null
+    if (!modelKey) continue
+    const until = quotaWindowPauseUntil(window, threshold, now)
+    if (until) {
+      await penalizeAccountModel(account.id, modelKey, 'rate_limited', until)
+    } else if (
+      isQuotaWindowRecovered(window, threshold) &&
+      (modelCooldownUntil(account.metadata, modelKey) ?? 0) > now
+    ) {
+      await clearAccountModelCooldown(account.id, modelKey)
+    }
   }
   const cooldownUntil = quotaPauseUntil(result.quota, threshold)
   let message = result.message

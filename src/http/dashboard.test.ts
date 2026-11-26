@@ -96,7 +96,11 @@ describe('dashboard navigation sharing /models with the API', () => {
   it('preserves the SPA fallback and API 404 responses', async () => {
     const page = await app.inject('/overview')
     expect(page.statusCode).toBe(200)
+    expect(page.headers['cache-control']).toBe('no-store')
     expect(page.body).toBe(html)
+    const root = await app.inject('/')
+    expect(root.statusCode).toBe(200)
+    expect(root.headers['cache-control']).toBe('no-store')
     const missingApi = await app.inject('/api/nonexistent')
     expect(missingApi.statusCode).toBe(404)
     expect(missingApi.json()).toEqual({ error: 'not found' })

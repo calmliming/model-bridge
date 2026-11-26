@@ -253,6 +253,24 @@ export function quotaWindowPauseUntil(window: AccountQuotaWindow, thresholdPerce
 }
 
 /**
+ * True when an upstream explicitly reports a model-scoped quota window below
+ * the recovery threshold (e.g. after reset credits or window rollover). A
+ * missing utilization never counts as recovered.
+ */
+export function isQuotaWindowRecovered(
+  window: AccountQuotaWindow,
+  thresholdPercent = 100,
+): boolean {
+  if (window.exceeded || window.usedPercent == null || !Number.isFinite(window.usedPercent) || window.usedPercent < 0) {
+    return false
+  }
+  const ceiling = Number.isFinite(thresholdPercent) && thresholdPercent > 0
+    ? Math.min(95, thresholdPercent)
+    : 95
+  return window.usedPercent < ceiling
+}
+
+/**
  * Latest breached window reset that should pause the account, given a usage
  * threshold. A window pauses when the upstream already marks it `exceeded`, or
  * when its `usedPercent` has reached `thresholdPercent`. Returns null if none.

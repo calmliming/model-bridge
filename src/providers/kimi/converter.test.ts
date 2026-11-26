@@ -53,4 +53,9 @@ describe('kimi responsesToChatCompletions', () => {
     // The second assistant must be backfilled so Kimi's all-or-nothing rule holds.
     expect(assistants[1]!.reasoning_content).toBe('')
   })
+
+  it('preserves stop sequences when converting Responses to Chat Completions', () => {
+    expect(responsesToChatCompletions({ model: 'kimi-k3', input: 'hi', stop: 'END' }).stop).toBe('END')
+    expect(responsesToChatCompletions({ model: 'kimi-k3', input: 'hi', stop: ['\n', 'STOP'] }).stop).toEqual(['\n', 'STOP'])
+  })
 })

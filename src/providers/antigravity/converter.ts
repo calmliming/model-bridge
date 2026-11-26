@@ -31,23 +31,29 @@ export function messagesToGemini(body: Record<string, unknown>, model: string): 
   if (!Array.isArray(body.messages)) throw new AntigravityRequestError('messages must be an array')
   const names = new Map<string, string>()
   const contents: Record<string, unknown>[] = []
-  for (const raw of body.messages) {
+  for (let msgIdx = 0; msgIdx < body.messages.length; msgIdx++) {
+    const raw = body.messages[msgIdx]
     const message = object(raw)
     if (!message || !['user', 'assistant'].includes(String(message.role))) throw new AntigravityRequestError('Messages roles must be user or assistant')
     const parts: Record<string, unknown>[] = []
     const toolMedia: Record<string, unknown>[] = []
+    const trailingAfterToolResult: Record<string, unknown>[] = []
+    let sawToolResult = false
+    const isFinalUserMessage = message.role === 'user' && msgIdx === body.messages.length - 1
     for (const block of blocks(message.content)) {
       switch (block.type) {
         case 'text':
           if (typeof block.text !== 'string') throw new AntigravityRequestError('Text blocks require text')
-          parts.push({ text: block.text })
+          if (isFinalUserMessage && sawToolResult) trailingAfterToolResult.push({ text: block.text })
+          else parts.push({ text: block.text })
           break
         case 'thinking':
           if (typeof block.signature !== 'string' || !block.signature) throw new AntigravityRequestError('Thinking history requires its original Antigravity signature; start a new conversation when switching providers')
           parts.push({ text: typeof block.thinking === 'string' ? block.thinking : '', thought: true, thoughtSignature: block.signature })
           break
         case 'image': case 'document':
-          parts.push(media(block))
+          if (isFinalUserMessage && sawToolResult) trailingAfterToolResult.push(media(block))
+          else parts.push(media(block))
           break
         case 'tool_use': {
           if (typeof block.id !== 'string' || typeof block.name !== 'string' || !object(block.input)) throw new AntigravityRequestError('Tool calls require id, name and object input')
@@ -74,6 +80,10 @@ export function messagesToGemini(body: Record<string, unknown>, model: string): 
             }).join('\n')
           }
           const response = block.is_error === true ? { error: content } : { result: content }
+          // If an earlier non-tool part followed an earlier tool_result before another tool_result arrived,
+          // keep those earlier parts in order before appending the next functionResponse.
+          if (trailingAfterToolResult.length) parts.push(...trailingAfterToolResult.splice(0))
+          sawToolResult = true
           parts.push({ functionResponse: { id, name, response } })
           toolMedia.push(...attachments)
           break
@@ -86,6 +96,12 @@ export function messagesToGemini(body: Record<string, unknown>, model: string): 
     // Tool attachments belong to this message, after all of its tool results.
     parts.push(...toolMedia)
     if (parts.length) contents.push({ role: message.role === 'assistant' ? 'model' : 'user', parts })
+    // Gemini/Antigravity rejects trailing user text/media blocks merged into
+    // the final functionResponse turn ("Requests ending with a model turn are
+    // not supported."). Emit them as a separate final user turn.
+    if (trailingAfterToolResult.length) {
+      contents.push({ role: 'user', parts: trailingAfterToolResult })
+    }
   }
   const result: Record<string, unknown> = { contents }
   if (body.system != null) {

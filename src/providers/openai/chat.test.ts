@@ -70,6 +70,43 @@ describe('chatCompletionsToResponses', () => {
     ])
   })
 
+  it('keeps mid-conversation system turns in chronological order as developer items and forwards response_format', () => {
+    const out = chatCompletionsToResponses({
+      model: 'gpt-6.2-sol',
+      messages: [
+        { role: 'system', content: 'Leading instruction' },
+        { role: 'user', content: 'Step 1' },
+        { role: 'system', content: 'Mid-turn hook reminder' },
+        { role: 'user', content: 'Step 2' },
+      ],
+      response_format: {
+        type: 'json_schema',
+        json_schema: { name: 'answer', schema: { type: 'object', properties: { ok: { type: 'boolean' } } } },
+      },
+    })
+    expect(out.instructions).toBe('Leading instruction')
+    expect(out.input).toEqual([
+      { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Step 1' }] },
+      { type: 'message', role: 'developer', content: [{ type: 'input_text', text: 'Mid-turn hook reminder' }] },
+      { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Step 2' }] },
+    ])
+    expect(out.text).toEqual({
+      format: {
+        type: 'json_schema',
+        name: 'answer',
+        schema: { type: 'object', properties: { ok: { type: 'boolean' } } },
+        strict: false,
+      },
+    })
+
+    const strictTrue = chatCompletionsToResponses({
+      model: 'gpt-6.2-sol',
+      messages: [{ role: 'user', content: 'Hi' }],
+      response_format: { type: 'json_schema', json_schema: { name: 'a', schema: {}, strict: true } },
+    })
+    expect(strictTrue.text).toEqual({ format: { type: 'json_schema', name: 'a', schema: {}, strict: true } })
+  })
+
   it('keeps sampling params only where the target model accepts them', () => {
     const base = { messages: [{ role: 'user', content: 'Hi' }], temperature: 0.3, top_p: 0.9 }
     for (const model of ['gpt-5.4', 'gpt-5.6-sol', 'gpt-6-astra', 'gpt-6.1-sol', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6-sol', 'gpt-7']) {

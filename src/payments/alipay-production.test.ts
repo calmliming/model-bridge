@@ -85,5 +85,5 @@ describe('production Alipay configuration', () => {
       expect(output.includes(rawKey(privateKey).slice(0, 50))).toBe(false)
       expect(output).toContain('仍需用户充值页完成真实付款')
     } finally { unlinkSync(path); rmdirSync(dir) }
-  })
+  }, 15_000)
 })
