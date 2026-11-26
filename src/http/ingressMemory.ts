@@ -38,6 +38,7 @@ export function registerIngressMemory(app: FastifyInstance): void {
     }
     reserve(64 * 1024)
     let timer: ReturnType<typeof setTimeout> | undefined
+    const clearUploadTimer = () => clearTimeout(timer)
     class BudgetedUpload extends Transform {
       receivedEncodedLength = 0
       _transform(chunk: Buffer, _encoding: BufferEncoding, callback: TransformCallback) {
@@ -52,18 +53,26 @@ export function registerIngressMemory(app: FastifyInstance): void {
     }
     const stream = new BudgetedUpload()
     const arm = () => {
-      clearTimeout(timer)
+      clearUploadTimer()
       timer = setTimeout(() => stream.destroy(Object.assign(new Error('Upload timed out'), { statusCode: 408 })), config.UPLOAD_TIMEOUT_MS)
       timer.unref()
     }
-    const cleanup = () => { clearTimeout(timer); payload.off('error', onError); request.raw.off('aborted', aborted) }
+    const cleanup = () => {
+      clearUploadTimer()
+      payload.off('error', onError)
+      request.raw.off('aborted', aborted)
+    }
     const onError = (error: Error) => stream.destroy(error)
     const aborted = () => { stream.destroy(); releaseIngressMemory(request) }
+    // Fastify can finish or reject the request body before subscribing to this stream.
+    stream.on('error', clearUploadTimer)
     payload.once('error', onError)
     request.raw.once('aborted', aborted)
+    stream.once('finish', clearUploadTimer)
     stream.once('end', cleanup)
     stream.once('close', cleanup)
     reply.raw.once('close', () => {
+      stream.destroy()
       if (lease.managed) return
       if (reply.raw.writableEnded) releaseIngressMemory(request)
       else { const release = setTimeout(() => releaseIngressMemory(request), config.STREAM_DRAIN_TIMEOUT_MS + 100); release.unref() }
