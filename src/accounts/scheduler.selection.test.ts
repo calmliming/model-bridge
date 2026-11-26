@@ -9,7 +9,7 @@ interface Candidate {
   cooldownUntil: number | null
 }
 
-const mocks = vi.hoisted(() => ({ rows: [] as Candidate[] }))
+const mocks = vi.hoisted(() => ({ rows: [] as Candidate[], stickyAccountId: null as string | null }))
 
 vi.mock('../db/index', () => ({
   db: {
@@ -18,7 +18,7 @@ vi.mock('../db/index', () => ({
   },
 }))
 vi.mock('../db/settings', () => ({ getOpenAiSchedulingStrategy: async () => 'prefer_soonest_reset' }))
-vi.mock('./session', () => ({ getStickyAccountId: async () => null }))
+vi.mock('./session', () => ({ getStickyAccountId: async () => mocks.stickyAccountId }))
 
 import { pickAccount } from './scheduler'
 
@@ -37,11 +37,19 @@ function candidate(id: string, overrides: Partial<Candidate> = {}): Candidate {
 
 beforeEach(() => {
   mocks.rows = []
+  mocks.stickyAccountId = null
   vi.spyOn(Date, 'now').mockReturnValue(NOW)
 })
 afterEach(() => vi.restoreAllMocks())
 
 describe('pickAccount with prefer_soonest_reset', () => {
+  it('carries the binding observed at selection through both reuse and failover', async () => {
+    mocks.rows = [candidate('bound'), candidate('fallback', { effectiveWeight: 10 })]
+    mocks.stickyAccountId = 'bound'
+    expect(await pickAccount('openai', [], 'session')).toMatchObject({ id: 'bound', stickyAccountId: 'bound' })
+    expect(await pickAccount('openai', ['bound'], 'session')).toMatchObject({ id: 'fallback', stickyAccountId: 'bound' })
+  })
+
   it.each([null, {}, metadata(null), metadata(NOW - 1)])(
     'falls back to account weight when both reset times are unknown (%j)', async accountMetadata => {
       mocks.rows = [

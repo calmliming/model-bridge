@@ -112,12 +112,11 @@ export async function pickAccount(
   )
   if (available.length === 0) return null
 
-  if (sessionKey) {
-    const stickyId = await getStickyAccountId(sessionKey, now)
-    if (stickyId) {
-      const stuck = available.find((a) => a.id === stickyId)
-      if (stuck) return stuck
-    }
+  // The relay uses this same snapshot when writing back after the upstream call.
+  const stickyAccountId = sessionKey ? await getStickyAccountId(sessionKey, now) : null
+  if (stickyAccountId) {
+    const stuck = available.find((a) => a.id === stickyAccountId)
+    if (stuck) return { ...stuck, stickyAccountId }
   }
 
   // OpenAI-only "prefer soonest reset" fallback: when enabled, pick the account
@@ -137,7 +136,7 @@ export async function pickAccount(
       if (weightDiff !== 0) return weightDiff
       return (a.lastUsedAt ?? 0) - (b.lastUsedAt ?? 0)
     })
-    return available[0]
+    return { ...available[0]!, stickyAccountId }
   }
 
   available.sort((a, b) => {
@@ -145,7 +144,7 @@ export async function pickAccount(
     if (weightDiff !== 0) return weightDiff
     return (a.lastUsedAt ?? 0) - (b.lastUsedAt ?? 0)
   })
-  return available[0]
+  return { ...available[0]!, stickyAccountId }
 }
 
 /**

@@ -21,6 +21,21 @@ const STICKY_TTL_MS = 30 * 60_000
 /** Sweep expired bindings once the map grows past this many entries. */
 const SWEEP_THRESHOLD = 10_000
 
+const BIND_STICKY_SCRIPT = `
+local current = redis.call('GET', KEYS[1])
+if current and current ~= ARGV[1] and current ~= ARGV[2] then
+  return 0
+end
+return redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[3])
+`
+
+const CLEAR_STICKY_SCRIPT = `
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('DEL', KEYS[1])
+end
+return 0
+`
+
 interface StickyBinding {
   accountId: string
   expiresAt: number
@@ -62,19 +77,25 @@ export async function getStickyAccountId(
   return binding.accountId
 }
 
-/** Binds a session to an account (or refreshes the TTL of an existing binding). */
+/** Only replace the binding seen during selection. A concurrent rebind keeps its account and TTL. */
 export async function bindStickyAccount(
   sessionKey: string,
   accountId: string,
+  previousAccountId: string | null,
   now = Date.now(),
 ): Promise<void> {
   const redis = getRedis()
   if (redis) {
     try {
-      await redis.set(stickyKey(sessionKey), accountId, 'PX', STICKY_TTL_MS)
+      await redis.eval(BIND_STICKY_SCRIPT, 1, stickyKey(sessionKey), accountId, previousAccountId ?? '', STICKY_TTL_MS)
     } catch {
       // 忽略：丢一次绑定只是少了一次缓存预热的机会
     }
+    return
+  }
+  const current = bindings.get(sessionKey)
+  if (current && current.expiresAt > now &&
+      current.accountId !== accountId && current.accountId !== previousAccountId) {
     return
   }
   bindings.delete(sessionKey)
@@ -82,18 +103,18 @@ export async function bindStickyAccount(
   bindings.set(sessionKey, { accountId, expiresAt: now + STICKY_TTL_MS })
 }
 
-/** Drops a session binding (e.g. when its account was disabled). */
-export async function clearStickyAccount(sessionKey: string): Promise<void> {
+/** Release the failed account only while it still owns the binding. */
+export async function clearStickyAccount(sessionKey: string, accountId: string): Promise<void> {
   const redis = getRedis()
   if (redis) {
     try {
-      await redis.del(stickyKey(sessionKey))
+      await redis.eval(CLEAR_STICKY_SCRIPT, 1, stickyKey(sessionKey), accountId)
     } catch {
       // 忽略
     }
     return
   }
-  bindings.delete(sessionKey)
+  if (bindings.get(sessionKey)?.accountId === accountId) bindings.delete(sessionKey)
 }
 
 /** Test/maintenance helper: clears every in-memory binding. */

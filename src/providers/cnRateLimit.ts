@@ -14,5 +14,14 @@ export function isCNFrequencyLimit(provider: string, status: number, text: strin
     try { text = JSON.parse(text)?.error?.message ?? text } catch { /* plain text */ }
     return text.replace(/\s+/g, ' ').trim() === "You've reached your concurrent request limit. Please wait for your ongoing requests to finish and try again."
   }
-  return status === 429 && frequency.test(text)
+  if (status !== 429) return false
+  if (frequency.test(text)) return true
+  if (provider !== 'zhipu') return false
+  if (text.includes('访问量过大')) return true
+  try {
+    const code = JSON.parse(text)?.error?.code
+    return code === '1305' || code === 1305
+  } catch {
+    return false
+  }
 }

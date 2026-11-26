@@ -69,7 +69,8 @@ async function settleTask(task: MediaTask): Promise<MediaTask> {
   return { ...task, settled: true }
 }
 
-type SelectedAccount = NonNullable<Awaited<ReturnType<typeof import('../accounts/scheduler').pickAccount>>>
+type SelectedAccount = Pick<NonNullable<Awaited<ReturnType<typeof getAccount>>>,
+  'id' | 'oauthAccessToken' | 'tokenExpiresAt' | 'concurrencyLimit' | 'proxyUrl'>
 
 /** Reserve persistent capacity and wallet headroom before creating a paid task. */
 async function admitTask(key: AuthedApiKey, account: SelectedAccount, body: GrsaiGenerateRequest, requestedModel: string): Promise<MediaTask> {

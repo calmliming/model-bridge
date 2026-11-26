@@ -20,6 +20,15 @@ describe('Codex Desktop page context', () => {
     expect(input).toEqual(original)
   })
 
+  it('converts standalone terminal context while preserving whitespace and real tool results', () => {
+    const terminal = { type: 'function_call_output', namespace: 'agent', name: 'terminal_info', output: '  build ok\n\t' }
+    const untouched = [{ ...terminal, call_id: 'call_real' }, { ...terminal, namespace: 'functions' }, { ...terminal, output: ' \n' }]
+    expect(normalize([terminal, ...untouched])).toEqual([
+      { type: 'message', role: 'user', content: [{ type: 'input_text', text: '<external_terminal_info>  build ok\n\t</external_terminal_info>' }] },
+      ...untouched,
+    ])
+  })
+
   it('keeps multipart fragments verbatim even when the snapshot splits inside a string', () => {
     const items = ['{"page_id":"page-1","text":"first', 'second"}'].map((fragment, i) => ({ ...page,
       name: `codex_apps_selected_page_part_${i + 1}_of_2`, output: `Companion Page snapshot part ${i + 1} of 2:\r\n${fragment}` }))

@@ -45,7 +45,6 @@ import {
   bindStickyAccount,
   clearStickyAccount,
   computeSessionInfo,
-  getStickyAccountId,
 } from '../accounts/session'
 import { acquireSlot, checkRateLimit, releaseSlot } from '../middleware/limits'
 import { isAllowedModel, isGroupModelAllowed } from '../keys/modelAllowlist'
@@ -1375,7 +1374,7 @@ async function applyFailureSideEffects(
 ): Promise<FailureRetryMode> {
   if (failure.disable) {
     await disableAccount(accountId)
-    if (sessionKey) await clearStickyAccount(sessionKey)
+    if (sessionKey) await clearStickyAccount(sessionKey, accountId)
     return 'next-account'
   }
 
@@ -1393,7 +1392,7 @@ async function applyFailureSideEffects(
       await penalizeAccount(accountId, failure.penalty, cooldownUntil)
     }
   }
-  if (failure.accountScoped && sessionKey) await clearStickyAccount(sessionKey)
+  if (failure.accountScoped && sessionKey) await clearStickyAccount(sessionKey, accountId)
   return 'next-account'
 }
 
@@ -2516,8 +2515,7 @@ async function runRelayLoop(
 
     const accountLimit = account.concurrencyLimit
     const accountSlotKey = accountConcurrencyKey(account.id)
-    const stickyAccountId = sessionKey ? await getStickyAccountId(sessionKey) : null
-    const isStickySelection = stickyAccountId === account.id
+    const isStickySelection = account.stickyAccountId === account.id
     const acquireAccountSlot = async (): Promise<boolean> => {
       if (accountLimit != null && !await acquireSlot(accountSlotKey, accountLimit)) return false
       try {
@@ -2572,7 +2570,7 @@ async function runRelayLoop(
           // penalize — that would overwrite `disabled` with `error` + cooldown
           // and revive the dead token into the pool. Just release and move on.
           request.log.warn(`account ${account.id} disabled: refresh token invalid (${err.signal})`)
-          if (sessionKey) await clearStickyAccount(sessionKey)
+          if (sessionKey) await clearStickyAccount(sessionKey, account.id)
           continue
         }
         request.log.warn(`token refresh failed for ${account.id}: ${(err as Error).message}`)
@@ -2790,7 +2788,9 @@ async function runRelayLoop(
           }
           await markAccountUsed(account.id)
           // Pin this conversation to the account so its prompt cache stays warm.
-          if (sessionKey && !stickyCapacitySpillover) await bindStickyAccount(sessionKey, account.id)
+          if (sessionKey && !stickyCapacitySpillover) {
+            await bindStickyAccount(sessionKey, account.id, account.stickyAccountId)
+          }
         })())
       }
 

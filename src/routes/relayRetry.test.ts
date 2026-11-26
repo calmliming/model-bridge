@@ -9,6 +9,26 @@ const overload = { code: 'server_is_overloaded', message: 'Our servers are curre
 const failed = (error: Record<string, unknown>) => `data: ${JSON.stringify({ type: 'response.failed', response: { error } })}\n\n`
 
 describe('CN reset hint boundaries', () => {
+  it.each([
+    { code: '1305', message: '该模型当前访问量过大，请您稍后再试' },
+    { code: 1305, message: 'Model is busy' },
+    { message: '该模型当前访问量过大' },
+  ])('uses the short cooldown for Zhipu platform overload: %j', async error => {
+    const failure = await classifyUpstreamFailure('zhipu', Response.json({ error }, { status: 429 }))
+    expect(failure).toMatchObject({ penalty: 'rate_limited', retryable: true, accountScoped: true,
+      resetAt: now + config.CN_RATE_LIMIT_COOLDOWN_MS })
+  })
+
+  it('honors Zhipu retry hints and gives explicit quota exhaustion precedence over overload', async () => {
+    const overload = { error: { code: '1305', message: '该模型当前访问量过大' } }
+    const hinted = await classifyUpstreamFailure('zhipu', Response.json(overload, { status: 429, headers: { 'retry-after': '19' } }))
+    expect(hinted.resetAt).toBe(now + 19_000)
+    const exhausted = { error: { code: '1305', message: '该模型当前访问量过大，账户额度已耗尽' } }
+    expect((await classifyUpstreamFailure('zhipu', Response.json(exhausted, { status: 429 }))).resetAt)
+      .toBe(now + config.CN_QUOTA_EXHAUSTED_COOLDOWN_MS)
+    expect((await classifyUpstreamFailure('qwen', Response.json(overload, { status: 429 }))).resetAt).toBeNull()
+  })
+
   it('uses the short fallback for a Kimi Retry-After zero instead of a past deadline', async () => {
     const error = { error: { message: "You've reached your concurrent request limit. Please wait for your ongoing requests to finish and try again." } }
     const failure = await classifyUpstreamFailure('kimi', Response.json(error, { status: 403, headers: { 'retry-after': '0' } }))

@@ -53,6 +53,7 @@ import { adjustWalletUsd } from '../wallet/manager'
 import { resetLimits, currentConcurrency } from '../middleware/limits'
 import { resetInflightReservations } from '../wallet/inflight'
 import { resetCodexCatalogCache } from '../providers/openai/codexCatalog'
+import { bindStickyAccount, computeSessionKey, getStickyAccountId } from '../accounts/session'
 import { config } from '../config'
 
 function sse(events: unknown[]): Response {
@@ -98,8 +99,10 @@ beforeEach(async () => {
   mocks.reservations.clear()
   mocks.cost = 0.01
   mocks.accounts = [{ id: 'account-1', concurrencyLimit: null, metadata: null }]
-  mocks.pickAccount.mockImplementation(async (_provider: string, excluded: string[]) =>
-    mocks.accounts.find(account => !excluded.includes(account.id)) ?? null)
+  mocks.pickAccount.mockImplementation(async (_provider: string, excluded: string[], sessionKey?: string | null) => {
+    const account = mocks.accounts.find(candidate => !excluded.includes(candidate.id))
+    return account ? { ...account, stickyAccountId: sessionKey ? await getStickyAccountId(sessionKey) : null } : null
+  })
   mocks.markAccountUsed.mockResolvedValue(undefined)
   mocks.penalizeAccount.mockResolvedValue(undefined)
   mocks.penalizeAccountModel.mockResolvedValue(undefined)
@@ -2521,6 +2524,42 @@ describe('Responses overload and edge-block recovery', () => {
     expect(JSON.parse(mocks.fetch.mock.calls[0]![1].body).input[0]).toEqual({ type: 'message', role: 'user',
       content: [{ type: 'input_text', text: `<external_codex_apps_open_page>\n${output}\n</external_codex_apps_open_page>` }] })
   }))
+
+  it('forwards standalone terminal context in order through a compatible Responses provider', () => withRelay(async request => {
+    const tool = { type: 'function_call_output', namespace: 'agent', name: 'terminal_info', call_id: 'call_real', output: 'real result' }
+    const user = { role: 'user', content: 'Explain the build' }
+    const response = await request({ model: 'deepseek-flash', input: [
+      { type: 'function_call_output', namespace: 'agent', name: 'terminal_info', output: ' build ok\n' },
+      tool, user,
+    ] })
+    expect(response.status).toBe(200)
+    expect(JSON.parse(mocks.fetch.mock.calls[0]![1].body).input).toEqual([
+      { type: 'message', role: 'user', content: [{ type: 'input_text', text: '<external_terminal_info> build ok\n</external_terminal_info>' }] },
+      tool, user,
+    ])
+  }))
+
+  it('preserves the new account when an older request finishes after a session switch', async () => {
+    const headers = { 'session-id': 'concurrent-rebind' }
+    const key = computeSessionKey('openai', 'key-1', headers, prompt)!
+    await bindStickyAccount(key, 'account-1', null)
+    await withRelay(async request => {
+      let finishFirst!: (response: Response) => void
+      const delayed = new Promise<Response>(resolve => { finishFirst = resolve })
+      mocks.fetch.mockReturnValueOnce(delayed).mockImplementationOnce(openaiResponse)
+      const first = request(prompt, '/v1/responses', headers)
+      try {
+        await vi.waitFor(() => expect(mocks.fetch).toHaveBeenCalledOnce())
+        mocks.accounts = [{ id: 'account-2', concurrencyLimit: null, metadata: null }]
+        expect((await request(prompt, '/v1/responses', headers)).status).toBe(200)
+        await vi.waitFor(async () => expect(await getStickyAccountId(key)).toBe('account-2'))
+      } finally {
+        finishFirst(openaiResponse())
+        expect((await first).status).toBe(200)
+      }
+    })
+    expect(await getStickyAccountId(key)).toBe('account-2')
+  })
 
   it.each([undefined, false, true])('rejects malformed UTF-8 locally before scheduling (stream=%s)', async stream => {
     const app = Fastify()
