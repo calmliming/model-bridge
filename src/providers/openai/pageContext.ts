@@ -53,10 +53,16 @@ export function normalizeCodexPageContext(body: Row): Row {
     if (!item || item.type !== 'function_call_output' || item.namespace !== 'agent' ||
       typeof item.name !== 'string' || typeof item.output !== 'string') return raw
     if ('call_id' in item && (typeof item.call_id !== 'string' || item.call_id.trim())) return raw
-    if (!validPageContext(item.name, item.output)) return raw
+    let text: string
+    if (item.name === 'terminal_info' && item.output.trim()) {
+      text = `<external_terminal_info>${item.output}</external_terminal_info>`
+    } else if (validPageContext(item.name, item.output)) {
+      text = `<external_${item.name}>\n${item.output}\n</external_${item.name}>`
+    } else {
+      return raw
+    }
     changed = true
-    return { type: 'message', role: 'user', content: [{ type: 'input_text',
-      text: `<external_${item.name}>\n${item.output}\n</external_${item.name}>` }] }
+    return { type: 'message', role: 'user', content: [{ type: 'input_text', text }] }
   })
   return changed ? { ...body, input } : body
 }

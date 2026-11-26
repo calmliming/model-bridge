@@ -1,4 +1,7 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { randomUUID } from 'node:crypto'
+import Redis from 'ioredis'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as redisStore from '../store/redis'
 
 import {
   bindStickyAccount,
@@ -13,30 +16,81 @@ afterEach(() => resetStickyBindings())
 
 describe('sticky bindings', () => {
   it('returns the bound account within its TTL', async () => {
-    await bindStickyAccount('s1', 'acc-a', 1_000)
+    await bindStickyAccount('s1', 'acc-a', null, 1_000)
     expect(await getStickyAccountId('s1', 2_000)).toBe('acc-a')
   })
 
   it('expires a binding after the TTL window', async () => {
-    await bindStickyAccount('s1', 'acc-a', 0)
+    await bindStickyAccount('s1', 'acc-a', null, 0)
     // 30 min TTL — just past it.
     expect(await getStickyAccountId('s1', 30 * 60_000 + 1)).toBeNull()
   })
 
   it('rebinding refreshes the account and TTL', async () => {
-    await bindStickyAccount('s1', 'acc-a', 0)
-    await bindStickyAccount('s1', 'acc-b', 10_000)
-    expect(await getStickyAccountId('s1', 20_000)).toBe('acc-b')
+    await bindStickyAccount('s1', 'acc-a', null, 0)
+    await bindStickyAccount('s1', 'acc-b', 'acc-a', 10_000)
+    expect(await getStickyAccountId('s1', 30 * 60_000 + 1)).toBe('acc-b')
+  })
+
+  it.each([null, 'acc-a'])('ignores late writes from a request that observed %s, including its TTL refresh', async observed => {
+    await bindStickyAccount('s1', 'acc-a', null, 0)
+    await bindStickyAccount('s1', 'acc-b', 'acc-a', 100)
+    await bindStickyAccount('s1', 'acc-a', observed, 1_000)
+    await clearStickyAccount('s1', 'acc-a')
+    expect(await getStickyAccountId('s1', 1_001)).toBe('acc-b')
+    expect(await getStickyAccountId('s1', 100 + 30 * 60_000)).toBeNull()
+  })
+
+  it('refreshes a serving account and treats an expired binding as absent', async () => {
+    await bindStickyAccount('s1', 'acc-a', null, 0)
+    await bindStickyAccount('s1', 'acc-a', null, 100)
+    expect(await getStickyAccountId('s1', 30 * 60_000)).toBe('acc-a')
+    await bindStickyAccount('s1', 'acc-b', null, 100 + 30 * 60_000)
+    expect(await getStickyAccountId('s1', 101 + 30 * 60_000)).toBe('acc-b')
   })
 
   it('clearStickyAccount drops the binding', async () => {
-    await bindStickyAccount('s1', 'acc-a', 0)
-    await clearStickyAccount('s1')
+    await bindStickyAccount('s1', 'acc-a', null, 0)
+    await clearStickyAccount('s1', 'acc-a')
     expect(await getStickyAccountId('s1', 1)).toBeNull()
   })
 
   it('returns null for an unknown session', async () => {
     expect(await getStickyAccountId('nope')).toBeNull()
+  })
+
+  it.runIf(process.env.TEST_REDIS_URL)('preserves concurrent Redis rebinds and their TTL', async () => {
+    const url = new URL(process.env.TEST_REDIS_URL!)
+    if (!['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) throw new Error('TEST_REDIS_URL must be local')
+    const redis = new Redis(url.toString())
+    const peer = redis.duplicate()
+    const session = `test-${randomUUID()}`
+    const key = `mb:sticky:${session}`
+    const store = vi.spyOn(redisStore, 'getRedis').mockReturnValue(redis)
+    try {
+      await bindStickyAccount(session, 'a', null)
+      expect(await peer.get(key)).toBe('a')
+      await bindStickyAccount(session, 'b', 'a')
+      expect(await peer.get(key)).toBe('b')
+
+      // Another instance takes ownership while the old request is still running.
+      await peer.set(key, 'c', 'PX', 30_000)
+      await bindStickyAccount(session, 'b', 'a')
+      await clearStickyAccount(session, 'b')
+      expect(await getStickyAccountId(session)).toBe('c')
+      const ttl = await peer.pttl(key)
+      expect(ttl).toBeGreaterThan(0)
+      expect(ttl).toBeLessThanOrEqual(30_000)
+
+      await bindStickyAccount(session, 'c', 'c')
+      expect(await peer.pttl(key)).toBeGreaterThan(30_000)
+      await clearStickyAccount(session, 'c')
+      expect(await peer.get(key)).toBeNull()
+    } finally {
+      store.mockRestore()
+      redis.disconnect()
+      peer.disconnect()
+    }
   })
 })
 
@@ -46,7 +100,7 @@ describe('computeSessionKey', () => {
     const first = { role: 'user', content: 'Fix the bug' }
     const body = { model: 'gpt-6.1-sol', instructions: 'Top-level rules', tools: [{ type: 'function', name: 'shell' }], [field]: [...prefix, first] }
     const key = computeSessionKey('openai', 'stable-tools', {}, body)!
-    await bindStickyAccount(key, 'original-account')
+    await bindStickyAccount(key, 'original-account', null)
     for (const tail of [
       [{ role: 'assistant', content: 'Working' }, { role: 'developer', content: 'New reminder' }],
       [{ type: 'function_call', call_id: 'call-1', name: 'shell', arguments: '{}' },
