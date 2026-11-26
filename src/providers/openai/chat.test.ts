@@ -556,7 +556,16 @@ describe('createOpenaiChatCompletionsStreamTransform', () => {
   })
 })
 
-describe('buildResponsesErrorEvents', () => {
+describe('OpenAI error envelopes', () => {
+  it('preserves structured error fields when converting Responses to buffered or streaming Chat', () => {
+    const error = { code: 'context_length_exceeded', type: 'invalid_request_error', param: 'input', message: 'Input is too long' }
+    const event = { type: 'response.failed', response: { error: { ...error, extra: 'private' } } }
+    const buffered = responsesSseToChatCompletion('data: ' + JSON.stringify(event) + '\n\n', 'test')
+    expect(buffered.body).toEqual({ error })
+    expect(buffered.httpStatus).toBe(400)
+    expect(createOpenaiChatCompletionsStreamTransform().transform(event)).toEqual([{ error }, '[DONE]'])
+  })
+
   it('emits a created → in_progress → failed sequence carrying the error', () => {
     const events = buildResponsesErrorEvents('usage limit reached', 'rate_limit_exceeded') as Array<{
       type: string

@@ -84,6 +84,7 @@ import {
   createChatCompletionStreamParser,
   createOpenaiChatCompletionsStreamTransform,
   inspectResponsesSseTerminalFailure,
+  isResponsesInputError,
   parseChatCompletionUsage,
   responsesSseEmptyCompletionReason,
   responsesSseToChatCompletion,
@@ -166,7 +167,7 @@ import { recordStreamUsage, recordUsage } from '../usage/recorder'
 import { withLiveImageRequest } from '../usage/liveRequests'
 import { emptyUsage, type UsageData } from '../providers/types'
 import { estimateResponsesInputTokens } from './inputTokens'
-import { upstreamRequestId, streamFailureDetails, redactUpstreamError } from '../http/upstreamDiagnostics'
+import { upstreamRequestId, streamFailureDetails, redactUpstreamError, normalizeUpstreamError, type UpstreamErrorDetails } from '../http/upstreamDiagnostics'
 import { buildGrsaiImageRequest, relayGrsaiImages, grsaiImageUsage, createGrsaiImageStream } from '../providers/grsai/images'
 import { publicMediaError, publicModelProvider, publicProviderLabel } from '../providers/publicIdentity'
 
@@ -1307,7 +1308,9 @@ export async function classifyUpstreamFailure(
     return { penalty: 'error', retryable: true, accountScoped: true, locationUnsupported: true }
   }
   if (response.status === 400 || response.status === 404) {
-    if (isModelUnavailable(provider, await readErrorText(response))) {
+    const text = await readErrorText(response)
+    if (response.status === 400 && isResponsesInputError(parsedErrorObject(text))) return { penalty: null, retryable: false }
+    if (isModelUnavailable(provider, text)) {
       return { penalty: 'error', retryable: true, modelScoped: true, modelUnavailable: true }
     }
   }
@@ -1524,7 +1527,7 @@ export async function classifyBufferedResponsesFailure(
   // happens to contain words such as "quota" or "exceeded". Do not let the
   // generic HTTP-400 marker heuristic turn them into a retry/failover.
   const terminalText = `${terminal.code} ${terminal.message}`.toLowerCase()
-  if (isHardResponsesFailure(terminalText)) {
+  if (isResponsesInputError(terminal.error) || isHardResponsesFailure(terminalText)) {
     return { penalty: null, retryable: false }
   }
 
@@ -1558,7 +1561,7 @@ export async function classifyMidStreamTerminalFailure(
   const rawMessage = rawError.message
   const message = typeof rawMessage === 'string' && rawMessage.trim() ? rawMessage.trim() : ''
   const combined = `${code} ${message}`.toLowerCase()
-  if (isHardResponsesFailure(combined)) {
+  if (isResponsesInputError(rawError) || isHardResponsesFailure(combined)) {
     return { penalty: null, retryable: false }
   }
   const explicitStatus = [rawError.status_code, rawError.status, event.status_code, event.status]
@@ -3180,10 +3183,11 @@ async function sendStreaming(
       reply.log.warn(
         `sub2api upstream error for account ${meta.accountId}: HTTP ${upstream.status} ${errorText.slice(0, 2_000)}`,
       )
-      message = redactUrls(message)
+      message = redactUpstreamError(message)
     }
     startStreamingResponse(raw, 200)
-    for (const event of buildResponsesErrorEvents(message, code, { response: { model: meta.model } })) await writeSseData(raw, event)
+    const errorEvents = buildResponsesErrorEvents(message, code, { response: { model: meta.model }, errorFields: extracted })
+    for (const event of errorEvents) await writeSseData(raw, event)
     raw.end()
     await recordStreamUsage({
       apiKeyId: meta.apiKeyId,
@@ -3235,9 +3239,9 @@ async function sendStreaming(
       noteResponsesTerminal(event, jsonState)
       await writeSseData(raw, event)
     } else {
-      const { code, message } = extractUpstreamError(bodyText, upstream.status)
-      const safeMessage = provider.relayToRelay ? redactUrls(message) : message
-      for (const event of buildResponsesErrorEvents(safeMessage, code, { response: { model: meta.model } })) {
+      const error = extractUpstreamError(bodyText, upstream.status)
+      const message = provider.relayToRelay ? redactUpstreamError(error.message) : error.message
+      for (const event of buildResponsesErrorEvents(message, error.code, { response: { model: meta.model }, errorFields: error })) {
         noteResponsesTerminal(event, jsonState)
         await writeSseData(raw, event)
       }
@@ -3664,7 +3668,9 @@ async function sendSanitizedRelayError(
   request.log.warn(
     `sub2api upstream error for account ${meta.accountId}: HTTP ${upstream.status} ${text.slice(0, 2_000)}`,
   )
-  const { code, message } = extractUpstreamError(text, upstream.status)
+  const extracted = extractUpstreamError(text, upstream.status)
+  const code = extracted.code
+  const message = redactUpstreamError(extracted.message)
   const usageWrite = recordUsage({
     apiKeyId: meta.apiKeyId,
     userId: meta.userId,
@@ -3677,7 +3683,7 @@ async function sendSanitizedRelayError(
     usage: { ...emptyUsage(), usageSource: 'missing' },
     status: 'error',
     errorCode: code,
-    errorMessage: redactUrls(message),
+    errorMessage: message,
     upstreamStatus: upstream.status,
     attemptCount: meta.attemptCount,
     upstreamRequestId: meta.upstreamRequestId,
@@ -3690,7 +3696,7 @@ async function sendSanitizedRelayError(
   })
   await reply.code(upstream.status).send({
     type: 'error',
-    error: { type: code, code, message: redactUrls(message) },
+    error: { ...extracted, type: extracted.type ?? code, message },
   })
   await usageWrite
 }
@@ -3723,23 +3729,13 @@ async function sendAntigravityUpstreamError(
   })
 }
 
-/** Extracts a displayable error code + message from an upstream error body. */
-function extractUpstreamError(text: string, status: number): { code: string; message: string } {
+function extractUpstreamError(text: string, status: number): UpstreamErrorDetails {
   if (isGoogleLocationUnsupported(status, text)) return { code: 'google_location_unsupported', message: googleErrorMessage(status, text) }
-  try {
-    const body = JSON.parse(text) as {
-      error?: { message?: unknown; code?: unknown; type?: unknown }
-    }
-    const message = body.error?.message
-    if (typeof message === 'string' && message) {
-      const code = body.error?.code ?? body.error?.type
-      return { code: typeof code === 'string' && code ? code : `upstream_${status}`, message }
-    }
-  } catch {
-    // Not JSON — fall back to the raw text below.
-  }
-  const trimmed = text.trim().slice(0, 500)
-  return { code: `upstream_${status}`, message: trimmed || `Upstream returned HTTP ${status}.` }
+  const code = `upstream_${status}`
+  const fallback = `Upstream returned HTTP ${status}.`
+  const error = parsedErrorObject(text)
+  if (error) return normalizeUpstreamError(error, code, fallback)
+  return { code, message: text.trim().slice(0, 500) || fallback }
 }
 
 /** Buffers a non-streaming response, optionally rewriting the JSON body, and records usage. */

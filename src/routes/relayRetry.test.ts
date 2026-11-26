@@ -55,6 +55,17 @@ describe('CN reset hint boundaries', () => {
 })
 
 describe('request overload retry hints', () => {
+  it.each([
+    { code: 'context_length_exceeded', message: 'Token limit exceeded' },
+    { code: 'invalid_encrypted_content', message: 'Request limit exceeded' },
+    { type: 'invalid_request_error', message: 'Maximum context length exceeded' },
+  ])('treats input errors as terminal before and after stream output: %j', async error => {
+    const expected = { penalty: null, retryable: false }
+    expect(await classifyUpstreamFailure('openai', Response.json({ error }, { status: 400 }))).toEqual(expected)
+    expect(await classifyBufferedResponsesFailure('openai', failed(error))).toEqual(expected)
+    expect(await classifyMidStreamTerminalFailure('openai', { type: 'response.failed', response: { error } })).toEqual(expected)
+  })
+
   it.each<{ headers: Record<string, string>; delay: number }>([
     { headers: { 'retry-after': '6' }, delay: 6000 },
     { headers: { 'retry-after-ms': '7000' }, delay: 7000 },

@@ -28,6 +28,35 @@ function record(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
 }
 
+export interface UpstreamErrorDetails {
+  code: string
+  message: string
+  type?: string
+  param?: string | null
+}
+
+function errorField(value: unknown): string | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value)
+  if (typeof value !== 'string') return undefined
+  const field = value.trim()
+  if (!field || Buffer.byteLength(field) > 256 || /[\u0000-\u001f\u007f]/.test(field)) return undefined
+  return redactUpstreamError(field)
+}
+
+/** Extract only the public fields when translating an upstream error into another protocol. */
+export function normalizeUpstreamError(raw: unknown, fallbackCode: string, fallbackMessage: string): UpstreamErrorDetails {
+  const upstream = record(raw)
+  const type = errorField(upstream?.type)
+  const param = upstream?.param === null ? null : errorField(upstream?.param)
+  const error: UpstreamErrorDetails = {
+    code: errorField(upstream?.code) ?? type ?? fallbackCode,
+    message: typeof upstream?.message === 'string' && upstream.message.trim() ? upstream.message : fallbackMessage,
+  }
+  if (type !== undefined) error.type = type
+  if (param !== undefined) error.param = param
+  return error
+}
+
 export function streamFailureDetails(event: unknown): { code: string; message: string } | null {
   const root = record(event)
   if (!root) return null

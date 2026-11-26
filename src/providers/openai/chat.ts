@@ -1,6 +1,7 @@
 import { hasReportedUsage } from '../usageSource'
 import { splitToolMedia } from '../toolMedia'
 import { randomUUID } from 'node:crypto'
+import { normalizeUpstreamError, type UpstreamErrorDetails } from '../../http/upstreamDiagnostics'
 import { emptyUsage, parseCacheWrite1hTokens, usageWithCachedInput, type EphemeralCacheCreation, type UsageData } from '../types'
 import { createFunctionCallTracker } from './toolCalls'
 import { acceptsOpenAISamplingParams } from './models'
@@ -45,7 +46,7 @@ interface ResponsesUsage extends CacheWriteUsage {
 
 interface ResponsesStreamEvent {
   type?: string
-  error?: { message?: unknown; code?: unknown; type?: unknown; status?: unknown; status_code?: unknown }
+  error?: Record<string, unknown>
   status?: unknown
   status_code?: unknown
   delta?: string
@@ -60,7 +61,7 @@ interface ResponsesStreamEvent {
     created_at?: number
     usage?: ResponsesUsage
     output?: ResponsesOutputItem[]
-    error?: { message?: unknown; code?: unknown; type?: unknown; status?: unknown; status_code?: unknown }
+    error?: Record<string, unknown>
     incomplete_details?: { reason?: unknown }
   }
 }
@@ -436,10 +437,14 @@ export function createChatCompletionStreamParser() {
  */
 export function buildResponsesErrorEvents(message: string, code: string, options: {
   createdAt?: number; sequenceNumber?: number; response?: Record<string, unknown>; started?: boolean
+  errorFields?: Pick<UpstreamErrorDetails, 'type' | 'param'>
 } = {}): unknown[] {
   const id = typeof options.response?.id === 'string' && options.response.id ? options.response.id : `resp_${randomUUID().replace(/-/g, '')}`
   const created = options.createdAt ?? Math.floor(Date.now() / 1000)
   const sequence = options.sequenceNumber ?? 0
+  const error: UpstreamErrorDetails = { code, message }
+  if (options.errorFields?.type !== undefined) error.type = options.errorFields.type
+  if (options.errorFields?.param !== undefined) error.param = options.errorFields.param
   const base = {
     object: 'response',
     model: '',
@@ -457,7 +462,7 @@ export function buildResponsesErrorEvents(message: string, code: string, options
     {
       type: 'response.failed',
       sequence_number: sequence + 2,
-      response: { ...base, status: 'failed', error: { code, message } },
+      response: { ...base, status: 'failed', error },
     },
   ]
   return options.started ? events.slice(2).map(event => ({ ...event, sequence_number: sequence })) : events
@@ -682,7 +687,28 @@ function finishReasonFromIncomplete(reason: unknown): 'length' | 'content_filter
   return null
 }
 
-function responseFailureHttpStatus(code: string, message = ''): number {
+function chatErrorFromEvent(event: ResponsesStreamEvent, fallbackMessage: string) {
+  // A flat error event uses its top-level type as the event discriminator.
+  const raw = event.response?.error ?? event.error ?? { ...event, type: undefined }
+  const error = normalizeUpstreamError(raw, event.type ?? 'response.failed', fallbackMessage)
+  return { ...error, type: error.type ?? error.code }
+}
+
+/** These errors require different input; switching accounts cannot recover the request. */
+export function isResponsesInputError(error: { code?: unknown; type?: unknown; message?: unknown } | null): boolean {
+  if (!error) return false
+  const code = typeof error.code === 'string' ? error.code.trim().toLowerCase() : ''
+  const type = typeof error.type === 'string' ? error.type.trim().toLowerCase() : ''
+  if (['invalid_encrypted_content', 'context_length_exceeded', 'context_too_large'].includes(code || type)) return true
+  if (code && code !== 'invalid_request_error') return false
+  if ((type !== 'invalid_request_error' && code !== 'invalid_request_error') || typeof error.message !== 'string') return false
+  return /\b(?:maximum|max) context length\b/i.test(error.message) ||
+    (/\bcontext (?:window|length)\b/i.test(error.message) && /\b(?:exceed(?:s|ed)?|too (?:large|long))\b/i.test(error.message))
+}
+
+function responseFailureHttpStatus(error: UpstreamErrorDetails): number {
+  const { code, message } = error
+  if (isResponsesInputError(error)) return 400
   const normalized = `${code} ${message}`.toLowerCase()
   if (
     normalized.includes('rate_limit') ||
@@ -712,7 +738,7 @@ export function responsesSseToChatCompletion(
   const doneItems = new Map<number, ResponsesOutputItem>()
   let nextDoneFallbackIndex = 0
   let rawUsage: ResponsesUsage | undefined
-  let failure: { code: string; message: string; httpStatus?: number } | undefined
+  let failure: { error: UpstreamErrorDetails; httpStatus?: number } | undefined
   let incompleteFinish: 'length' | 'content_filter' | null = null
   let serviceTier: string | undefined
   const calls = createFunctionCallTracker()
@@ -763,15 +789,10 @@ export function responsesSseToChatCompletion(
         if (!refusal) refusal = refusalFromOutputItems(effectiveOutput)
         incompleteFinish = finishReasonFromIncomplete(e.response?.incomplete_details?.reason)
       }
-      const err = e.response?.error ?? e.error ?? (e as ResponsesStreamEvent['error'])
-      const message =
-        typeof err?.message === 'string' && err.message
-          ? err.message
-          : e.type === 'response.failed'
-            ? 'Upstream response failed.'
-            : 'Upstream response incomplete.'
-      const rawCode = err?.code ?? err?.type
-      failure = { code: typeof rawCode === 'string' && rawCode ? rawCode : e.type, message, httpStatus: explicitErrorStatus(err, e) }
+      failure = {
+        error: chatErrorFromEvent(e, e.type === 'response.incomplete' ? 'Upstream response incomplete.' : 'Upstream response failed.'),
+        httpStatus: explicitErrorStatus(e.response?.error ?? e.error, e),
+      }
     }
   }
 
@@ -785,10 +806,10 @@ export function responsesSseToChatCompletion(
   // body instead of a hollow success, and flag the usage record as an error.
   if (failure && !incompleteFinish) {
     return {
-      body: { error: { message: failure.message, type: failure.code, code: failure.code } },
+      body: { error: failure.error },
       usage: parsedUsage,
       status: 'error',
-      httpStatus: failure.httpStatus ?? responseFailureHttpStatus(failure.code, failure.message),
+      httpStatus: failure.httpStatus ?? responseFailureHttpStatus(failure.error),
     }
   }
 
@@ -901,14 +922,7 @@ export function createOpenaiChatCompletionsStreamTransform(): {
       if (event.type === 'response.failed' || event.type === 'error') {
         failed = true
         state.completed = true
-        const err = event.response?.error ?? event.error ?? (event as ResponsesStreamEvent['error'])
-        const message =
-          typeof err?.message === 'string' && err.message
-            ? err.message
-            : 'Upstream response failed.'
-        const rawCode = err?.code ?? err?.type
-        const code = typeof rawCode === 'string' && rawCode ? rawCode : 'response.failed'
-        return [{ error: { message, type: code, code } }, '[DONE]']
+        return [{ error: chatErrorFromEvent(event, 'Upstream response failed.') }, '[DONE]']
       }
 
       return toolChunks

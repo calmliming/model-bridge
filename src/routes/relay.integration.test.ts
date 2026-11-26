@@ -610,6 +610,48 @@ describe('Qwen Chat cache usage', () => {
 
 const prompt = { model: 'gpt-5.4', stream: true, input: 'Hi' }
 
+describe('structured OpenAI error fields', () => {
+  it.each([
+    { url: '/v1/responses', status: 400, code: 'context_length_exceeded', param: 'input' },
+    { url: '/api/sub2api/v1/responses', status: 400, code: 'invalid_encrypted_content', param: 'input[2].encrypted_content' },
+    { url: '/v1/responses', status: 200, code: 'invalid_encrypted_content', param: null },
+  ])('carries upstream HTTP $status diagnostics into the terminal event at $url', ({ url, status, code, param }) => withRelay(async request => {
+    if (url.includes('sub2api')) mocks.accounts[0]!.proxyUrl = 'https://relay.example'
+    const error = { type: 'invalid_request_error', code, param, message: 'Request could not be processed' }
+    mocks.fetch.mockResolvedValueOnce(Response.json({ error: { ...error, internal: 'private detail' } }, { status }))
+    const response = await request(prompt, url)
+    expect(response.status, response.body).toBe(200)
+    const output = events(response.body)
+    expect(output.map(event => event.type)).toEqual(['response.created', 'response.in_progress', 'response.failed'])
+    expect(output.at(-1)?.response.error).toEqual(error)
+    expect(mocks.fetch).toHaveBeenCalledOnce()
+    expect(mocks.penalizeAccount).not.toHaveBeenCalled()
+    expect(mocks.penalizeAccountModel).not.toHaveBeenCalled()
+    expect(mocks.logs[0]?.[23]).toBe(code)
+  }))
+
+  it('omits malformed or oversized fields and redacts diagnostic URLs on relay errors', () => withRelay(async request => {
+    mocks.accounts[0]!.proxyUrl = 'https://relay.example'
+    mocks.fetch.mockResolvedValueOnce(Response.json({ error: {
+      code: 'invalid_encrypted_content', type: { private: 'hidden' }, param: 'x'.repeat(257),
+      message: 'Invalid input at https://internal.example/request',
+    } }, { status: 400 }))
+    const response = await request(prompt, '/api/sub2api/v1/responses')
+    expect(events(response.body).at(-1)?.response.error).toEqual({
+      code: 'invalid_encrypted_content', message: 'Invalid input at [redacted-url]',
+    })
+  }))
+
+  it('retains the same public fields on a compatible Chat HTTP error', () => withRelay(async request => {
+    mocks.accounts[0]!.proxyUrl = 'https://relay.example'
+    const error = { code: 'invalid_encrypted_content', type: 'invalid_request_error', param: null, message: 'Invalid input' }
+    mocks.fetch.mockResolvedValueOnce(Response.json({ error: { ...error, internal: 'private detail' } }, { status: 400 }))
+    const response = await request({ model: 'gpt-5.4', messages: [{ role: 'user', content: 'Hi' }] }, '/api/sub2api/v1/chat/completions')
+    expect(response.status).toBe(400)
+    expect(JSON.parse(response.body).error).toEqual(error)
+  }))
+})
+
 describe('weighted subscription relay settlement', () => {
   it.each([
     ['/v1/responses', false], ['/v1/responses', true],
