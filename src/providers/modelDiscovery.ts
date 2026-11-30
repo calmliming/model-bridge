@@ -9,7 +9,7 @@ import { isRetiredXiaomiModel } from './xiaomi/converter'
 import { GRSAI_MODELS } from './grsai/models'
 import { publicModelProvider } from './publicIdentity'
 import { CLAUDE_FABLE_52 } from './claude/models'
-import { KIMI_K31_PRO, KIMI_K31_PRO_HIGHSPEED } from './kimi/models'
+import { isKimiK31Model, KIMI_K31_PRO, KIMI_K31_PRO_BARE, KIMI_K31_PRO_HIGHSPEED, KIMI_K31_PRO_HIGHSPEED_BARE } from './kimi/models'
 import { isMiniMaxImageModel, MINIMAX_IMAGE_MODELS } from './minimax/images'
 
 export interface ModelDiscoveryKey {
@@ -90,7 +90,19 @@ const NATIVE_MODELS: Record<Exclude<ProviderId, 'sub2api' | 'antigravity' | 'grs
   // Kimi Code exposes the K3 model under short aliases as well as the
   // provider-qualified name. Keep them discoverable so a Composite-style key
   // can route the same identifiers that Sub2API v0.1.183 accepts.
-  kimi: [KIMI_K31_PRO, KIMI_K31_PRO_HIGHSPEED, 'kimi-k3', 'kimi-k2.7-code', 'kimi-k2.7-code-highspeed', 'kimi-k2.6', 'k3', 'k3-256k', 'kimi-code/k3'],
+  kimi: [
+    KIMI_K31_PRO,
+    KIMI_K31_PRO_HIGHSPEED,
+    KIMI_K31_PRO_BARE,
+    KIMI_K31_PRO_HIGHSPEED_BARE,
+    'kimi-k3',
+    'kimi-k2.7-code',
+    'kimi-k2.7-code-highspeed',
+    'kimi-k2.6',
+    'k3',
+    'k3-256k',
+    'kimi-code/k3',
+  ],
   minimax: ['MiniMax-M3', 'MiniMax-M2.7', 'MiniMax-M2.7-highspeed', 'MiniMax-M2.5', ...MINIMAX_IMAGE_MODELS],
   grok: ['grok-4.7', 'grok-4.6', 'grok-4.5', 'grok-4.3', 'grok-build-0.1']
 }
@@ -131,7 +143,7 @@ function inferProvider(model: string): ProviderId | null {
   if (lower.startsWith('mimo-')) return 'xiaomi'
   if (lower.startsWith('glm-')) return 'zhipu'
   if (lower.startsWith('qwen')) return 'qwen'
-  if (lower.startsWith('kimi') || lower.startsWith('moonshot') || lower === 'k3' || lower === 'k3-256k' || lower === 'kimi-code/k3')
+  if (lower.startsWith('kimi') || lower.startsWith('moonshot') || lower === 'k3' || lower === 'k3-256k' || lower === 'kimi-code/k3' || isKimiK31Model(lower))
     return 'kimi'
   if (lower.startsWith('minimax-')) return 'minimax'
   if (lower.startsWith('grok')) return 'grok'

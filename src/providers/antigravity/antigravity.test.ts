@@ -40,6 +40,74 @@ describe('Antigravity Messages conversion', () => {
     expect(input).toEqual(original)
   })
 
+  it('keeps parallel tool results contiguous across interleaved notices in non-final and final turns', () => {
+    const calls = [
+      { type: 'tool_use', id: 'call-1', name: 'read', input: { path: 'a.ts' } },
+      { type: 'tool_use', id: 'call-2', name: 'read', input: { path: 'b.ts' } },
+    ]
+    const nonFinal = messagesToGemini({
+      messages: [
+        { role: 'assistant', content: calls },
+        {
+          role: 'user',
+          content: [
+            { type: 'tool_result', tool_use_id: 'call-1', content: 'body-a' },
+            { type: 'text', text: '<system-reminder>interleaved notice</system-reminder>' },
+            { type: 'tool_result', tool_use_id: 'call-2', content: 'body-b' },
+          ],
+        },
+        { role: 'assistant', content: 'Got both.' },
+        { role: 'user', content: 'Next' },
+      ],
+    }, scope.model) as { contents: Array<{ role: string; parts: unknown[] }> }
+    expect(nonFinal.contents[1]).toEqual({
+      role: 'user',
+      parts: [
+        { functionResponse: { id: 'call-1', name: 'read', response: { result: 'body-a' } } },
+        { functionResponse: { id: 'call-2', name: 'read', response: { result: 'body-b' } } },
+        { text: '<system-reminder>interleaved notice</system-reminder>' },
+      ],
+    })
+
+    const finalTurn = messagesToGemini({
+      messages: [
+        { role: 'assistant', content: calls },
+        {
+          role: 'user',
+          content: [
+            { type: 'tool_result', tool_use_id: 'call-1', content: 'body-a' },
+            { type: 'text', text: '<system-reminder>interleaved notice</system-reminder>' },
+            { type: 'tool_result', tool_use_id: 'call-2', content: 'body-b' },
+            { type: 'text', text: 'Wrap up.' },
+          ],
+        },
+      ],
+    }, scope.model) as { contents: Array<{ role: string; parts: unknown[] }> }
+    expect(finalTurn.contents).toEqual([
+      {
+        role: 'model',
+        parts: [
+          { functionCall: { id: 'call-1', name: 'read', args: { path: 'a.ts' } } },
+          { functionCall: { id: 'call-2', name: 'read', args: { path: 'b.ts' } } },
+        ],
+      },
+      {
+        role: 'user',
+        parts: [
+          { functionResponse: { id: 'call-1', name: 'read', response: { result: 'body-a' } } },
+          { functionResponse: { id: 'call-2', name: 'read', response: { result: 'body-b' } } },
+        ],
+      },
+      {
+        role: 'user',
+        parts: [
+          { text: '<system-reminder>interleaved notice</system-reminder>' },
+          { text: 'Wrap up.' },
+        ],
+      },
+    ])
+  })
+
   it('splits trailing user text after tool_result in the final turn into a separate user turn', () => {
     const input = {
       messages: [

@@ -1,12 +1,29 @@
 import { emptyUsage, parseCacheWrite1hTokens, type EphemeralCacheCreation, type UsageData } from '../types'
 
+export interface ClaudeOutputTokensDetails {
+  thinking_tokens?: number
+}
+
 export interface ClaudeUsage {
   input_tokens?: number
   output_tokens?: number
   cache_creation_input_tokens?: number
   cache_read_input_tokens?: number
   cache_creation?: EphemeralCacheCreation | null
+  output_tokens_details?: ClaudeOutputTokensDetails | null
   speed?: 'fast' | 'standard'
+}
+
+function parseThinkingTokens(details: ClaudeOutputTokensDetails | null | undefined): number | undefined {
+  if (!details || typeof details !== 'object') return undefined
+  const raw = details.thinking_tokens
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0) return undefined
+  return Math.trunc(raw)
+}
+
+function clampReasoningTokens(thinkingTokens: number | undefined, outputTokens: number): number {
+  if (thinkingTokens === undefined) return 0
+  return Math.min(Math.max(0, thinkingTokens), Math.max(0, outputTokens))
 }
 
 function cacheCreationBreakdownSum(split?: EphemeralCacheCreation | null): number {
@@ -23,12 +40,14 @@ export function parseClaudeUsage(u: ClaudeUsage | undefined): UsageData {
     ? u.cache_creation_input_tokens : 0
   const cacheCreateTokens = reportedTotal > 0 ? reportedTotal : cacheCreationBreakdownSum(u?.cache_creation)
   const cacheCreate1hTokens = parseCacheWrite1hTokens(cacheCreateTokens, u?.cache_creation)
+  const outputTokens = u?.output_tokens ?? 0
+  // thinking_tokens is a subset of output_tokens (billed once inside output_tokens),
+  // preserved as reasoningTokens for diagnostics and OpenAI Chat/Responses reporting.
+  const reasoningTokens = clampReasoningTokens(parseThinkingTokens(u?.output_tokens_details), outputTokens)
   return {
     inputTokens: u?.input_tokens ?? 0,
-    outputTokens: u?.output_tokens ?? 0,
-    // Anthropic folds thinking tokens into output_tokens and does not break
-    // them out in the usage object, so there is nothing to report separately.
-    reasoningTokens: 0,
+    outputTokens,
+    reasoningTokens,
     cacheCreateTokens,
     ...(cacheCreate1hTokens !== undefined ? { cacheCreate1hTokens } : {}),
     cacheReadTokens: u?.cache_read_input_tokens ?? 0,
@@ -63,12 +82,14 @@ const DELTA_COUNT_FIELDS = [
  */
 export function createStreamParser() {
   let usage = emptyUsage()
+  let reportedThinkingTokens: number | undefined
   return {
     /** Feed one parsed SSE `data:` JSON object. */
     feed(event: unknown): void {
       const e = event as ClaudeStreamEvent
       if (e?.type === 'message_start' && e.message?.usage) {
         usage = parseClaudeUsage(e.message.usage)
+        reportedThinkingTokens = parseThinkingTokens(e.message.usage.output_tokens_details)
       } else if (e?.type === 'message_delta' && e.usage) {
         const previousCacheTotal = usage.cacheCreateTokens
         for (const [field, key] of DELTA_COUNT_FIELDS) {
@@ -80,6 +101,9 @@ export function createStreamParser() {
           if (value === 0 && usage[key] > 0) continue
           usage[key] = value
         }
+        const thinking = parseThinkingTokens(e.usage.output_tokens_details)
+        if (thinking !== undefined) reportedThinkingTokens = thinking
+        usage.reasoningTokens = clampReasoningTokens(reportedThinkingTokens, usage.outputTokens)
         if (usage.cacheCreateTokens === 0 && e.usage.cache_creation) {
           const derived = cacheCreationBreakdownSum(e.usage.cache_creation)
           if (derived > 0) usage.cacheCreateTokens = derived

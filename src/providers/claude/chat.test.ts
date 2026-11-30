@@ -160,6 +160,27 @@ describe('claudeMessageToChatCompletion', () => {
         cache_creation: { ephemeral_5m_input_tokens: 100, ephemeral_1h_input_tokens: 400 },
       },
     })
+
+    const withThinking = claudeMessageToChatCompletion(
+      {
+        id: 'msg_3',
+        model: 'claude-opus-5-5',
+        content: [{ type: 'text', text: 'reasoned' }],
+        stop_reason: 'end_turn',
+        usage: {
+          input_tokens: 50,
+          output_tokens: 40,
+          output_tokens_details: { thinking_tokens: 15 },
+        },
+      },
+      'fallback',
+    )
+    expect(withThinking.body.usage).toEqual({
+      prompt_tokens: 50,
+      completion_tokens: 40,
+      total_tokens: 90,
+      completion_tokens_details: { reasoning_tokens: 15 },
+    })
   })
 
   it('converts tool_use blocks into tool_calls with tool_calls finish reason', () => {
@@ -316,5 +337,28 @@ describe('claudeSseToChatCompletion', () => {
     expect(choice.finish_reason).toBe('stop')
     expect(body.usage).toEqual({ prompt_tokens: 8, completion_tokens: 3, total_tokens: 11 })
     expect(usage).toMatchObject({ inputTokens: 8, outputTokens: 3 })
+
+    const sseThinking = [
+      'event: message_start',
+      'data: {"type":"message_start","message":{"id":"msg_10","model":"claude-opus-5-5","usage":{"input_tokens":12}}}',
+      '',
+      'event: content_block_delta',
+      'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Answer"}}',
+      '',
+      'event: message_delta',
+      'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":20,"output_tokens_details":{"thinking_tokens":7}}}',
+      '',
+      'event: message_stop',
+      'data: {"type":"message_stop"}',
+      '',
+    ].join('\n')
+    const buffered = claudeSseToChatCompletion(sseThinking, 'fallback')
+    expect(buffered.body.usage).toEqual({
+      prompt_tokens: 12,
+      completion_tokens: 20,
+      total_tokens: 32,
+      completion_tokens_details: { reasoning_tokens: 7 },
+    })
+    expect(buffered.usage).toMatchObject({ inputTokens: 12, outputTokens: 20, reasoningTokens: 7 })
   })
 })

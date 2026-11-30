@@ -1754,7 +1754,14 @@ describe('upstream compatibility regressions', () => {
     expect(JSON.parse(mocks.fetch.mock.calls[0]![1].body).model).toBe('gemini-3.8-flash-low')
   }))
 
-  it.each(['gl-python/3.12', 'gl-go/1.25', 'gl-node/22'])('keeps Gemini SSE compatible with %s', language => withRelay(async request => {
+  it.each([
+    ['google-genai-sdk/1.71.0 gl-python/3.12', false],
+    ['google-genai-sdk/1.71.0 gl-go/1.25', false],
+    ['google-genai-sdk/1.30.0 gl-node/v24.22.3', false],
+    ['google-genai-sdk/1.31.9 gl-node/v22.0.0', false],
+    ['google-genai-sdk/1.32.0 gl-node/v24.22.3', true],
+    ['google-genai-sdk/1.71.0 gl-node/22', true],
+  ])('keeps Gemini SSE compatible with %s', (clientHeader, supportsComments) => withRelay(async request => {
     mocks.accounts[0]!.metadata = { project: 'project-1' }
     const payload = { response: { candidates: [{ content: { parts: [{ text: 'Done' }] }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 10 } } }
     mocks.fetch.mockResolvedValueOnce(new Response(`: upstream heartbeat\n\ndata: ${JSON.stringify(payload)}\n\n`,
@@ -1762,10 +1769,9 @@ describe('upstream compatibility regressions', () => {
     const interval = vi.spyOn(globalThis, 'setInterval')
     try {
       const response = await request({ contents: [] }, '/api/antigravity/v1beta/models/gemini-3.8-flash:streamGenerateContent',
-        { 'x-goog-api-client': `google-genai-sdk/1.71.0 ${language}` })
+        { 'user-agent': 'GeminiCLI/0.70.0', 'x-goog-api-client': clientHeader })
       expect(response.status).toBe(200)
       expect(response.body).toContain('Done')
-      const supportsComments = language.startsWith('gl-node')
       expect(response.body.includes(': upstream heartbeat')).toBe(supportsComments)
       expect(interval.mock.calls.some(([, ms]) => ms === 15_000)).toBe(supportsComments)
     } finally {
@@ -1873,11 +1879,16 @@ describe('upstream compatibility regressions', () => {
     expect(mocks.logs[0]?.[26]).toBe(3)
   }))
 
-  it.each([['k3', 'kimi-k3'], ['kimi-k3.1-pro', 'kimi-k3.1-pro']])('routes %s to native Responses and records usage', (model, upstreamModel) => withRelay(async (request) => {
+  it.each([
+    ['k3', 'kimi-k3', '/api/kimi/v1/responses'],
+    ['kimi-k3.1-pro', 'kimi-k3.1-pro', '/api/kimi/v1/responses'],
+    ['k3.1-pro', 'kimi-k3.1-pro', '/v1/responses'],
+    ['k3.1-pro-highspeed', 'kimi-k3.1-pro-highspeed', '/v1/responses'],
+  ])('routes %s to native Responses (%s via %s) and records usage', (model, upstreamModel, path) => withRelay(async (request) => {
     mocks.fetch.mockResolvedValueOnce(new Response(JSON.stringify({ object: 'response', model: upstreamModel, status: 'completed',
       output: [], usage: { input_tokens: 10, output_tokens: 5, input_tokens_details: { cache_write_tokens: 3 } } }),
     { headers: { 'content-type': 'application/json' } }))
-    const response = await request({ model, stream: false, input: 'Hi', tools: [{ type: 'web_search' }] }, '/api/kimi/v1/responses')
+    const response = await request({ model, stream: false, input: 'Hi', tools: [{ type: 'web_search' }] }, path)
     expect(response.contentType).toContain('application/json')
     expect(mocks.fetch.mock.calls[0]?.[0]).toBe('https://api.moonshot.cn/v1/responses')
     expect(JSON.parse(mocks.fetch.mock.calls[0]?.[1].body)).toMatchObject({ model: upstreamModel, tools: [{ type: 'web_search' }] })

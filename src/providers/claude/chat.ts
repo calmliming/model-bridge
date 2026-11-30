@@ -220,6 +220,7 @@ interface OpenAIToolCall {
 function chatUsageFromCounts(u: UsageData): Record<string, unknown> {
   const prompt = u.inputTokens + u.cacheReadTokens + u.cacheCreateTokens
   const completion = u.outputTokens
+  const reasoning = Math.min(Math.max(0, u.reasoningTokens), Math.max(0, completion))
   const promptDetails: Record<string, unknown> = {}
   if (u.cacheReadTokens > 0) promptDetails.cached_tokens = u.cacheReadTokens
   if (u.cacheCreateTokens > 0) {
@@ -236,6 +237,7 @@ function chatUsageFromCounts(u: UsageData): Record<string, unknown> {
     completion_tokens: completion,
     total_tokens: prompt + completion,
     ...(Object.keys(promptDetails).length ? { prompt_tokens_details: promptDetails } : {}),
+    ...(reasoning > 0 ? { completion_tokens_details: { reasoning_tokens: reasoning } } : {}),
   }
 }
 

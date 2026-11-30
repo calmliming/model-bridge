@@ -82,6 +82,19 @@ for (const [provider, create] of Object.entries({ kimi: createKimiResponsesStrea
       expect(events.filter(e => e.type === 'response.function_call_arguments.delta').map(e => e.delta)).toEqual(['{"a":1}', '{}'])
       expect(events.at(-1).response.output.map((x: any) => x.call_id)).toEqual(['call_a', 'call_b'])
     })
+    it('keeps index-less parallel tool calls separate and appends continuation deltas by id or empty id', () => {
+      const stream = create()
+      const events = [
+        ...stream.transform(chunk({ tool_calls: [{ id: 'call_a', function: { name: 'read', arguments: '{"path":' } }] })),
+        ...stream.transform(chunk({ tool_calls: [{ index: null, function: { arguments: '"a.ts"}' } }] })),
+        ...stream.transform(chunk({ tool_calls: [{ id: 'call_b', function: { name: 'write', arguments: '{"path":"b.ts"}' } }] }, 'tool_calls')),
+        ...stream.flush(),
+      ] as any[]
+      const calls = events.at(-1).response.output.filter((item: any) => item.type === 'function_call')
+      expect(calls).toHaveLength(2)
+      expect(calls[0]).toMatchObject({ call_id: 'call_a', name: 'read', arguments: '{"path":"a.ts"}' })
+      expect(calls[1]).toMatchObject({ call_id: 'call_b', name: 'write', arguments: '{"path":"b.ts"}' })
+    })
     it('assembles tool names split across multiple stream deltas without duplicating repeated names', () => {
       const stream = create()
       const events = [

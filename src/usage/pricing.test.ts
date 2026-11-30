@@ -491,6 +491,19 @@ describe('Kimi Code pricing', () => {
       })
     }
   })
+
+  it('prices bare and provider-qualified K3.1 Pro aliases at K3.1 Pro tiers on kimi and sub2api', () => {
+    const k31Pro = resolvePrice('kimi', 'kimi-k3.1-pro')
+    const k31High = resolvePrice('kimi', 'kimi-k3.1-pro-highspeed')
+    for (const provider of ['kimi', 'sub2api'] as const) {
+      for (const model of ['k3.1-pro', 'kimi-code/k3.1-pro']) {
+        expect(resolvePrice(provider, model)).toEqual(k31Pro)
+      }
+      for (const model of ['k3.1-pro-highspeed', 'kimi-code/k3.1-pro-highspeed']) {
+        expect(resolvePrice(provider, model)).toEqual(k31High)
+      }
+    }
+  })
 })
 
 describe('current Claude pricing', () => {

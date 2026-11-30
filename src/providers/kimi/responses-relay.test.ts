@@ -31,6 +31,9 @@ describe('native Kimi Responses', () => {
     expect(supportsNativeKimiResponses('kimi-code/k3')).toBe(true)
     expect(supportsNativeKimiResponses('kimi-k3.1-pro')).toBe(true)
     expect(supportsNativeKimiResponses('kimi-k3.1-pro-highspeed')).toBe(true)
+    expect(supportsNativeKimiResponses('k3.1-pro')).toBe(true)
+    expect(supportsNativeKimiResponses('k3.1-pro-highspeed')).toBe(true)
+    expect(supportsNativeKimiResponses('kimi-code/k3.1-pro')).toBe(true)
     expect(supportsNativeKimiResponses('kimi-k2.7-code')).toBe(false)
   })
   it('charges K3.1 Pro cache writes once at the model-specific rate', async () => {

@@ -9,10 +9,14 @@ describe('kimi mapModel', () => {
     expect(mapModel('moonshot-v1-128k')).toBe('moonshot-v1-128k')
   })
 
-  it('maps Kimi Code K3 aliases to the native K3 identifier', () => {
+  it('maps Kimi Code K3 and K3.1 Pro aliases to canonical Moonshot identifiers', () => {
     expect(mapModel('k3')).toBe('kimi-k3')
     expect(mapModel('k3-256k')).toBe('kimi-k3')
     expect(mapModel('kimi-code/k3')).toBe('kimi-k3')
+    expect(mapModel('k3.1-pro')).toBe('kimi-k3.1-pro')
+    expect(mapModel('k3.1-pro-highspeed')).toBe('kimi-k3.1-pro-highspeed')
+    expect(mapModel('kimi-code/k3.1-pro')).toBe('kimi-k3.1-pro')
+    expect(mapModel('kimi-code/k3.1-pro-highspeed')).toBe('kimi-k3.1-pro-highspeed')
   })
 
   it('rewrites unknown / Codex model names to the flagship', () => {
@@ -52,6 +56,31 @@ describe('kimi responsesToChatCompletions', () => {
     expect(assistants[0]!.reasoning_content).toBe('think')
     // The second assistant must be backfilled so Kimi's all-or-nothing rule holds.
     expect(assistants[1]!.reasoning_content).toBe('')
+  })
+
+  it('merges assistant commentary following function_call into the tool-call turn before tool replies', () => {
+    const out = responsesToChatCompletions({
+      model: 'kimi-k3',
+      input: [
+        { type: 'function_call', call_id: 'call_1', name: 'read', arguments: { path: 'a.ts' } },
+        { type: 'message', role: 'assistant', content: 'Inspecting files now.' },
+        { type: 'function_call', call_id: 'call_2', name: 'read', arguments: '{"path":"b.ts"}' },
+        { type: 'function_call_output', call_id: 'call_1', output: 'A' },
+        { type: 'function_call_output', call_id: 'call_2', output: 'B' },
+      ],
+    })
+    expect(out.messages).toEqual([
+      {
+        role: 'assistant',
+        content: 'Inspecting files now.',
+        tool_calls: [
+          { id: 'call_1', type: 'function', function: { name: 'read', arguments: '{"path":"a.ts"}' } },
+          { id: 'call_2', type: 'function', function: { name: 'read', arguments: '{"path":"b.ts"}' } },
+        ],
+      },
+      { role: 'tool', tool_call_id: 'call_1', content: 'A' },
+      { role: 'tool', tool_call_id: 'call_2', content: 'B' },
+    ])
   })
 
   it('preserves stop sequences when converting Responses to Chat Completions', () => {

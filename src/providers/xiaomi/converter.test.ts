@@ -52,4 +52,23 @@ describe('xiaomi responsesToChatCompletions', () => {
     // The second assistant must be backfilled so MiMo's all-or-nothing rule holds.
     expect(assistants[1]!.reasoning_content).toBe('')
   })
+
+  it('merges assistant commentary following function_call before tool replies', () => {
+    const out = responsesToChatCompletions({
+      model: 'mimo-v2.6-pro',
+      input: [
+        { type: 'function_call', call_id: 'call_1', name: 'read', arguments: '{"path":"a.ts"}' },
+        { type: 'message', role: 'assistant', content: 'Reading file.' },
+        { type: 'function_call_output', call_id: 'call_1', output: 'ok' },
+      ],
+    })
+    expect(out.messages).toEqual([
+      {
+        role: 'assistant',
+        content: 'Reading file.',
+        tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'read', arguments: '{"path":"a.ts"}' } }],
+      },
+      { role: 'tool', tool_call_id: 'call_1', content: 'ok' },
+    ])
+  })
 })

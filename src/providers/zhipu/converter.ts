@@ -1,5 +1,6 @@
 import { zhipuResponsesEffort } from './effort'
 import { liftResponsesToolMedia, chatContent, assertChatImageSupport } from '../toolMedia'
+import { appendAssistantMessage, appendAssistantToolCall } from '../assistantToolMerge'
 /**
  * Converts an OpenAI Responses API request body (what Codex CLI sends) into
  * an OpenAI Chat Completions request body (what Zhipu GLM's upstream accepts
@@ -183,20 +184,9 @@ function convertInputItem(item: unknown, out: ChatMessage[], state: ConvertState
             : JSON.stringify(it.arguments ?? {}),
       },
     }
-    // Merge consecutive function_calls into a single assistant message so the
-    // tool messages can follow as a block (GLM rejects an assistant tool_calls
-    // message that isn't immediately followed by its tool replies).
-    const last = out[out.length - 1]
-    if (last && last.role === 'assistant' && last.tool_calls && last.content == null) {
-      last.tool_calls.push(toolCall)
-      if (state.pendingReasoning && !last.reasoning_content) {
-        last.reasoning_content = state.pendingReasoning
-      }
-    } else {
-      const msg: ChatMessage = { role: 'assistant', content: null, tool_calls: [toolCall] }
-      if (state.pendingReasoning) msg.reasoning_content = state.pendingReasoning
-      out.push(msg)
-    }
+    // Merge consecutive function_calls (and any lead-in assistant text) into a
+    // single assistant message so the tool messages can follow as a block.
+    appendAssistantToolCall(out, toolCall, state.pendingReasoning)
     state.pendingReasoning = ''
     return
   }
@@ -230,12 +220,14 @@ function convertInputItem(item: unknown, out: ChatMessage[], state: ConvertState
         ? rawRole
         : 'user'
 
-  const msg: ChatMessage = { role, content: chatContent(it.content) }
-  if (role === 'assistant' && state.pendingReasoning) {
-    msg.reasoning_content = state.pendingReasoning
+  const content = chatContent(it.content)
+  if (role === 'assistant') {
+    appendAssistantMessage(out, content, state.pendingReasoning)
+    state.pendingReasoning = ''
+    return
   }
   state.pendingReasoning = ''
-  out.push(msg)
+  out.push({ role, content })
 }
 
 function ensureUniformReasoningContent(messages: ChatMessage[]): void {

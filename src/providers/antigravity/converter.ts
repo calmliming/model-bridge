@@ -36,6 +36,7 @@ export function messagesToGemini(body: Record<string, unknown>, model: string): 
     const message = object(raw)
     if (!message || !['user', 'assistant'].includes(String(message.role))) throw new AntigravityRequestError('Messages roles must be user or assistant')
     const parts: Record<string, unknown>[] = []
+    const toolResults: Record<string, unknown>[] = []
     const toolMedia: Record<string, unknown>[] = []
     const trailingAfterToolResult: Record<string, unknown>[] = []
     let sawToolResult = false
@@ -80,11 +81,8 @@ export function messagesToGemini(body: Record<string, unknown>, model: string): 
             }).join('\n')
           }
           const response = block.is_error === true ? { error: content } : { result: content }
-          // If an earlier non-tool part followed an earlier tool_result before another tool_result arrived,
-          // keep those earlier parts in order before appending the next functionResponse.
-          if (trailingAfterToolResult.length) parts.push(...trailingAfterToolResult.splice(0))
           sawToolResult = true
-          parts.push({ functionResponse: { id, name, response } })
+          toolResults.push({ functionResponse: { id, name, response } })
           toolMedia.push(...attachments)
           break
         }
@@ -92,10 +90,10 @@ export function messagesToGemini(body: Record<string, unknown>, model: string): 
           throw new AntigravityRequestError(`Unsupported Messages block type: ${String(block.type).slice(0, 60)}`)
       }
     }
-    // Antigravity requires parallel function responses to stay contiguous.
-    // Tool attachments belong to this message, after all of its tool results.
-    parts.push(...toolMedia)
-    if (parts.length) contents.push({ role: message.role === 'assistant' ? 'model' : 'user', parts })
+    // Antigravity requires parallel function responses to stay contiguous:
+    // interleaved notices and tool attachments must follow all tool results.
+    const orderedParts = [...toolResults, ...parts, ...toolMedia]
+    if (orderedParts.length) contents.push({ role: message.role === 'assistant' ? 'model' : 'user', parts: orderedParts })
     // Gemini/Antigravity rejects trailing user text/media blocks merged into
     // the final functionResponse turn ("Requests ending with a model turn are
     // not supported."). Emit them as a separate final user turn.

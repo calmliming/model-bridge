@@ -89,4 +89,25 @@ describe('Claude stream usage parser', () => {
       { type: 'message_delta', usage: { output_tokens: 20, cache_creation: { ephemeral_5m_input_tokens: 300, ephemeral_1h_input_tokens: 700 } } },
     ])).toMatchObject({ cacheCreateTokens: 1000, cacheCreate1hTokens: 700 })
   })
+
+  it('extracts output_tokens_details.thinking_tokens bounded by output_tokens without changing billing', () => {
+    const jsonUsage = parseJsonUsage({
+      usage: { input_tokens: 100, output_tokens: 40, output_tokens_details: { thinking_tokens: 25 } },
+    })
+    expect(jsonUsage).toMatchObject({ inputTokens: 100, outputTokens: 40, reasoningTokens: 25 })
+    expect(estimateCost('claude', 'claude-opus-5-5', jsonUsage)).toBe(
+      estimateCost('claude', 'claude-opus-5-5', { ...jsonUsage, reasoningTokens: 0 }),
+    )
+
+    // Clamped to output_tokens and allows an explicit 0 in message_delta to replace an earlier count.
+    expect(parse([
+      { type: 'message_start', message: { usage: { input_tokens: 100, output_tokens: 10, output_tokens_details: { thinking_tokens: 25 } } } },
+      { type: 'message_delta', usage: { output_tokens: 50 } },
+    ])).toMatchObject({ outputTokens: 50, reasoningTokens: 25 })
+
+    expect(parse([
+      { type: 'message_start', message: { usage: { input_tokens: 100, output_tokens: 10, output_tokens_details: { thinking_tokens: 8 } } } },
+      { type: 'message_delta', usage: { output_tokens: 50, output_tokens_details: { thinking_tokens: 0 } } },
+    ])).toMatchObject({ outputTokens: 50, reasoningTokens: 0 })
+  })
 })

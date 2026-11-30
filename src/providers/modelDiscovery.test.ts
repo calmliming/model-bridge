@@ -336,8 +336,9 @@ describe('model discovery', () => {
   it('discovers K3.1 Pro and keeps K3 aliases for Kimi-scoped keys', () => {
     const key = { allowedProviders: ['kimi'] as const, allowedModels: null }
     expect(listModelIdsForKey(key)).toEqual([
-      'kimi-k3.1-pro', 'kimi-k3.1-pro-highspeed', 'kimi-k3', 'kimi-k2.7-code',
-      'kimi-k2.7-code-highspeed', 'kimi-k2.6', 'k3', 'k3-256k', 'kimi-code/k3',
+      'kimi-k3.1-pro', 'kimi-k3.1-pro-highspeed', 'k3.1-pro', 'k3.1-pro-highspeed',
+      'kimi-k3', 'kimi-k2.7-code', 'kimi-k2.7-code-highspeed', 'kimi-k2.6',
+      'k3', 'k3-256k', 'kimi-code/k3',
     ])
   })
 

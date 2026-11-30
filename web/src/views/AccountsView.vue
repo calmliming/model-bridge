@@ -398,8 +398,13 @@ function effectiveStatus(row: Account) {
   return row.status
 }
 
-function formatPercent(value: number | null) {
+function formatPercent(value: number | null, precise = false) {
   if (value == null) return '—'
+  if (precise) {
+    if (value <= 0) return '0%'
+    if (value >= 100) return '100%'
+    return value < 0.01 ? '<0.01%' : `${value.toFixed(2)}%`
+  }
   return `${value < 10 ? value.toFixed(1) : Math.round(value)}%`
 }
 
@@ -632,7 +637,8 @@ function renderHealth(row: Account) {
 }
 
 function renderQuotaWindow(window: AccountQuotaWindow) {
-  return h('div', { class: 'quota-row' }, [
+  const isModel = window.key === 'model'
+  return h('div', { class: ['quota-row', isModel ? 'is-model-row' : ''] }, [
     h('span', { class: ['quota-label', quotaWindowClass(window)], title: quotaLabel(window) }, quotaLabel(window)),
     h('span', { class: 'quota-bar-track' }, [
       h('span', {
@@ -640,7 +646,7 @@ function renderQuotaWindow(window: AccountQuotaWindow) {
         style: { width: `${quotaPercent(window)}%` },
       }),
     ]),
-    h('span', { class: ['quota-percent', `is-${quotaStatus(window)}`] }, formatPercent(window.usedPercent)),
+    h('span', { class: ['quota-percent', `is-${quotaStatus(window)}`] }, formatPercent(window.usedPercent, isModel)),
     h('span', { class: 'quota-reset' }, formatDurationUntil(window.resetAt)),
   ])
 }
@@ -3343,14 +3349,22 @@ onBeforeUnmount(() => {
 
 :deep(.quota-row) {
   display: grid;
-  grid-template-columns: 60px 50px 42px minmax(60px, 1fr);
+  grid-template-columns: minmax(60px, 76px) 50px 52px minmax(56px, 1fr);
   align-items: center;
   gap: 8px;
   min-width: 0;
   padding: 2px 0;
 }
 
+:deep(.quota-row.is-model-row) {
+  grid-template-columns: minmax(60px, 138px) 50px 52px minmax(52px, 1fr);
+}
+
 :deep(.quota-label) {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   padding: 1.5px 6px;
   border-radius: 5px;
   font-size: 11px;
@@ -3361,9 +3375,7 @@ onBeforeUnmount(() => {
 }
 
 :deep(.quota-label.is-model) {
-  max-width: 138px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  text-align: left;
   color: #7c3aed;
   background: rgba(237, 233, 254, 0.8);
 }
@@ -3416,6 +3428,7 @@ onBeforeUnmount(() => {
 :deep(.quota-percent) {
   color: rgba(15, 23, 42, 0.68);
   font-weight: 650;
+  font-variant-numeric: tabular-nums;
   text-align: right;
   white-space: nowrap;
 }

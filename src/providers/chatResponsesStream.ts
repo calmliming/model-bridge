@@ -46,6 +46,7 @@ export function createChatResponsesStreamTransform(defaultModel: string): Stream
   let usage: Row | null = null
   const outputs: OutputItem[] = []
   const tools = new Map<number, OutputItem>()
+  let lastToolSlot: number | null = null
   let active: OutputItem | null = null
   const emit = (out: Row[], type: string, fields: Row = {}) => out.push({ type, sequence_number: sequence++, ...fields })
   const response = (status: string): Row => ({ id: responseId, object: 'response', created_at: createdAt,
@@ -79,7 +80,22 @@ export function createChatResponsesStreamTransform(defaultModel: string): Stream
     entry.closed = true
     emit(out, 'response.output_item.done', { output_index: entry.index, item: structuredClone(item) })
   }
-  const closeTools = (out: Row[]) => { for (const entry of tools.values()) close(out, entry) }
+  const closeTools = (out: Row[]) => { for (const entry of tools.values()) close(out, entry); lastToolSlot = null }
+  const resolveToolSlot = (tc: Row): number | null => {
+    if (tc.index !== undefined && tc.index !== null) {
+      return Number.isInteger(tc.index) && tc.index >= 0 ? tc.index : null
+    }
+    const tcId = typeof tc.id === 'string' ? tc.id : ''
+    if (lastToolSlot !== null) {
+      const prev = tools.get(lastToolSlot)
+      if (prev && !prev.closed && (!tcId || (prev.callIdKnown && tcId === prev.item.call_id))) {
+        return lastToolSlot
+      }
+    }
+    let next = tools.size
+    while (tools.has(next)) next++
+    return next
+  }
   const closeActive = (out: Row[]) => { if (active) close(out, active); active = null }
   const appendText = (out: Row[], kind: 'reasoning' | 'message', text: string) => {
     // Tool arguments may interleave with text; keep those items open until finish_reason.
@@ -136,21 +152,25 @@ export function createChatResponsesStreamTransform(defaultModel: string): Stream
         if (Array.isArray(delta.tool_calls) && delta.tool_calls.length) {
           closeActive(out)
           for (const tc of delta.tool_calls) {
-            if (!row(tc) || !Number.isInteger(tc.index) || tc.index < 0) continue
-            let entry = tools.get(tc.index)
+            const toolDelta = row(tc)
+            if (!toolDelta) continue
+            const slot = resolveToolSlot(toolDelta)
+            if (slot === null) continue
+            let entry = tools.get(slot)
             if (!entry || entry.closed) {
               entry = { index: outputs.length, closed: false, added: false, sentArgs: 0, callIdKnown: false,
                 item: { id: id('fc'), type: 'function_call', status: 'in_progress',
-                  call_id: typeof tc.id === 'string' && tc.id ? tc.id : id('call'), name: '', arguments: '' } }
-              tools.set(tc.index, entry)
+                  call_id: typeof toolDelta.id === 'string' && toolDelta.id ? toolDelta.id : id('call'), name: '', arguments: '' } }
+              tools.set(slot, entry)
               outputs.push(entry)
             }
-            if (!entry.added && typeof tc.id === 'string' && tc.id) { entry.item.call_id = tc.id; entry.callIdKnown = true }
-            if (typeof tc.function?.name === 'string' && tc.function.name) {
-              if (!entry.item.name) entry.item.name = tc.function.name
-              else if (!entry.added && tc.function.name !== entry.item.name) entry.item.name += tc.function.name
+            lastToolSlot = slot
+            if (!entry.added && typeof toolDelta.id === 'string' && toolDelta.id) { entry.item.call_id = toolDelta.id; entry.callIdKnown = true }
+            if (typeof toolDelta.function?.name === 'string' && toolDelta.function.name) {
+              if (!entry.item.name) entry.item.name = toolDelta.function.name
+              else if (!entry.added && toolDelta.function.name !== entry.item.name) entry.item.name += toolDelta.function.name
             }
-            const argDelta = typeof tc.function?.arguments === 'string' ? tc.function.arguments : ''
+            const argDelta = typeof toolDelta.function?.arguments === 'string' ? toolDelta.function.arguments : ''
             if (argDelta) entry.item.arguments += argDelta
             // Wait until arguments start arriving (or close() on finish_reason)
             // so tool names split across multiple stream deltas assemble intact.

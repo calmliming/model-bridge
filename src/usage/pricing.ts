@@ -4,7 +4,7 @@ import { resolvePricingOverride } from './pricingOverrides'
 import { NATIVE_IMAGE_MODELS, isNativeImageModel } from '../providers/openai/imageModels'
 import { isGpt61SolModel, isGpt61TerraModel, isGpt62AstraModel, isGpt62SolModel } from '../providers/openai/models'
 import { CLAUDE_FABLE_52, CLAUDE_FABLE_MYTHOS_52 } from '../providers/claude/models'
-import { isKimiK31Model, KIMI_K31_PRO, KIMI_K31_PRO_HIGHSPEED } from '../providers/kimi/models'
+import { canonicalKimiK31Model, isKimiK31Model, KIMI_K31_PRO, KIMI_K31_PRO_HIGHSPEED } from '../providers/kimi/models'
 import {
   canonicalMiniMaxImageModel,
   isMiniMaxImageModel,
@@ -694,9 +694,10 @@ function kimiTier(model: string): keyof typeof KIMI_TIERS {
   // kimi-k3 (incl. the kimi-k3[1m] 1M-context form) → flagship; the k2
   // highspeed lane → its own tier; everything else (kimi-k2.x, moonshot-v1-*)
   // → the cheaper k2 tier.
+  const k31 = canonicalKimiK31Model(model)
+  if (k31 === KIMI_K31_PRO) return 'k31'
+  if (k31 === KIMI_K31_PRO_HIGHSPEED) return 'k31Highspeed'
   const m = model.toLowerCase()
-  if (m === KIMI_K31_PRO) return 'k31'
-  if (m === KIMI_K31_PRO_HIGHSPEED) return 'k31Highspeed'
   if (m.includes('k3')) return 'k3'
   return m.includes('highspeed') ? 'k2Highspeed' : 'k2'
 }
@@ -1349,7 +1350,12 @@ export function resolvePrice(provider: string, model: string, atMs = Date.now())
   // short-circuited here.
   const normalizedModel = model.toLowerCase()
   if ((provider === 'kimi' || provider === 'sub2api') && isKimiK31Model(normalizedModel)) {
-    return priceCache.get(cacheKey(provider, normalizedModel)) ?? KIMI_TIERS[kimiTier(normalizedModel)]
+    const canonical = canonicalKimiK31Model(normalizedModel)!
+    return (
+      priceCache.get(cacheKey(provider, normalizedModel)) ??
+      priceCache.get(cacheKey(provider, canonical)) ??
+      KIMI_TIERS[kimiTier(normalizedModel)]
+    )
   }
   if ((provider === 'minimax' || provider === 'sub2api') && isMiniMaxImageModel(normalizedModel)) {
     return priceCache.get(cacheKey(provider, canonicalMiniMaxImageModel(normalizedModel))) ?? builtinPrice(provider, model, atMs)

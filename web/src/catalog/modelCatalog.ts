@@ -1109,7 +1109,14 @@ export function inferProviderFromModelId(id: string): ProviderId | null {
   if (lower.startsWith('mimo-')) return 'xiaomi'
   if (lower.startsWith('glm-')) return 'zhipu'
   if (lower.startsWith('qwen')) return 'qwen'
-  if (lower.startsWith('kimi') || lower.startsWith('moonshot') || lower === 'k3' || lower === 'k3-256k') return 'kimi'
+  if (
+    lower.startsWith('kimi') ||
+    lower.startsWith('moonshot') ||
+    lower === 'k3' ||
+    lower === 'k3-256k' ||
+    lower === 'k3.1-pro' ||
+    lower === 'k3.1-pro-highspeed'
+  ) return 'kimi'
   if (lower.startsWith('minimax-')) return 'minimax'
   if (lower.startsWith('grok')) return 'grok'
   return null

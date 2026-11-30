@@ -2113,7 +2113,7 @@ export function registerRelayRoutes(app: FastifyInstance): void {
     { test: /^qwen/i, handler: PROVIDERS.qwen! },
     { test: /^minimax-/i, handler: PROVIDERS['minimax']! },
     { test: /^(kimi|moonshot)/i, handler: PROVIDERS.kimi! },
-    { test: /^(k3|k3-256k)$/i, handler: PROVIDERS.kimi! },
+    { test: /^(k3|k3-256k|k3\.1-pro(?:-highspeed)?)$/i, handler: PROVIDERS.kimi! },
   ], PROVIDERS.sub2api!, PROVIDERS.antigravity!)
   const responsesHandler = dispatchByModel(PROVIDERS.openai!, [
     { test: /^deepseek/i, handler: PROVIDERS['deepseek-responses']! },
@@ -2122,7 +2122,7 @@ export function registerRelayRoutes(app: FastifyInstance): void {
     { test: /^qwen/i, handler: PROVIDERS['qwen-responses']! },
     { test: /^minimax-/i, handler: PROVIDERS['minimax-responses']! },
     { test: /^(kimi|moonshot)/i, handler: PROVIDERS['kimi-responses']! },
-    { test: /^(k3|k3-256k)$/i, handler: PROVIDERS['kimi-responses']! },
+    { test: /^(k3|k3-256k|k3\.1-pro(?:-highspeed)?)$/i, handler: PROVIDERS['kimi-responses']! },
     { test: /^grok/i, handler: PROVIDERS.grok! },
   ], PROVIDERS['sub2api-responses']!)
   const chatHandler = dispatchByModel(PROVIDERS['openai-chat']!, [
@@ -2133,7 +2133,7 @@ export function registerRelayRoutes(app: FastifyInstance): void {
     { test: /^qwen/i, handler: PROVIDERS['qwen-chat']! },
     { test: /^minimax-/i, handler: PROVIDERS['minimax-chat']! },
     { test: /^(kimi|moonshot)/i, handler: PROVIDERS['kimi-chat']! },
-    { test: /^(k3|k3-256k)$/i, handler: PROVIDERS['kimi-chat']! },
+    { test: /^(k3|k3-256k|k3\.1-pro(?:-highspeed)?)$/i, handler: PROVIDERS['kimi-chat']! },
     { test: /^grok/i, handler: PROVIDERS['grok-chat']! },
   ], PROVIDERS['sub2api-chat']!)
   app.post('/v1/messages', { preHandler: requireApiKey, bodyLimit: multimodalBodyLimit }, messagesHandler)
@@ -3074,10 +3074,29 @@ const STREAM_HEARTBEAT_MS = 15_000
 // under common reverse-proxy idle timeouts, since no heartbeat runs yet.
 const STREAM_START_PEEK_MS = 20_000
 
+function jsGenAIVersionRejectsSseComments(versionAfterPrefix: string): boolean {
+  const token = versionAfterPrefix.split(/\s/, 1)[0] ?? ''
+  const match = /^(\d+)\.(\d+)/.exec(token)
+  if (!match) return false
+  const major = Number(match[1])
+  const minor = Number(match[2])
+  return major < 1 || (major === 1 && minor < 32)
+}
+
 export function geminiClientRejectsSseComments(headers: FastifyRequest['headers']): boolean {
-  return [headers['user-agent'], headers['x-goog-api-client']].some(value => {
-    const hint = String(value ?? '').toLowerCase()
-    return hint.includes('google-genai-sdk/') && /gl-(go|python)\//.test(hint)
+  const values = [headers['user-agent'], headers['x-goog-api-client']].flatMap(value =>
+    Array.isArray(value) ? value : value == null ? [] : [value],
+  )
+  return values.some(value => {
+    const hint = String(value).trim().toLowerCase()
+    const marker = 'google-genai-sdk/'
+    const idx = hint.indexOf(marker)
+    if (idx < 0) return false
+    if (/gl-(go|python)\//.test(hint)) return true
+    if (hint.includes('gl-node/')) {
+      return jsGenAIVersionRejectsSseComments(hint.slice(idx + marker.length))
+    }
+    return false
   })
 }
 
