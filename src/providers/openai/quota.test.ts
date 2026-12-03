@@ -155,11 +155,29 @@ describe('resetOpenAIQuota', () => {
     const result = await resetOpenAIQuota('tok', 'acct-9')
     expect(result.windowsReset).toBe(2)
 
-    const [url, init] = fetchMock.mock.calls[0]
+    expect(fetchMock.mock.calls.map(([, options]) => options.method)).toEqual(['GET', 'POST'])
+    const [url, init] = fetchMock.mock.calls[1]!
     expect(url).toBe('https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume')
     expect(init.method).toBe('POST')
     const body = JSON.parse(init.body as string)
     expect(body.redeem_request_id).toMatch(/^[0-9a-f-]{36}$/)
+    expect(body).not.toHaveProperty('credit_id')
+  })
+
+  it.each([
+    ['earliest', { available_count: 2, credits: [
+      { creditId: 'later', resetType: 'codex_rate_limits', expiresAt: '2099-02-01T00:00:00Z' },
+      { id: 'used', status: 'spent', expires_at: '2098-12-01T00:00:00Z' },
+      { credit_id: 'first', status: 'available', expires_at: '2099-01-01T00:00:00Z' },
+    ] }, 'first'],
+    ['incomplete', { availableCount: 2, items: [{ id: 'single', expires_at: '2099-01-01T00:00:00Z' }] }, undefined],
+    ['ambiguous', [{ id: 'known', expires_at: '2099-01-01T00:00:00Z' }, { id: 'unknown' }], undefined],
+  ] as const)('issues exactly one consume request for %s details', async (_label, payload, expectedId) => {
+    const mock = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(payload)).mockResolvedValueOnce(Response.json({ windows_reset: 1 }))
+    vi.stubGlobal('fetch', mock)
+    await resetOpenAIQuota('test', 'test-account')
+    expect(mock.mock.calls.map(([, options]) => options?.method)).toEqual(['GET', 'POST'])
+    expect(JSON.parse(mock.mock.calls[1]![1]!.body as string).credit_id).toBe(expectedId)
   })
 
   it('raises an error when no reset credit is available', async () => {

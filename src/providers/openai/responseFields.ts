@@ -4,7 +4,41 @@ function row(value: unknown): Row | null {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Row : null
 }
 
-/** Repair only absent/null fields; complete native payloads retain their bytes. */
+const responseFrameName = /^event:[ \t]*(error|response\.[\w.]+)[ \t]*\r?$/m
+
+/** Responses upstreams sometimes put the event type only in the SSE event line. */
+export function withResponsesFrameType(value: unknown, block: string): unknown {
+  const object = row(value)
+  if (!object || object.type != null) return value
+  const type = responseFrameName.exec(block)?.[1]
+  return type ? { ...object, type } : value
+}
+
+function withoutReviewDetail(value: Row): Row {
+  if (Object.hasOwn(value, 'misalignment')) {
+    const { misalignment: _, ...publicFields } = value
+    value = publicFields
+  }
+  const error = row(value.error)
+  if (!error || !Object.hasOwn(error, 'misalignment')) return value
+  const { misalignment: _, ...publicError } = error
+  return { ...value, error: publicError }
+}
+
+/** Keep the public error envelope while removing review data scoped to the shared upstream account. */
+export function publicResponsesPayload(value: unknown, frameType?: string, httpError = false): unknown {
+  const object = row(value)
+  if (!object) return value
+  const failed = httpError || object.type === 'error' || object.type === 'response.failed' ||
+    frameType === 'error' || frameType === 'response.failed' || object.status === 'failed'
+  const payload = row(object.response)
+  const out = failed || payload?.status === 'failed' ? withoutReviewDetail(object) : object
+  if (!payload || (!failed && payload.status !== 'failed')) return out
+  const response = withoutReviewDetail(payload)
+  return response === payload ? out : { ...out, response }
+}
+
+/** Repair absent/null fields and retain complete public payloads byte-for-byte. */
 export function createResponsesFieldNormalizer(options?: { restoreInstructions: boolean; instructions: unknown }) {
   let timestamp: number | undefined
   let sequence = 0
@@ -19,7 +53,8 @@ export function createResponsesFieldNormalizer(options?: { restoreInstructions: 
     if (typeof value.created_at === 'number' && Number.isFinite(value.created_at)) timestamp ??= value.created_at
     return value.created_at == null ? { ...value, created_at: createdAt() } : value
   }
-  const event = (value: unknown): unknown => {
+  const event = (raw: unknown, frameType?: string): unknown => {
+    const value = publicResponsesPayload(raw, frameType)
     const object = row(value)
     if (!object || typeof object.type !== 'string' || !object.type.startsWith('response.')) return value
     if (object.type === 'response.created' || object.type === 'response.in_progress') started = true
@@ -46,7 +81,8 @@ export function createResponsesFieldNormalizer(options?: { restoreInstructions: 
     errorContext: (model: string) => ({ response: { ...snapshot, model: snapshot.model || model }, started,
       createdAt: createdAt(), sequenceNumber: sequence }),
     event,
-    json(value: unknown): unknown {
+    json(raw: unknown, httpError = false): unknown {
+      const value = publicResponsesPayload(raw, undefined, httpError)
       const object = row(value)
       if (!object) return value
       const payload = row(object.response)
@@ -63,7 +99,7 @@ export function createResponsesFieldNormalizer(options?: { restoreInstructions: 
       if (!data || data === '[DONE]') return block
       let parsed: unknown
       try { parsed = JSON.parse(data) } catch { return block }
-      const normalized = event(parsed)
+      const normalized = event(withResponsesFrameType(parsed, block), responseFrameName.exec(block)?.[1])
       if (normalized === parsed) return block
       let emitted = false
       return lines.flatMap(line => {

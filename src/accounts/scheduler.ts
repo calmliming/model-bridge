@@ -253,6 +253,7 @@ export async function accountAvailability(
   model?: string | null,
   groupId: string | null = null,
   now = Date.now(),
+  imageTier?: ImageSizeTier | 'auto',
 ): Promise<AccountAvailability> {
   const rows = await db
     .select({
@@ -272,7 +273,7 @@ export async function accountAvailability(
     ))
 
   const summary: AccountAvailability = {
-    total: rows.length,
+    total: 0,
     active: 0,
     cooling: 0,
     disabled: 0,
@@ -280,6 +281,8 @@ export async function accountAvailability(
     earliestCooldownUntil: null,
   }
   for (const row of rows) {
+    if (provider === 'openai' && imageTier && imageTier !== 'auto' && !accountAllowsImageTier(row.metadata, imageTier)) continue
+    summary.total++
     if (row.status === 'disabled') {
       summary.disabled += 1
       continue
@@ -297,6 +300,11 @@ export async function accountAvailability(
     summary.active += 1
   }
   return summary
+}
+
+/** Only advertise a recovery time when every eligible account is in persisted cooldown. */
+export function poolCooldownUntil(summary: AccountAvailability): number | null {
+  return summary.cooling > 0 && summary.active === 0 ? summary.earliestCooldownUntil : null
 }
 
 /** "（还有 42 秒）" for a cooldown that is about to expire, plus the count. */

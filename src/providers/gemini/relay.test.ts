@@ -218,7 +218,7 @@ describe('sanitizeGeminiBody', () => {
     expect(parameters.properties.kind).toEqual({ const: 'search' })
   })
 
-  it('cleans nested schemas inside dependentSchemas, dependencies, and conditional keywords', () => {
+  it('keeps unsupported conditional constraints as hints on Vertex parameters', () => {
     const parameters = {
       type: 'object',
       dependentSchemas: {
@@ -236,26 +236,34 @@ describe('sanitizeGeminiBody', () => {
     }
     const body = { tools: [{ functionDeclarations: [{ name: 'complex', parameters }] }] }
     const params = (sanitizeGeminiBody(body).tools as any)[0].functionDeclarations[0].parameters
-    expect(params).toEqual({
-      type: 'object',
-      dependentSchemas: {
-        mode: { type: 'object', properties: { sub: { type: 'string', enum: ['x'] } } },
-      },
-      dependencies: {
-        a: ['b'],
-        c: { type: 'object', properties: { flag: { type: 'string', enum: ['on'] } } },
-      },
-      if: { properties: { kind: { type: 'string', enum: ['v1'] } } },
-      then: { properties: { target: { type: 'string' } } },
-      else: { properties: { fallback: { type: 'string', enum: ['none'] } } },
-      propertyNames: { type: 'string' },
-      contains: { type: 'string', enum: ['needle'] },
-    })
+    expect(Object.keys(params).sort()).toEqual(['description', 'type'])
+    for (const [key, value] of Object.entries(parameters)) {
+      if (key !== 'type') expect(params.description).toContain(`${key}: ${JSON.stringify(value)}`)
+    }
   })
 
   it('returns the body unchanged when there are no tools', () => {
     const body = { contents: [{ role: 'user', parts: [{ text: 'hi' }] }] }
     expect(sanitizeGeminiBody(body)).toBe(body)
+  })
+
+  it('keeps named properties and supported formats while converting Vertex unions', () => {
+    const parameters = { type: 'object', properties: {
+      propertyNames: { type: 'string', format: 'date' }, definitions: { type: 'integer', format: 'int64' },
+      id: { type: 'string', format: 'uuid', description: 'ID.' },
+      variant: { oneOf: [{ type: 'string' }, { type: 'integer' }] },
+    }, propertyNames: { type: 'string' } }
+    const declarations = [{ name: 'lookup', parameters, parametersJsonSchema: parameters }]
+    const result = sanitizeGeminiBody({ tools: [{ function_declarations: declarations }] })
+    const decl = (result.tools as Array<{ function_declarations: typeof declarations }>)[0]!.function_declarations[0]!
+    expect(decl.parameters).toMatchObject({ properties: {
+      propertyNames: { type: 'string', format: 'date' }, definitions: { type: 'integer', format: 'int64' },
+      id: { type: 'string', description: 'ID. [Constraint: format: uuid]' },
+      variant: { anyOf: [{ type: 'string' }, { type: 'integer' }] },
+    } })
+    expect(decl.parameters).not.toHaveProperty('propertyNames')
+    expect(decl.parameters.properties.id).not.toHaveProperty('format')
+    expect(decl.parametersJsonSchema.properties.id.format).toBe('uuid')
   })
 
   it('does not mutate the original body', () => {

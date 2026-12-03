@@ -37,7 +37,12 @@ export function expandLocalSchemaReferences(root: unknown): unknown {
     }
     return Object.fromEntries(Object.entries(input)
       .filter(([key]) => !['$defs', 'definitions'].includes(key))
-      .map(([key, value]) => [key, expand(value, refs, depth + 1)]))
+      .map(([key, value]) => {
+        if ((key === 'properties' || key === 'defs' || key === 'dependentSchemas') && value && typeof value === 'object' && !Array.isArray(value)) {
+          return [key, Object.fromEntries(Object.entries(value).map(([name, schema]) => [name, expand(schema, refs, depth + 2)]))]
+        }
+        return [key, expand(value, refs, depth + 1)]
+      }))
   }
   return expand(root, new Set(), 0)
 }

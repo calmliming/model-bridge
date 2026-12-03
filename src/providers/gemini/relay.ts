@@ -52,6 +52,17 @@ const SCHEMA_LIST_OR_NODE_KEYS = new Set([
   'contentSchema',
 ])
 
+// Code Assist accepts a subset of Vertex Schema. const, oneOf and prefixItems
+// are intermediate keys consumed by the conversions below.
+const VERTEX_FIELDS = new Set(['type', 'description', 'format', 'enum', 'required', 'properties',
+  'propertyOrdering', 'minimum', 'maximum', 'minProperties', 'maxProperties', 'pattern', 'example',
+  'items', 'anyOf', 'ref', 'defs', 'const', 'oneOf', 'prefixItems'])
+const VERTEX_FORMATS = new Map([
+  ['string', new Set(['email', 'byte', 'date', 'date-time', 'password', 'enum'])],
+  ['integer', new Set(['int32', 'int64'])],
+  ['number', new Set(['float', 'double'])],
+])
+
 /**
  * Gemini enums are string-valued even when the incoming JSON Schema contains
  * scalar numbers/booleans. Keep scalar values losslessly as strings and drop
@@ -81,30 +92,32 @@ function normalizeGeminiEnum(value: unknown): unknown[] | null {
 }
 
 /** Recursively strips Gemini-incompatible JSON Schema fields from a tool schema. */
-function cleanSchema(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(cleanSchema)
+function cleanSchema(value: unknown, vertex: boolean): unknown {
+  if (Array.isArray(value)) return value.map(child => cleanSchema(child, vertex))
   if (!value || typeof value !== 'object') return value
   const input = value as Record<string, unknown>
   const out: Record<string, unknown> = {}
-  for (const [key, val] of Object.entries(input)) {
-    if (UNSUPPORTED_SCHEMA_KEYS.has(key)) continue
+  const constraints: string[] = []
+  for (const [sourceKey, val] of Object.entries(input)) {
+    if (UNSUPPORTED_SCHEMA_KEYS.has(sourceKey)) continue
+    if (vertex && (!VERTEX_FIELDS.has(sourceKey) || (sourceKey === 'oneOf' && 'anyOf' in input))) {
+      if (!sourceKey.startsWith('$')) constraints.push(`${sourceKey}: ${typeof val === 'string' ? val : JSON.stringify(val)}`)
+      continue
+    }
+    const key = vertex && sourceKey === 'oneOf' ? 'anyOf' : sourceKey
     if (key === 'required' && val === null) continue
-    if (SCHEMA_MAP_KEYS.has(key) && val && typeof val === 'object' && !Array.isArray(val)) {
-      const props: Record<string, unknown> = {}
-      for (const [propName, propSchema] of Object.entries(val as Record<string, unknown>)) {
-        props[propName] = cleanSchema(propSchema)
-      }
-      out[key] = props
+    if ((SCHEMA_MAP_KEYS.has(key) || key === 'defs') && val && typeof val === 'object' && !Array.isArray(val)) {
+      out[key] = Object.fromEntries(Object.entries(val).map(([name, child]) => [name, cleanSchema(child, vertex)]))
     } else if (key === 'dependencies' && val && typeof val === 'object' && !Array.isArray(val)) {
       const deps: Record<string, unknown> = {}
       for (const [depName, depSchema] of Object.entries(val as Record<string, unknown>)) {
         deps[depName] = depSchema && typeof depSchema === 'object' && !Array.isArray(depSchema)
-          ? cleanSchema(depSchema)
+          ? cleanSchema(depSchema, vertex)
           : depSchema
       }
       out[key] = deps
     } else if (SCHEMA_LIST_OR_NODE_KEYS.has(key)) {
-      out[key] = cleanSchema(val)
+      out[key] = cleanSchema(val, vertex)
     } else {
       // Scalars (type, description, enum, required, format, …) pass through.
       out[key] = val
@@ -162,11 +175,20 @@ function cleanSchema(value: unknown): unknown {
     if (normalized) out.enum = normalized
     else delete out.enum
   }
+  if (vertex && 'format' in out && !(typeof out.type === 'string' && typeof out.format === 'string' &&
+      VERTEX_FORMATS.get(out.type.toLowerCase())?.has(out.format))) {
+    if (typeof out.format === 'string') constraints.push(`format: ${out.format}`)
+    delete out.format
+  }
+  if (constraints.length) {
+    const prefix = typeof out.description === 'string' && out.description ? out.description + ' ' : ''
+    out.description = `${prefix}[Constraint: ${constraints.sort().join(', ')}]`
+  }
   return out
 }
 
-function sanitizeSchema(value: unknown): unknown {
-  return cleanSchema(expandLocalSchemaReferences(value))
+function sanitizeSchema(value: unknown, vertex = true): unknown {
+  return cleanSchema(expandLocalSchemaReferences(value), vertex)
 }
 
 /**
@@ -184,23 +206,25 @@ export function sanitizeGeminiBody(
     const tools = body.tools.map((tool) => {
       if (!tool || typeof tool !== 'object' || Array.isArray(tool)) return tool
       const t = tool as Record<string, unknown>
-      if (!Array.isArray(t.functionDeclarations)) return tool
-      const functionDeclarations = t.functionDeclarations.map((decl) => {
+      const key = Array.isArray(t.functionDeclarations) ? 'functionDeclarations' : 'function_declarations'
+      const declarations = t[key]
+      if (!Array.isArray(declarations)) return tool
+      const functionDeclarations = declarations.map((decl) => {
         if (!decl || typeof decl !== 'object' || Array.isArray(decl)) return decl
         const d = decl as Record<string, unknown>
         const next: Record<string, unknown> = { ...d }
         if (d.parameters && typeof d.parameters === 'object') {
           next.parameters = sanitizeSchema(d.parameters)
         }
-        if (d.parametersJsonSchema && typeof d.parametersJsonSchema === 'object') {
-          next.parametersJsonSchema = sanitizeSchema(d.parametersJsonSchema)
+        for (const jsonKey of ['parametersJsonSchema', 'parameters_json_schema']) {
+          if (d[jsonKey] && typeof d[jsonKey] === 'object') next[jsonKey] = sanitizeSchema(d[jsonKey], false)
         }
         if (d.response && typeof d.response === 'object') {
           next.response = sanitizeSchema(d.response)
         }
         return next
       })
-      return { ...t, functionDeclarations }
+      return { ...t, [key]: functionDeclarations }
     })
     cleaned = { ...body, tools }
   }

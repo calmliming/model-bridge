@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { isRequestIdHeader, upstreamRequestId, streamFailureDetails } from './upstreamDiagnostics'
+import { isRequestIdHeader, isUpstreamConnectionReset, upstreamRequestId, streamFailureDetails } from './upstreamDiagnostics'
 
 describe('upstream diagnostics', () => {
+  it('only replays established-socket resets, excluding cancellation, handshake and timeout', () => {
+    const reset = Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' })
+    expect(isUpstreamConnectionReset(new TypeError('fetch failed', { cause: reset }))).toBe(true)
+    for (const failure of [Object.assign(new Error('connect ECONNRESET'), { code: 'ECONNRESET', syscall: 'connect' }),
+      new Error('deadline exceeded', { cause: reset }), new DOMException('cancelled', 'AbortError'),
+      Object.assign(new Error('socket closed'), { code: 'UND_ERR_SOCKET', socket: { bytesWritten: 0 } })]) {
+      expect(isUpstreamConnectionReset(failure)).toBe(false)
+    }
+  })
   it('uses a custom request id header before provider defaults', () => {
     expect(upstreamRequestId(new Headers({ 'trace-id': 'trace-1', 'x-request-id': 'request-1' }), 'trace-id')).toBe('trace-1')
     expect(upstreamRequestId(new Headers({ 'x-request-id': 'request-1' }))).toBe('request-1')

@@ -76,6 +76,24 @@ describe('Responses required output fields', () => {
     expect(createResponsesFieldNormalizer().sseBlock(block)).toBe(block)
   })
 
+  it('keeps public errors in failed JSON and named SSE frames without sharing review details', () => {
+    const normalizer = createResponsesFieldNormalizer()
+    const error = { code: 'sample', message: 'example', param: 'input', misalignment: { details: 'private-marker' } }
+    const response = { object: 'response', status: 'failed', error, created_at: 123 }
+    for (const input of [response, { response }, { type: 'error', error }, { type: 'response.failed', error, response }]) {
+      const safe = JSON.stringify(normalizer.json(input))
+      expect(safe).not.toContain('private-marker')
+      expect(safe).toContain('"param":"input"')
+    }
+    const sse = 'event: response.failed\nid: 7\ndata: ' + JSON.stringify({ response })
+    const safe = normalizer.sseBlock(sse)
+    expect(safe).toContain('event: response.failed\nid: 7')
+    expect(safe).not.toContain('misalignment')
+    expect(safe).toContain('"type":"response.failed"')
+    expect(JSON.stringify(normalizer.errorContext('model'))).not.toContain('private-marker')
+    expect(error.misalignment.details).toBe('private-marker')
+  })
+
   it('repairs multiline SSE and keeps comments, event name, id and retry', () => {
     const normalizer = createResponsesFieldNormalizer()
     normalizer.event({ type: 'response.created', sequence_number: 5, response: { created_at: 123 } })

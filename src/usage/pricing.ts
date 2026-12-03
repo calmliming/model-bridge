@@ -1466,6 +1466,8 @@ export function resolveUsagePrice(provider: string, model: string, usage: UsageD
     tier === 'flex' &&
     sameTokenPrice(base, OPENAI_GPT62_ASTRA)
   const effectiveBase = useGpt62AstraFlex ? OPENAI_GPT62_ASTRA_FLEX : base
+  const geminiPriority = GEMINI_4_MODEL.test(model.trim()) && ['gemini', 'antigravity', 'sub2api'].includes(provider)
+  const priorityMultiplier = tier === 'priority' ? (geminiPriority ? 1.8 : minimaxM3 ? 1.5 : undefined) : undefined
   const doublePrice = (gpt6 && (tier === 'fast' || tier === 'priority')) || (claude52 && tier === 'fast')
   const gpt6Ultrafast6x =
     (provider === 'openai' || provider === 'sub2api') &&
@@ -1481,7 +1483,7 @@ export function resolveUsagePrice(provider: string, model: string, usage: UsageD
   // an explicit operator rule.
   const tierMultiplier =
     configuredMultiplier ??
-    (useGpt62AstraFlex ? 1 : ultrafastMultiplier ?? (minimaxM3 && tier === 'priority' ? 1.5 : doublePrice ? 2 : gpt6 && tier === 'flex' ? 0.5 : 1))
+    (useGpt62AstraFlex ? 1 : ultrafastMultiplier ?? priorityMultiplier ?? (doublePrice ? 2 : gpt6 && tier === 'flex' ? 0.5 : 1))
   const inputMultiplier = (long?.inputMultiplier ?? 1) * tierMultiplier
   const outputMultiplier = (long?.outputMultiplier ?? 1) * tierMultiplier
   return {

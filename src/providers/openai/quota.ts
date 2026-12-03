@@ -9,7 +9,7 @@ import type {
 import { CODEX_ORIGINATOR, CODEX_USER_AGENT } from './constants'
 
 const USAGE_URL = 'https://chatgpt.com/backend-api/wham/usage'
-const RESET_CREDIT_URL = 'https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume'
+const RESET_CREDITS_URL = 'https://chatgpt.com/backend-api/wham/rate-limit-reset-credits'
 const REQUEST_TIMEOUT_MS = 20_000
 
 /** Raised when a ChatGPT quota/reset call cannot be completed. */
@@ -160,18 +160,55 @@ export async function fetchOpenAIQuota(
   return snapshotFromUsage(data)
 }
 
-/**
- * Consumes one rate-limit reset credit for a ChatGPT account.
- * `redeem_request_id` is a client-generated idempotency key.
- */
+function earliestResetCredit(data: unknown): string | undefined {
+  if (!data || typeof data !== 'object') return
+  const envelope = data as Record<string, unknown>
+  const credits = Array.isArray(data) ? data : envelope.credits ?? envelope.rate_limit_reset_credits ?? envelope.items ?? envelope.data
+  if (!Array.isArray(credits)) return
+  const ids = new Set<string>()
+  let first: { id: string; expires: number } | undefined
+  const now = Date.now()
+  for (const credit of credits) {
+    if (!credit || typeof credit !== 'object') return
+    const type = credit.reset_type ?? credit.resetType
+    if (type && String(type).trim().toLowerCase() !== 'codex_rate_limits') continue
+    if (credit.status && String(credit.status).trim().toLowerCase() !== 'available') continue
+    const id = [credit.id, credit.credit_id, credit.creditId].find(value => typeof value === 'string' && value.trim())?.trim()
+    const expiry = credit.expires_at ?? credit.expiresAt
+    if (!id || typeof expiry !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/i.test(expiry)) return
+    const expires = Date.parse(expiry)
+    if (!Number.isFinite(expires) || ids.has(id)) return
+    if (expires <= now) continue
+    ids.add(id)
+    if (!first || expires < first.expires) first = { id, expires }
+  }
+  const rawCount = envelope.available_count ?? envelope.availableCount
+  const count = typeof rawCount === 'string' && /^\d+$/.test(rawCount.trim()) ? Number(rawCount) : rawCount
+  if (count != null && count !== ids.size) return
+  return first?.id
+}
+
+/** Target the first expiring credit only when the upstream returned a complete list. */
+async function preferredResetCredit(headers: Record<string, string>): Promise<string | undefined> {
+  try {
+    const response = await fetch(RESET_CREDITS_URL, { method: 'GET', headers, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) })
+    if (response.ok) return earliestResetCredit(await response.json())
+    await response.body?.cancel()
+  } catch { /* Older backends can still consume a credit without specifying its ID. */ }
+  return undefined
+}
+
+/** A manual reset issues a single consume request, including after a failed credit lookup. */
 export async function resetOpenAIQuota(
   accessToken: string,
   chatgptAccountId: string,
 ): Promise<OpenAIResetCreditResult> {
-  const response = await fetchWithTimeout(RESET_CREDIT_URL, {
+  const headers = quotaHeaders(accessToken, chatgptAccountId)
+  const creditId = await preferredResetCredit(headers)
+  const response = await fetchWithTimeout(RESET_CREDITS_URL + '/consume', {
     method: 'POST',
-    headers: { ...quotaHeaders(accessToken, chatgptAccountId), 'content-type': 'application/json' },
-    body: JSON.stringify({ redeem_request_id: randomUUID() }),
+    headers: { ...headers, 'content-type': 'application/json' },
+    body: JSON.stringify({ redeem_request_id: randomUUID(), credit_id: creditId }),
   })
   if (!response.ok) {
     let reason = ''

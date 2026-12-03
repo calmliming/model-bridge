@@ -206,6 +206,20 @@ describe.runIf(database)('upstream update database regressions', () => {
     expect(await accountAvailability(provider, [], null, empty.id, now)).toMatchObject({ total: 0, active: 0, cooling: 0 })
   })
 
+  it('derives image-pool cooldown from accounts capable of the requested size', async () => {
+    const now = Date.now()
+    const group = await createGroup({ name: 'image availability' })
+    const small = randomUUID(), large = randomUUID()
+    await db.insert(accounts).values([
+      { id: small, provider: 'openai', name: 'small', metadata: { imageSizeTiers: ['1K'] } },
+      { id: large, provider: 'openai', name: 'large', metadata: { imageSizeTiers: ['4K'] }, cooldownUntil: now + 60_000 },
+    ])
+    await setAccountGroups(small, [group.id])
+    await setAccountGroups(large, [group.id])
+    expect(await accountAvailability('openai', [], 'gpt-image-2', group.id, now, '4K'))
+      .toMatchObject({ total: 1, active: 0, cooling: 1, earliestCooldownUntil: now + 60_000 })
+  })
+
   it('does not count client cancellation as provider health degradation', async () => {
     const id = randomUUID()
     await pool.query(`INSERT INTO usage_logs (id, ts, api_key_id, account_id, provider, model, status, error_code)

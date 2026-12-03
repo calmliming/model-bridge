@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
   fetch: vi.fn(), query: vi.fn(), connect: vi.fn(),
   consumeSubscriptionUsage: vi.fn(), resolveActiveSubscription: vi.fn(),
   consumeWeightedSubscriptionUsage: vi.fn(),
-  pickAccount: vi.fn(), markAccountUsed: vi.fn(), penalizeAccount: vi.fn(), penalizeAccountModel: vi.fn(), clearAccountModelCooldown: vi.fn(), disableAccount: vi.fn(),
+  pickAccount: vi.fn(), accountAvailability: vi.fn(), markAccountUsed: vi.fn(), penalizeAccount: vi.fn(), penalizeAccountModel: vi.fn(), clearAccountModelCooldown: vi.fn(), disableAccount: vi.fn(),
   ensureFreshToken: vi.fn(), reloadRotatedAccessToken: vi.fn(),
   cachedAntigravityModels: vi.fn(),
   cachedAccountCatalogs: vi.fn(),
@@ -29,7 +29,9 @@ vi.mock('../keys/manager', () => ({
 }))
 vi.mock('../accounts/antigravityModels', () => ({ cachedAntigravityModels: mocks.cachedAntigravityModels }))
 vi.mock('../accounts/modelCatalog', () => ({ cachedAccountCatalogs: mocks.cachedAccountCatalogs }))
-vi.mock('../accounts/scheduler', () => ({
+vi.mock('../accounts/scheduler', async importOriginal => ({
+  ...await importOriginal<typeof import('../accounts/scheduler')>(),
+  accountAvailability: mocks.accountAvailability,
   pickAccount: mocks.pickAccount,
   markAccountUsed: mocks.markAccountUsed,
   penalizeAccount: mocks.penalizeAccount,
@@ -109,6 +111,7 @@ beforeEach(async () => {
   mocks.reservations.clear()
   mocks.cost = 0.01
   mocks.accounts = [{ id: 'account-1', concurrencyLimit: null, metadata: null }]
+  mocks.accountAvailability.mockResolvedValue({ total: 0, active: 0, cooling: 0, disabled: 0, coolingSticky: 0, earliestCooldownUntil: null })
   mocks.pickAccount.mockImplementation(async (_provider: string, excluded: string[], sessionKey?: string | null) => {
     const account = mocks.accounts.find(candidate => !excluded.includes(candidate.id))
     return account ? { ...account, stickyAccountId: sessionKey ? await getStickyAccountId(sessionKey) : null } : null
@@ -205,7 +208,7 @@ beforeEach(async () => {
 
 async function withRelay(run: (request: (
   payload: Record<string, unknown>, url?: string, headers?: Record<string, string>,
-) => Promise<{ status: number; contentType: string; body: string }>) => Promise<void>) {
+) => Promise<{ status: number; headers: Headers; contentType: string; body: string }>) => Promise<void>) {
   const app = Fastify()
   registerRelayRoutes(app)
   // Real loopback sockets cover hijacked streaming replies as well as JSON.
@@ -218,13 +221,108 @@ async function withRelay(run: (request: (
       })
       const body = await response.text()
       await waitForPendingUsage()
-      return { status: response.status, contentType: response.headers.get('content-type') ?? '', body }
+      return { status: response.status, headers: response.headers, contentType: response.headers.get('content-type') ?? '', body }
     })
   } finally {
     await app.close()
     await waitForPendingUsage()
   }
 }
+
+describe('upstream recovery and client responses', () => {
+  const prompt = { model: 'gpt-5.4', input: 'hello' }
+  const socketReset = () => new TypeError('fetch failed', { cause: Object.assign(new Error('other side closed'), { code: 'UND_ERR_SOCKET' }) })
+
+  it.each(['headers', 'stream'])('replays one pre-output %s reset on the selected OpenAI account', point => withRelay(async request => {
+    if (point === 'headers') mocks.fetch.mockRejectedValueOnce(socketReset())
+    else mocks.fetch.mockResolvedValueOnce(new Response(new ReadableStream({ start(controller) { controller.error(socketReset()) } }),
+      { headers: { 'content-type': 'text/event-stream' } }))
+    mocks.fetch.mockResolvedValueOnce(openaiResponse())
+    const response = await request(prompt)
+    expect(response.body).toContain('Paid answer')
+    expect(mocks.fetch).toHaveBeenCalledTimes(2)
+    expect(mocks.pickAccount).toHaveBeenCalledTimes(1)
+    expect(mocks.penalizeAccount).not.toHaveBeenCalled()
+    expect(mocks.logs).toHaveLength(1)
+    expect(mocks.logs[0]?.[26]).toBe(2)
+  }))
+
+  it('preserves partial output without replaying a committed stream', () => withRelay(async request => {
+    let first = true
+    const body = new ReadableStream<Uint8Array>({ pull(controller) {
+      if (!first) { controller.error(socketReset()); return }
+      first = false
+      controller.enqueue(new TextEncoder().encode('data: {"type":"response.output_text.delta","response_id":"r","delta":"partial"}\n\n'))
+    } }, { highWaterMark: 0 })
+    mocks.fetch.mockResolvedValueOnce(new Response(body, { headers: { 'content-type': 'text/event-stream' } }))
+    const res = await request(prompt)
+    expect(res.body).toContain('partial')
+    expect(mocks.fetch).toHaveBeenCalledTimes(1)
+    expect(mocks.logs).toHaveLength(1)
+  }))
+
+  it('forwards a safe public error for a buffered Chat request', () => withRelay(async request => {
+    mocks.fetch.mockResolvedValueOnce(Response.json({ error: { code: 'invalid_request_error', message: 'Request declined', misalignment: 'private-review' } }, { status: 400 }))
+    const response = await request({ model: 'gpt-5.4', messages: [{ role: 'user', content: 'hi' }] }, '/api/openai/v1/chat/completions')
+    expect(response.status).toBe(400)
+    expect(JSON.parse(response.body).error).toEqual({ code: 'invalid_request_error', message: 'Request declined' })
+  }))
+
+  it.each(['flat JSON', 'SSE'])('preserves only public fields when synthesizing a failure from HTTP %s', format => withRelay(async request => {
+    const error = { type: 'error', code: 'invalid_request_error', message: 'Declined', misalignment: { detail: 'test-private-detail' } }
+    const response = format === 'SSE'
+      ? new Response('event: error\ndata: ' + JSON.stringify({ error }) + '\n\n', { status: 400, headers: { 'content-type': 'text/event-stream' } })
+      : Response.json(error, { status: 400 })
+    mocks.fetch.mockResolvedValueOnce(response)
+    const res = await request(prompt)
+    expect(events(res.body).at(-1)?.response?.error).toMatchObject({ code: 'invalid_request_error', message: 'Declined' })
+    expect(res.body).not.toContain('test-private-detail')
+  }))
+
+  it('bounds same-account replay and preserves ordinary failover on a second reset', () => withRelay(async request => {
+    mocks.accounts.push({ id: 'account-2', concurrencyLimit: null, metadata: null })
+    mocks.fetch.mockRejectedValueOnce(socketReset()).mockRejectedValueOnce(socketReset()).mockResolvedValueOnce(openaiResponse())
+    expect((await request(prompt)).body).toContain('Paid answer')
+    expect(mocks.ensureFreshToken.mock.calls.map(([account]) => account.id)).toEqual(['account-1', 'account-2'])
+    expect(mocks.penalizeAccount).toHaveBeenCalledTimes(1)
+  }))
+
+  it('removes private failure details on the client stream and keeps the public error', () => withRelay(async request => {
+    const error = { code: 'invalid_request_error', message: 'Request declined', misalignment: { detail: 'sample-private-review' } }
+    mocks.fetch.mockResolvedValueOnce(new Response('event: response.failed\ndata: ' + JSON.stringify({ response: { status: 'failed', error } }) + '\n\n',
+      { headers: { 'content-type': 'text/event-stream' } }))
+    const response = await request(prompt)
+    expect(response.body).toContain('Request declined')
+    expect(response.body).not.toContain('sample-private-review')
+    expect(events(response.body).at(-1)?.type).toBe('response.failed')
+  }))
+
+  it.each([[0, '300'], [1, null]] as const)('hints full-pool cooldown only with known recovery (active=%i)', (active, expected) => withRelay(async request => {
+    mocks.pickAccount.mockResolvedValue(null)
+    mocks.accountAvailability.mockResolvedValue({ total: active + 1, active, cooling: 1, disabled: 0, coolingSticky: 0, earliestCooldownUntil: Date.now() + 600_000 })
+    const response = await request(prompt)
+    expect(response.status).toBe(503)
+    expect(response.headers.get('retry-after')).toBe(expected)
+  }))
+
+  it('forwards a bounded Retry-After on the terminal upstream 429', () => withRelay(async request => {
+    mocks.accounts.push(...['b', 'c'].map(id => ({ id, concurrencyLimit: null, metadata: null })))
+    mocks.fetch.mockImplementation(async () => Response.json({ error: { type: 'rate_limit_error', message: 'Rate limit', headers: { 'retry-after-ms': '900000' } } }, { status: 429 }))
+    const response = await request({ model: 'claude-sonnet-5', messages: [{ role: 'user', content: 'hi' }] }, '/api/claude/v1/messages')
+    expect(response.status).toBe(429)
+    expect(response.headers.get('retry-after')).toBe('300')
+  }))
+
+  it.each([['standard', 'default'], ['priority', 'priority']])('records the actual Gemini response header %s', (tier, expected) => withRelay(async request => {
+    mocks.key.allowedProviders = ['sub2api']
+    mocks.accounts[0]!.proxyUrl = 'https://gateway.example'
+    mocks.fetch.mockResolvedValueOnce(Response.json({ candidates: [{ content: { parts: [{ text: 'ok' }] } }],
+      usageMetadata: { promptTokenCount: 20, trafficType: 'ON_DEMAND_PRIORITY' } }, { headers: { 'x-gemini-service-tier': tier } }))
+    const res = await request({ contents: [{ role: 'user', parts: [{ text: 'hi' }] }] }, '/api/sub2api/v1beta/models/gemini-4-carbon:generateContent')
+    expect(res.status).toBe(200)
+    expect(mocks.logs[0]?.[32]).toBe(expected)
+  }))
+})
 
 describe('GrsAI image relay', () => {
   it.each([

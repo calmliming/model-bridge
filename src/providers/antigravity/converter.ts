@@ -26,15 +26,41 @@ function media(block: Record<string, unknown>): Record<string, unknown> {
   return { inlineData: { mimeType: source.media_type, data: source.data } }
 }
 
+function systemText(value: unknown): string[] {
+  return blocks(value).map(block => {
+    if (block.type !== 'text' || typeof block.text !== 'string') throw new AntigravityRequestError('System instructions must be text')
+    return block.text
+  })
+}
+
 /** Translate Messages to Gemini without altering tool arguments or signed history. */
 export function messagesToGemini(body: Record<string, unknown>, model: string): Record<string, unknown> {
   if (!Array.isArray(body.messages)) throw new AntigravityRequestError('messages must be an array')
   const names = new Map<string, string>()
-  const contents: Record<string, unknown>[] = []
+  const contents: Array<{ role: 'user' | 'model'; parts: Record<string, unknown>[] }> = []
+  const system = body.system == null ? [] : systemText(body.system)
+  let seenModel = false
+  let pendingNotices: Array<{ text: string }> = []
   for (let msgIdx = 0; msgIdx < body.messages.length; msgIdx++) {
     const raw = body.messages[msgIdx]
     const message = object(raw)
-    if (!message || !['user', 'assistant'].includes(String(message.role))) throw new AntigravityRequestError('Messages roles must be user or assistant')
+    if (message?.role === 'system') {
+      const texts = systemText(message.content).map(text => text.trim()).filter(Boolean)
+      if (!seenModel) system.push(...texts)
+      else {
+        const notices = texts.map(text => ({ text: `<system-reminder>\n${text}\n</system-reminder>` }))
+        const previous = contents.at(-1)
+        if (previous?.role === 'user') previous.parts.push(...notices)
+        else pendingNotices.push(...notices)
+      }
+      continue
+    }
+    if (!message || (message.role !== 'user' && message.role !== 'assistant')) throw new AntigravityRequestError('Unsupported Messages role')
+    if (message.role === 'assistant') {
+      seenModel = true
+      if (pendingNotices.length) contents.push({ role: 'user', parts: pendingNotices })
+      pendingNotices = []
+    }
     const parts: Record<string, unknown>[] = []
     const toolResults: Record<string, unknown>[] = []
     const toolMedia: Record<string, unknown>[] = []
@@ -92,7 +118,8 @@ export function messagesToGemini(body: Record<string, unknown>, model: string): 
     }
     // Antigravity requires parallel function responses to stay contiguous:
     // interleaved notices and tool attachments must follow all tool results.
-    const orderedParts = [...toolResults, ...parts, ...toolMedia]
+    const orderedParts = [...toolResults, ...pendingNotices, ...parts, ...toolMedia]
+    pendingNotices = []
     if (orderedParts.length) contents.push({ role: message.role === 'assistant' ? 'model' : 'user', parts: orderedParts })
     // Gemini/Antigravity rejects trailing user text/media blocks merged into
     // the final functionResponse turn ("Requests ending with a model turn are
@@ -101,14 +128,9 @@ export function messagesToGemini(body: Record<string, unknown>, model: string): 
       contents.push({ role: 'user', parts: trailingAfterToolResult })
     }
   }
+  if (pendingNotices.length) contents.push({ role: 'user', parts: pendingNotices })
   const result: Record<string, unknown> = { contents }
-  if (body.system != null) {
-    const parts = blocks(body.system).map(block => {
-      if (block.type !== 'text' || typeof block.text !== 'string') throw new AntigravityRequestError('System instructions must be text')
-      return { text: neutralizeSystemIdentity(block.text) }
-    })
-    result.systemInstruction = { role: 'user', parts }
-  }
+  if (system.length) result.systemInstruction = { role: 'user', parts: system.map(text => ({ text: neutralizeSystemIdentity(text) })) }
   const generationConfig: Record<string, unknown> = {}
   for (const [from, to] of [['temperature', 'temperature'], ['top_p', 'topP'], ['top_k', 'topK'], ['stop_sequences', 'stopSequences']] as const) {
     if (body[from] !== undefined) generationConfig[to] = body[from]

@@ -2,7 +2,8 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify'
 import { requireApiKey, requireApiKeyForResult } from '../middleware/apiKeyAuth'
 import { requireStudioSession, studioScopes } from '../middleware/studioAuth'
 import { checkRateLimit } from '../middleware/limits'
-import { accountAvailability, pickAccount, unavailableAccountMessage } from '../accounts/scheduler'
+import { accountAvailability, pickAccount, poolCooldownUntil, unavailableAccountMessage } from '../accounts/scheduler'
+import { setRetryAfterUntil } from '../http/upstreamDiagnostics'
 import { isAllowedModel, isGroupModelAllowed } from '../keys/modelAllowlist'
 import { mapRequestedModel } from '../keys/modelMapping'
 import { parseGrsaiGenerateRequest } from '../providers/grsai/client'
@@ -33,6 +34,7 @@ export function registerMediaRoutes(app: FastifyInstance): void {
         // State the real reason (empty pool / cooling down / disabled) instead of
         // a generic "unavailable", which operators read as a missing account.
         const available = await accountAvailability('grsai', [], model, key.accountGroupId ?? null)
+        setRetryAfterUntil(reply.raw, poolCooldownUntil(available))
         return reply.code(503).send({
           error: publicMediaError(unavailableAccountMessage(publicProviderLabel('grsai'), available, 0)),
         })

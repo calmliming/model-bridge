@@ -1,5 +1,6 @@
 import { config } from '../config'
 import { SseBudget, UpstreamResourceError } from '../http/bodyLimits'
+import { withResponsesFrameType } from './openai/responseFields'
 /**
  * Reads the start of an upstream SSE response before any byte reaches the
  * client, so an empty reply can still be retried on another attempt.
@@ -23,6 +24,8 @@ export interface PeekResult {
   failureEvent?: unknown
   /** True when the peek deadline expired before the upstream sent a single byte. */
   timedOutWithoutBytes?: boolean
+  /** Transport failure during the pre-read, before any downstream bytes were committed. */
+  readError?: unknown
 }
 
 function eventData(block: string): string | null {
@@ -37,7 +40,7 @@ export function sseDataEvents(text: string): unknown[] {
     const data = eventData(block)
     if (!data || data === '[DONE]') continue
     try {
-      events.push(JSON.parse(data))
+      events.push(withResponsesFrameType(JSON.parse(data), block))
     } catch {
       // Malformed frames are reported by the normal response path.
     }
@@ -67,7 +70,7 @@ export async function peekSseStart(
     const data = eventData(block)
     if (!data || data === '[DONE]') return 'continue'
     try {
-      return verdictFor(JSON.parse(data))
+      return verdictFor(withResponsesFrameType(JSON.parse(data), block))
     } catch {
       // Unknown data is a replay boundary, not evidence of an empty answer.
       return 'pass'
@@ -153,6 +156,7 @@ export async function peekSseStart(
   return {
     response: new Response(replay, { status: upstream.status, statusText: upstream.statusText, headers: upstream.headers }),
     retryReason,
+    ...(readError ? { readError } : {}),
     ...(typeof verdict === 'object' && verdict.failureEvent !== undefined ? { failureEvent: verdict.failureEvent } : {}),
     ...(timedOut && chunks.length === 0 ? { timedOutWithoutBytes: true } : {}),
   }

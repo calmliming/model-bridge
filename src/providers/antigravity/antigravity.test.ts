@@ -16,6 +16,24 @@ const usage = { promptTokenCount: 100, cachedContentTokenCount: 30, candidatesTo
 const sse = (items: unknown[]) => items.map(response => `data: ${JSON.stringify({ response })}\n\n`).join('')
 
 describe('Antigravity Messages conversion', () => {
+  it('keeps standing instructions stable and places later notices after paired tool results', () => {
+    const calls = ['a', 'b'].map(id => ({ type: 'tool_use', id, name: id, input: {} }))
+    const prefix = [{ role: 'system', content: [{ type: 'text', text: '  standing  ' }] },
+      { role: 'user', content: 'hello' }, { role: 'assistant', content: calls }]
+    const messages = [...prefix, { role: 'system', content: ' reminder ' }, {
+      role: 'user', content: calls.map(call => ({ type: 'tool_result', tool_use_id: call.id, content: 'ok' })),
+    }, { role: 'system', content: 'last' }]
+    const old = messagesToGemini({ system: 'base', messages: prefix }, scope.model)
+    const updated = messagesToGemini({ system: 'base', messages }, scope.model)
+    expect(updated.systemInstruction).toEqual(old.systemInstruction)
+    expect(updated.systemInstruction).toEqual({ role: 'user', parts: [{ text: 'base' }, { text: 'standing' }] })
+    const contents = updated.contents as Array<{ parts: unknown[] }>
+    expect(contents.slice(0, 2)).toEqual(old.contents)
+    expect(contents[2]!.parts).toEqual([
+      ...calls.map(call => ({ functionResponse: { id: call.id, name: call.name, response: { result: 'ok' } } })),
+      { text: '<system-reminder>\nreminder\n</system-reminder>' }, { text: '<system-reminder>\nlast\n</system-reminder>' },
+    ])
+  })
   it.each([0, 1])('keeps parallel tool results together when tool %i returns media', mediaIndex => {
     const sources = [
       { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AA==' } },

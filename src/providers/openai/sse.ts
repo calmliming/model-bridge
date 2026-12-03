@@ -1,13 +1,15 @@
 import { readWithDeadline, SseBudget, UpstreamResourceError } from '../../http/bodyLimits'
 import { config } from '../../config'
 import { cancelUpstreamResponse } from '../../http/cancellation'
+import { withResponsesFrameType } from './responseFields'
 
 /** A semantic Responses terminal, including protocol errors, ends generation. */
 export function isResponsesTerminalBlock(block: string): boolean {
   const data = block.split('\n').filter(line => line.startsWith('data:'))
     .map(line => line.slice(5).trimStart()).join('\n')
   try {
-    return ['response.completed', 'response.failed', 'response.incomplete', 'error'].includes(JSON.parse(data)?.type)
+    const event = withResponsesFrameType(JSON.parse(data), block) as { type?: string } | null
+    return !!event?.type && ['response.completed', 'response.failed', 'response.incomplete', 'error'].includes(event.type)
   } catch {
     return false
   }

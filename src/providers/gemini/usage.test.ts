@@ -2,6 +2,15 @@ import { describe, expect, it } from 'vitest'
 import { createStreamParser, parseJsonUsage } from './usage'
 
 describe('Gemini usage parsing', () => {
+  it('preserves the served tier through partial snapshots and honors a downgrade', () => {
+    const parser = createStreamParser()
+    parser.feed({ usageMetadata: { trafficType: 'ON_DEMAND_PRIORITY', promptTokenCount: 10 } })
+    parser.feed({ usageMetadata: { candidatesTokenCount: 2 } })
+    expect(parser.result()).toMatchObject({ serviceTier: 'priority', inputTokens: 10, outputTokens: 2 })
+    parser.feed({ usageMetadata: { serviceTier: 'standard' } })
+    expect(parser.result().serviceTier).toBe('default')
+    expect(parseJsonUsage({ usageMetadata: { trafficType: 'UNKNOWN' } }).serviceTier).toBeUndefined()
+  })
   it('splits cachedContentTokenCount out of promptTokenCount', () => {
     expect(
       parseJsonUsage({

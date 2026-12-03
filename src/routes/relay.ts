@@ -39,6 +39,7 @@ import { extractAccountQuota, isQuotaWindowRecovered, quotaPauseUntil, resolveAu
 import { getQuotaAutopausePercent } from '../db/settings'
 import {
   accountAvailability,
+  poolCooldownUntil,
   clearAccountModelCooldown,
   disableAccount,
   markAccountUsed,
@@ -64,7 +65,7 @@ import {
 } from '../providers/claude/chat'
 import { relayOpenaiChatCompletions, relayOpenaiResponses } from '../providers/openai/relay'
 import { isRetiredOpenAISubscriptionModel, validateOpenAISubscriptionModel } from '../providers/openai/models'
-import { createResponsesFieldNormalizer } from '../providers/openai/responseFields'
+import { createResponsesFieldNormalizer, publicResponsesPayload, withResponsesFrameType } from '../providers/openai/responseFields'
 import { CodexCatalogError, codexClientVersion, fetchCodexManifest, projectCodexManifest } from '../providers/openai/codexCatalog'
 import { openAIAccountIdFromMetadata } from '../providers/openai/quota'
 import {
@@ -136,7 +137,7 @@ import {
   createAntigravityUsageParser, parseAntigravityUsage, createAntigravityMessagesTransform, antigravitySseToMessages, antigravityJsonToMessages,
   antigravityEmptyTranscriptReason, antigravityStreamStartVerdict,
 } from '../providers/antigravity/response'
-import { peekSseStart, sseDataEvents, type PeekVerdict } from '../providers/streamPeek'
+import { peekSseStart, sseDataEvents, type PeekResult, type PeekVerdict } from '../providers/streamPeek'
 import { relayMiniMax, mapMiniMaxModel } from '../providers/minimax/relay'
 import {
   buildMiniMaxImageRequest,
@@ -167,7 +168,7 @@ import { recordStreamUsage, recordUsage } from '../usage/recorder'
 import { withLiveImageRequest } from '../usage/liveRequests'
 import { emptyUsage, type UsageData } from '../providers/types'
 import { estimateResponsesInputTokens } from './inputTokens'
-import { upstreamRequestId, streamFailureDetails, redactUpstreamError, normalizeUpstreamError, type UpstreamErrorDetails } from '../http/upstreamDiagnostics'
+import { isUpstreamConnectionReset, setRetryAfterUntil, upstreamRequestId, streamFailureDetails, redactUpstreamError, normalizeUpstreamError, type UpstreamErrorDetails } from '../http/upstreamDiagnostics'
 import { buildGrsaiImageRequest, relayGrsaiImages, grsaiImageUsage, createGrsaiImageStream } from '../providers/grsai/images'
 import { publicMediaError, publicModelProvider, publicProviderLabel } from '../providers/publicIdentity'
 
@@ -484,7 +485,7 @@ const PROVIDERS: Record<string, ProviderHandler> = {
     prepareBody: (body, ctx) => messagesToGemini(body, ctx.model),
     callUpstream: callAntigravity,
     createStreamParser: createAntigravityUsageParser,
-    parseJsonUsage: claudeUsage.parseJsonUsage,
+    parseJsonUsage: parseAntigravityUsage,
     parseStreamEventsFrom: 'upstream',
     createStreamTransform: createAntigravityMessagesTransform,
     streamStartVerdict: antigravityStreamStartVerdict,
@@ -832,6 +833,7 @@ interface RelayMeta {
   subscriptionQuotaMode?: 'spend' | 'usage'
   attemptCount: number
   upstreamRequestId?: string | null
+  geminiServiceTier?: string
   reasoningEffort?: string | null
   /** The Chat caller declared legacy `functions` only and reads `function_call` back. */
   clientInstructions?: unknown
@@ -1280,6 +1282,13 @@ function isWorkspaceDeactivated(text: string): boolean {
   }
 }
 
+/** Capacity shedding is a temporary service-wide load signal. */
+function isCapacityShedError(text: string, error = parsedErrorObject(text)): boolean {
+  const codes = [normalizedMessage(error?.code), normalizedMessage(error?.type)]
+  return codes.some(code => ['server_is_overloaded', 'slow_down', 'capacity_shed', 'overloaded_error'].includes(code)) ||
+    /\b(?:server is|servers are) (?:currently )?overloaded\b/i.test(typeof error?.message === 'string' ? error.message : text)
+}
+
 /** Exported for unit testing the failure classification / model-scope rules. */
 export async function classifyUpstreamFailure(
   provider: string,
@@ -1294,9 +1303,7 @@ export async function classifyUpstreamFailure(
     const text = await readErrorText(response)
     const error = parsedErrorObject(text)
     const codes = [normalizedMessage(error?.code), normalizedMessage(error?.type)]
-    const overloaded = codes.includes('server_is_overloaded') ||
-      /\bour servers are (?:currently )?overloaded\b/i.test(typeof error?.message === 'string' ? error.message : text)
-    if (overloaded && !isHardResponsesFailure(`${codes.join(' ')} ${normalizedMessage(error?.message)}`) &&
+    if (isCapacityShedError(text, error) && !isHardResponsesFailure(`${codes.join(' ')} ${normalizedMessage(error?.message)}`) &&
       parseCodexReset(response.headers) == null && !isOpenaiQuotaExhaustedBody(text) && !textLooksAccountBalanceExhausted(text)) {
       const reset = parseRetryHeaders(response.headers) ?? parseBodyRetryReset(text)
       return { penalty: null, retryable: true, transientResponse: true,
@@ -2608,6 +2615,11 @@ async function runRelayLoop(
   // OpenAI pre-output idle timeout failover is bounded to one account switch so
   // one stalled request cannot propagate penalties across the pool.
   let openAiPreOutputIdleSwitches = 0
+  const canReplayOpenAi = provider.id === 'openai' && ['responses', 'chat.completions'].includes(parsed.action) &&
+    !(Array.isArray(body.tools) && body.tools.some(tool => tool?.type === 'image_generation'))
+  let connectionResetRetried = false
+  const upstreamAttemptCount = () => Math.max(1, attempts + Number(connectionResetRetried))
+  const poolAvailability = () => accountAvailability(provider.id, tried, parsed.model, apiKey.accountGroupId ?? null, Date.now(), imageTier)
   while (attempts < maxAttempts) {
     // The previous attempt's finally has already released its account slots.
     // A disconnected client cancels the wait without starting another request.
@@ -2644,8 +2656,9 @@ async function runRelayLoop(
       // An empty pool and a cooling-down pool are different operational
       // problems: saying "no account configured" while the account exists and
       // is merely in cooldown sends operators to check settings that are fine.
-      const available = await accountAvailability(provider.id, tried, parsed.model, apiKey.accountGroupId ?? null)
+      const available = await poolAvailability()
       const unavailableMessage = unavailableAccountMessage(publicProviderLabel(provider.id), available, tried.length)
+      setRetryAfterUntil(reply.raw, poolCooldownUntil(available))
       await recordUsage({
         apiKeyId: apiKey.id,
         userId: apiKey.userId,
@@ -2660,7 +2673,7 @@ async function runRelayLoop(
         errorCode: 'no_available_account',
         errorMessage: unavailableMessage,
         upstreamStatus: 503,
-        attemptCount: Math.max(1, attempts),
+        attemptCount: upstreamAttemptCount(),
         latencyMs: 0,
         requestInput: provider.summarizeRequestInput
           ? provider.summarizeRequestInput(body)
@@ -2740,7 +2753,7 @@ async function runRelayLoop(
       }
 
       const startedAt = Date.now()
-      const invokeUpstream = (accessToken: string): Promise<Response> =>
+      const callUpstream = (accessToken: string): Promise<Response> =>
         provider.callUpstream(accessToken, body, {
           apiKeyId: apiKey.id,
           headers: request.headers,
@@ -2752,6 +2765,32 @@ async function runRelayLoop(
           preserveModel: parsed.preserveModel,
           account: { id: account.id, metadata: account.metadata, proxyUrl: account.proxyUrl },
         })
+      let preflight: PeekResult | undefined
+      const invokeUpstream = async (accessToken: string): Promise<Response> => {
+        if (!canReplayOpenAi || connectionResetRetried) return callUpstream(accessToken)
+        try {
+          const response = await callUpstream(accessToken)
+          if (!response.ok || !provider.streamStartVerdict) return response
+          if (!isNonStreamContentType(response.headers.get('content-type'))) {
+            preflight = await peekSseStart(response, provider.streamStartVerdict, STREAM_START_PEEK_MS)
+            if (!isUpstreamConnectionReset(preflight.readError)) return preflight.response
+            await cancelUpstreamResponse(response)
+            await cancelUpstreamResponse(preflight.response)
+            throw preflight.readError
+          }
+          // JSON replies (e.g. compact) are also buffered before anything is written.
+          if (wantStream) bufferedTranscripts.set(response, readBoundedText(response))
+          try { await bufferedUpstreamText(response, provider) }
+          catch (error) { if (isUpstreamConnectionReset(error)) throw error }
+          return response
+        } catch (error) {
+          if (!isUpstreamConnectionReset(error) || reply.raw.headersSent || upstreamSignal()?.aborted) throw error
+          connectionResetRetried = true
+          preflight = undefined
+          request.log.info(`retrying ${provider.id} account ${account.id} after a pre-output connection reset`)
+          return callUpstream(accessToken)
+        }
+      }
       let upstream: Response
       try {
         upstream = await invokeUpstream(token)
@@ -2768,6 +2807,7 @@ async function runRelayLoop(
           }
         }
       } catch (err) {
+        if (err instanceof UpstreamResourceError || err instanceof UpstreamMemoryError) throw err
         if (err instanceof ProviderRequestError) {
           await recordUsage({ apiKeyId: apiKey.id, userId: apiKey.userId, accountId: account.id,
             provider: provider.id, model: parsed.model, usage: { ...emptyUsage(), usageSource: 'missing' }, status: 'error',
@@ -2782,7 +2822,7 @@ async function runRelayLoop(
             billTo: apiKey.billTo, subscriptionId: apiKey.subscriptionId, subscriptionQuotaMode: apiKey.subscriptionQuotaMode,
             usage: { ...emptyUsage(), usageSource: 'missing' }, status: 'error', errorCode: 'client_disconnected',
             errorMessage: 'Client disconnected before upstream response headers.',
-            attemptCount: attempt + 1, latencyMs: Date.now() - startedAt,
+            attemptCount: upstreamAttemptCount(), latencyMs: Date.now() - startedAt,
           })
           return
         }
@@ -2814,7 +2854,7 @@ async function runRelayLoop(
             status: 'error',
             errorCode: 'upstream_network_error',
             errorMessage: redactUrls(upstreamError),
-            attemptCount: attempt + 1,
+            attemptCount: upstreamAttemptCount(),
             latencyMs: Date.now() - startedAt,
             requestInput: provider.summarizeRequestInput
               ? provider.summarizeRequestInput(body)
@@ -2847,7 +2887,7 @@ async function runRelayLoop(
         multiplier: apiKey.groupMultiplier ?? 1,
         billTo: apiKey.billTo,
         subscriptionId: apiKey.subscriptionId, subscriptionQuotaMode: apiKey.subscriptionQuotaMode,
-        attemptCount: attempt + 1,
+        attemptCount: upstreamAttemptCount(),
         upstreamRequestId: upstreamRequestId(upstream.headers, (account.metadata as Record<string, unknown> | null)?.upstreamRequestIdHeader),
         reasoningEffort: provider.id === 'antigravity' ? antigravityThinkingLevel(body, forwardedModel)
           : provider === PROVIDERS['zhipu-responses'] ? zhipuResponsesEffort(body, parsed.model) ?? null
@@ -2855,6 +2895,9 @@ async function runRelayLoop(
         legacyFunctionCall: usesLegacyFunctions(body),
       }
 
+      if (parsed.model.toLowerCase().startsWith('gemini-') && ['gemini', 'antigravity', 'sub2api'].includes(provider.id)) {
+        meta.geminiServiceTier = geminiUsage.geminiServiceTier(upstream.headers.get('x-gemini-service-tier'))
+      }
       const quota = extractAccountQuota(provider.id, upstream.headers)
       if (quota) defer(updateAccountQuota(account.id, quota))
 
@@ -2894,7 +2937,7 @@ async function runRelayLoop(
       let streamFailure: UpstreamFailure | null = null
       if (wantStream && upstream.ok && provider.streamStartVerdict &&
         !isNonStreamContentType(upstream.headers.get('content-type'))) {
-        const peeked = await peekSseStart(upstream, provider.streamStartVerdict, STREAM_START_PEEK_MS)
+        const peeked = preflight ?? await peekSseStart(upstream, provider.streamStartVerdict, STREAM_START_PEEK_MS)
         upstream = peeked.response
         if (peeked.failureEvent !== undefined) {
           streamFailure = await classifyBufferedResponsesFailure(provider.id,
@@ -3000,6 +3043,12 @@ async function runRelayLoop(
       // this gateway's own sanitized envelope instead of the verbatim body
       // (the Responses-protocol path sanitizes inside sendStreaming). The full
       // upstream body stays server-side in the log for troubleshooting.
+      if (upstream.status === 429 && !failure.transientResponse) {
+        const text = await readErrorText(upstream)
+        if (!isCapacityShedError(text)) {
+          setRetryAfterUntil(reply.raw, parseRetryHeaders(upstream.headers) ?? parseBodyRetryReset(text))
+        }
+      }
       if (relayToRelay && !upstream.ok && !provider.responsesProtocol) {
         await sendSanitizedRelayError(request, reply, upstream, meta)
         return
@@ -3048,7 +3097,7 @@ async function runRelayLoop(
       errorCode: 'all_accounts_failed',
       errorMessage: `All ${provider.id} accounts failed before a response was available.`,
       upstreamStatus: 503,
-      attemptCount: Math.max(1, attempts),
+      attemptCount: upstreamAttemptCount(),
       latencyMs: 0,
       requestInput: provider.summarizeRequestInput
         ? provider.summarizeRequestInput(body)
@@ -3057,6 +3106,7 @@ async function runRelayLoop(
       sessionSource: session?.source ?? null,
     })
   }
+  setRetryAfterUntil(reply.raw, poolCooldownUntil(await poolAvailability()))
   await reply.code(503).send({ error: `all ${publicModelProvider(provider.id)} accounts failed` })
 }
 
@@ -3167,6 +3217,10 @@ function parseResponseObject(text: string): Record<string, unknown> | null {
   }
 }
 
+function withReportedTier(usage: UsageData, meta: RelayMeta): UsageData {
+  return meta.geminiServiceTier ? { ...usage, serviceTier: meta.geminiServiceTier } : usage
+}
+
 async function sendStreaming(
   reply: FastifyReply,
   upstream: Response,
@@ -3178,7 +3232,7 @@ async function sendStreaming(
   if (provider.id === 'antigravity' && !upstream.ok) {
     return sendAntigravityUpstreamError(reply, upstream, meta, provider)
   }
-  if ((!upstream.ok && bufferedTranscripts.has(upstream)) ||
+  if ((!upstream.ok && (bufferedTranscripts.has(upstream) || provider.bufferedResponsesProtocol)) ||
       (provider.createStreamParser().failure && isNonStreamContentType(upstream.headers.get('content-type')))) {
     return sendBuffered(reply, upstream, meta, provider)
   }
@@ -3244,7 +3298,7 @@ async function sendStreaming(
     upstream.ok &&
     isNonStreamContentType(upstream.headers.get('content-type'))
   ) {
-    const bodyText = await readBoundedText(upstream).catch(() => '')
+    const bodyText = await (bufferedTranscripts.get(upstream) ?? readBoundedText(upstream)).catch(() => '')
     startStreamingResponse(raw, 200)
     const jsonParser = trackUsageParser(provider.createStreamParser())
     const jsonState = newResponsesStreamState()
@@ -3275,7 +3329,7 @@ async function sendStreaming(
       multiplier: meta.multiplier,
       billTo: meta.billTo,
       subscriptionId: meta.subscriptionId, subscriptionQuotaMode: meta.subscriptionQuotaMode,
-      usage: jsonParser.result(),
+      usage: withReportedTier(jsonParser.result(), meta),
       status: responsesStreamStatus(upstream.ok, responsesProtocol, jsonState),
       errorCode: jsonState.errorCode ?? (jsonState.sawFailure ? 'invalid_upstream_response' : null),
       errorMessage: jsonState.errorMessage ?? (jsonState.sawFailure ? 'Upstream returned an invalid non-stream response.' : null),
@@ -3517,7 +3571,7 @@ async function sendStreaming(
   const streamStatus = streamReadFailed || clientCanceled
     ? 'error'
     : providerFailure ? 'error' : streamTransform?.status?.() ?? responsesStreamStatus(upstream.ok, responsesProtocol, streamState)
-  const finalUsage = parser.result(streamReadFailed || !!clientCanceled)
+  const finalUsage = withReportedTier(parser.result(streamReadFailed || !!clientCanceled), meta)
   // A committed Antigravity stream that ended in error with zero output tokens
   // should release the sticky binding so the next turn can recover on another account.
   if (provider.id === 'antigravity' && streamStatus === 'error' && finalUsage.outputTokens === 0 && sessionKey) {
@@ -3739,7 +3793,7 @@ async function sendAntigravityUpstreamError(
   await recordUsage({
     ...meta,
     requestStartedAt: meta.startedAt,
-    usage: { ...parseAntigravityUsage(sanitizeAntigravityResponse(payload)), usageSource: jsonUsageSource(payload) },
+    usage: withReportedTier({ ...parseAntigravityUsage(sanitizeAntigravityResponse(payload)), usageSource: jsonUsageSource(payload) }, meta),
     status: 'error', errorCode: code, errorMessage: body.error.message,
     upstreamStatus: upstream.status, latencyMs: Date.now() - meta.startedAt,
   })
@@ -3752,8 +3806,29 @@ function extractUpstreamError(text: string, status: number): UpstreamErrorDetail
   if (isGoogleLocationUnsupported(status, text)) return { code: 'google_location_unsupported', message: googleErrorMessage(status, text) }
   const code = `upstream_${status}`
   const fallback = `Upstream returned HTTP ${status}.`
-  const error = parsedErrorObject(text)
-  if (error) return normalizeUpstreamError(error, code, fallback)
+  // Some gateways send a Responses event (or an SSE transcript) on HTTP errors.
+  // Build the client error from its public fields before considering plain text.
+  const publicError = (value: unknown): UpstreamErrorDetails | null => {
+    const item = jsonRecord(value)
+    if (!item) return null
+    const response = jsonRecord(item.response)
+    const detail = jsonRecord(item.error) ?? jsonRecord(response?.error)
+    if (detail) return normalizeUpstreamError(detail, code, fallback)
+    if (item.type === 'error' || item.type === 'response.failed' || item.status === 'failed' ||
+        response?.status === 'failed' || Object.hasOwn(item, 'misalignment')) return normalizeUpstreamError(item, code, fallback)
+    return null
+  }
+  if (/^(?:event:|data:|id:|retry:|:)/.test(text.trimStart())) {
+    for (const event of sseDataEvents(text)) {
+      const error = publicError(event)
+      if (error) return error
+    }
+    return { code, message: fallback }
+  }
+  try {
+    const error = publicError(JSON.parse(text))
+    if (error) return error
+  } catch { /* Ordinary upstream errors may contain plain text. */ }
   return { code, message: text.trim().slice(0, 500) || fallback }
 }
 
@@ -3768,11 +3843,22 @@ async function sendBuffered(
     return sendAntigravityUpstreamError(reply, upstream, meta, provider)
   }
   const contentType = upstream.headers.get('content-type') ?? 'application/json'
-  const bufferedText = await bufferedUpstreamText(upstream, provider)
+  let bufferedText = await bufferedUpstreamText(upstream, provider)
   const isSse = contentType.includes('text/event-stream') || bodyHasSseFraming(bufferedText)
   const bufferResponse = isSse ? provider.bufferSseResponse : provider.bufferJsonResponse
+  const responsesUpstream = provider.id === 'openai' || provider.responsesProtocol || provider.bufferedResponsesProtocol
+  if (responsesUpstream && isSse && (!bufferResponse || !upstream.ok)) {
+    const fields = createResponsesFieldNormalizer({ restoreInstructions: !!meta.restoreInstructions, instructions: meta.clientInstructions })
+    bufferedText = bufferedText.split(/(\r?\n\r?\n)/).map((part, i) => i % 2 ? part : fields.sseBlock(part)).join('')
+  } else if (responsesUpstream && !upstream.ok && !isSse) {
+    try {
+      const json: unknown = JSON.parse(bufferedText)
+      const safe = publicResponsesPayload(json, undefined, true)
+      if (safe !== json) bufferedText = JSON.stringify(safe)
+    } catch { /* Text-only upstream errors have no structured error fields. */ }
+  }
   if (bufferResponse) {
-    const sseText = await bufferedUpstreamText(upstream, provider)
+    const sseText = bufferedText
     let responseText = sseText
     let usage: UsageData = { ...emptyUsage(), usageSource: 'missing' }
     let responseContentType = contentType
@@ -3811,7 +3897,7 @@ async function sendBuffered(
       multiplier: meta.multiplier,
       billTo: meta.billTo,
       subscriptionId: meta.subscriptionId, subscriptionQuotaMode: meta.subscriptionQuotaMode,
-      usage,
+      usage: withReportedTier(usage, meta),
       status: convertedStatus ?? (upstream.ok ? 'success' : 'error'),
       errorCode: errorDetails?.code ?? (convertedStatus ? 'upstream_response_failed' : null),
       errorMessage: errorDetails ? redactUpstreamError(errorDetails.message) : null,
@@ -3836,25 +3922,29 @@ async function sendBuffered(
     return
   }
 
-  let text = await bufferedUpstreamText(upstream, provider)
+  let text = bufferedText
   let usage: UsageData = { ...emptyUsage(), usageSource: 'missing' }
   let upstreamModel: string | null = null
   let semanticFailure = false
   let convertedFailure: ReturnType<typeof streamFailureDetails> = null
   const responseParser = provider.createStreamParser()
   try {
-    let json = JSON.parse(text) as unknown
+    const rawJson: unknown = JSON.parse(text)
+    let json = rawJson
     upstreamModel = extractDeclaredModel(json)
     if (provider.transformEventData) {
       json = provider.transformEventData(json, meta)
       text = JSON.stringify(json)
     }
-    if (provider.responsesProtocol) {
-      const normalized = createResponsesFieldNormalizer({ restoreInstructions: !!meta.restoreInstructions, instructions: meta.clientInstructions }).json(json)
+    if (provider.responsesProtocol || provider.bufferedResponsesProtocol) {
+      const normalized = provider.responsesProtocol
+        ? createResponsesFieldNormalizer({ restoreInstructions: !!meta.restoreInstructions, instructions: meta.clientInstructions }).json(json, !upstream.ok)
+        : publicResponsesPayload(json, undefined, !upstream.ok)
       if (normalized !== json) text = JSON.stringify(normalized)
       json = normalized
     }
-    usage = { ...provider.parseJsonUsage(json), usageSource: jsonUsageSource(json) }
+    const usageBody = provider.parseStreamEventsFrom === 'upstream' ? rawJson : json
+    usage = { ...provider.parseJsonUsage(usageBody), usageSource: jsonUsageSource(usageBody) }
     responseParser.feed(json)
     if (provider.id === 'antigravity' && jsonRecord(json)?.error) {
       semanticFailure = true
@@ -3883,7 +3973,7 @@ async function sendBuffered(
     multiplier: meta.multiplier,
     billTo: meta.billTo,
     subscriptionId: meta.subscriptionId, subscriptionQuotaMode: meta.subscriptionQuotaMode,
-    usage,
+    usage: withReportedTier(usage, meta),
     status: upstream.ok && !semanticFailure ? 'success' : 'error',
     errorCode: errorDetails?.code ?? null,
     errorMessage: errorDetails ? redactUpstreamError(errorDetails.message) : null,
@@ -4013,7 +4103,7 @@ async function emitFromStreamTransform(
   if (!payload || payload === '[DONE]') return true
   let parsed: unknown
   try {
-    parsed = JSON.parse(payload)
+    parsed = withResponsesFrameType(JSON.parse(payload), block)
   } catch {
     return true
   }

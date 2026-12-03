@@ -72,7 +72,7 @@ describe('Codex Desktop page context', () => {
   })
 
   it.each([
-    { namespace: 'functions' }, { name: 'codex_apps_other' }, { type: 'custom_tool_call_output' },
+    { namespace: 'functions' }, { name: 'browser_tabs', output: ' ' }, { type: 'custom_tool_call_output' },
     { call_id: 'call-1' }, { call_id: null }, { call_id: 1 }, { output: null },
     { output: '{"page_id":42}' }, { output: '{"page_id":" "}' }, { output: '{}' },
     { output: '{"page_id":null,"page_id":"ambiguous"}' }, { output: 'not JSON' },
@@ -84,5 +84,13 @@ describe('Codex Desktop page context', () => {
   ])('does not reinterpret real tools or malformed context: %j', override => {
     const item = { ...page, ...override }
     expect(normalize([item])).toEqual([item])
+  })
+
+  it.each([['browser_tabs', 'browser_tabs'], ['codex_apps_other', 'codex_apps_other'],
+    ['a/b', 'agent_context'], ['', 'agent_context']])('keeps standalone agent context %s as user text', (name, tag) => {
+    const item = { ...page, name, output: ' tabs\n' }
+    expect(normalize([item])).toEqual([{ type: 'message', role: 'user',
+      content: [{ type: 'input_text', text: `<external_${tag}> tabs\n</external_${tag}>` }] }])
+    expect(normalize([{ ...item, call_id: 'real-call' }])).toEqual([{ ...item, call_id: 'real-call' }])
   })
 })

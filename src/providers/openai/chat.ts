@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { normalizeUpstreamError, type UpstreamErrorDetails } from '../../http/upstreamDiagnostics'
 import { emptyUsage, parseCacheWrite1hTokens, usageWithCachedInput, type EphemeralCacheCreation, type UsageData } from '../types'
 import { createFunctionCallTracker } from './toolCalls'
+import { withResponsesFrameType } from './responseFields'
 import { acceptsOpenAISamplingParams } from './models'
 import type { PeekVerdict } from '../streamPeek'
 import { upgradeLegacyFunctionCalling } from '../legacyFunctions'
@@ -479,7 +480,7 @@ export function parseResponsesSseEvents(text: string, preserveMalformed = false)
       .join('\n')
     if (!payload || payload === '[DONE]') continue
     try {
-      events.push(JSON.parse(payload))
+      events.push(withResponsesFrameType(JSON.parse(payload), block))
     } catch {
       // Retry inspection must retain an unknown-data replay boundary.
       if (preserveMalformed) events.push(null)

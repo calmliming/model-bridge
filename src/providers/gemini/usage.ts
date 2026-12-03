@@ -3,6 +3,8 @@ import { usageWithCachedInput, type UsageData } from '../types'
 import { createGeminiResponseTracker } from './responseSignal'
 
 interface GeminiUsageMetadata {
+  serviceTier?: string
+  trafficType?: string
   promptTokenCount?: number
   candidatesTokenCount?: number
   cachedContentTokenCount?: number
@@ -16,9 +18,21 @@ interface GeminiUsageMetadata {
 const usageFields = ['promptTokenCount', 'candidatesTokenCount', 'cachedContentTokenCount',
   'thoughtsTokenCount', 'totalTokenCount'] as const
 
+export function geminiServiceTier(value: unknown): 'priority' | 'default' | 'flex' | undefined {
+  switch (typeof value === 'string' && value.trim().toLowerCase()) {
+    case 'priority': case 'on_demand_priority': return 'priority'
+    case 'standard': case 'default': case 'on_demand': case 'provisioned_throughput': return 'default'
+    case 'flex': case 'on_demand_flex': return 'flex'
+    default: return undefined
+  }
+}
+
 /** Snapshots may omit unchanged fields; only explicit valid counts replace them. */
 function mergeReportedUsage(reported: GeminiUsageMetadata, body: unknown): void {
-  const update = (body as { usageMetadata?: GeminiUsageMetadata } | null | undefined)?.usageMetadata
+  const response = body as { usageMetadata?: GeminiUsageMetadata; serviceTier?: string; service_tier?: string } | null
+  const update = response?.usageMetadata
+  const tier = geminiServiceTier(update?.serviceTier) ?? geminiServiceTier(response?.serviceTier ?? response?.service_tier) ?? geminiServiceTier(update?.trafficType)
+  if (tier) reported.serviceTier = tier
   if (!update || typeof update !== 'object') return
   for (const field of ['promptTokensDetails', 'candidatesTokensDetails', 'cacheTokensDetails'] as const) {
     if (Array.isArray(update[field])) reported[field] = update[field]
@@ -37,6 +51,7 @@ function mapUsage(u: GeminiUsageMetadata | undefined): UsageData {
     u?.thoughtsTokenCount,
   )
   const images = (details: GeminiUsageMetadata['promptTokensDetails']) => (details ?? []).reduce((sum, d) => sum + (d.modality === 'IMAGE' && Number.isFinite(d.tokenCount) ? Math.max(0, d.tokenCount!) : 0), 0)
+  if (u?.serviceTier) usage.serviceTier = u.serviceTier
   const imageInput = Math.min(usage.inputTokens, images(u?.promptTokensDetails))
   const imageOutput = Math.min(usage.outputTokens, images(u?.candidatesTokensDetails))
   const imageCache = Math.min(usage.cacheReadTokens, images(u?.cacheTokensDetails))

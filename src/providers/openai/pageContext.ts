@@ -44,23 +44,26 @@ function validPageContext(name: string, output: string): boolean {
   return !!snapshot.trim() && (total > 1 || validSnapshot(snapshot))
 }
 
-function validUntrustedContext(name: string, output: string): boolean {
+function contextText(name: string, output: string): string | null {
+  if (name === 'codex_apps_open_page' || selectedPage.test(name)) {
+    return validPageContext(name, output) ? `<external_${name}>\n${output}\n</external_${name}>` : null
+  }
   switch (name) {
     case 'browser_info':
+    case 'browser_tabs':
     case 'terminal_info':
     case 'goal_objective':
     case 'untrusted_context':
     case 'ide_context':
-      return output.trim() !== ''
-    case 'untrusted_content':
-      // Codex's fallback for an unnamed context source can carry any text, including empty.
-      return true
+      if (!output.trim()) return null
+      break
     case 'proposed_plan':
       // Codex splits an approved plan by byte length, so a chunk can be all whitespace.
-      return output !== ''
-    default:
-      return validPageContext(name, output)
+      if (!output) return null
+      break
   }
+  const tag = /^[A-Za-z0-9_]{1,128}$/.test(name) ? name : 'agent_context'
+  return `<external_${tag}>${output}</external_${tag}>`
 }
 
 /** Desktop page snapshots and IDE/external contexts are user context, not model-issued tool results. */
@@ -70,13 +73,11 @@ export function normalizeCodexPageContext(body: Row): Row {
   const input = body.input.map(raw => {
     const item = row(raw)
     if (!item || item.type !== 'function_call_output' || item.namespace !== 'agent' ||
-      typeof item.name !== 'string' || typeof item.output !== 'string') return raw
+      typeof item.output !== 'string') return raw
     if ('call_id' in item && (typeof item.call_id !== 'string' || item.call_id.trim())) return raw
-    if (!validUntrustedContext(item.name, item.output)) return raw
+    const text = contextText(typeof item.name === 'string' ? item.name : '', item.output)
+    if (text === null) return raw
     changed = true
-    const text = validPageContext(item.name, item.output)
-      ? `<external_${item.name}>\n${item.output}\n</external_${item.name}>`
-      : `<external_${item.name}>${item.output}</external_${item.name}>`
     return { type: 'message', role: 'user', content: [{ type: 'input_text', text }] }
   })
   return changed ? { ...body, input } : body

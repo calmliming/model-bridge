@@ -28,6 +28,12 @@ afterEach(async () => {
 })
 
 describe('pricing override file', () => {
+  it('uses the operator priority multiplier before the Gemini default', async () => {
+    await writeRules([{ provider: 'gemini', model: 'gemini-4-carbon', serviceTierMultipliers: { priority: 2.5 } }])
+    await reloadPricingOverrides(file)
+    const usage = { ...emptyUsage(), inputTokens: 1_000_000, serviceTier: 'priority' }
+    expect(estimateCost('gemini', 'gemini-4-carbon', usage, Date.UTC(2026, 11, 2))).toBe(10)
+  })
   it('retains explicit long-context rules for native GPT-6.1 and Haiku 5.5', async () => {
     await writeRules([
       { provider: 'openai', model: 'gpt-6.1-*', longContext: { threshold: 10, inputMultiplier: 3, outputMultiplier: 4 } },

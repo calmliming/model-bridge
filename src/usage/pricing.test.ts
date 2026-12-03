@@ -23,6 +23,12 @@ describe('Sub2API v0.2.16 model pricing', () => {
         expect(resolvePrice(provider, `${base}${suffix}`, boundary)).toMatchObject({ input: 4, output: 20, cacheRead: 0.2 })
       }
       expect(resolvePrice(provider, `${base}-cyber-permissive`, boundary - 1)).toMatchObject({ input: 4, output: 20, cacheRead: 0.2 })
+      const priority = { ...emptyUsage(), serviceTier: 'priority' }
+      const regular = resolveUsagePrice(provider, base + '-high', priority, boundary)!
+      expect(regular).toMatchObject({ input: 7.2, output: 36 })
+      expect(regular.cacheRead).toBeCloseTo(0.36)
+      expect(estimateCost(provider, base, { ...priority, inputTokens: 1_000_000 }, boundary)).toBe(7.2)
+      expect(estimateCost(provider, base, { ...priority, inputTokens: 1_000_000 }, boundary - 1)).toBe(3.6)
       expect(resolveUsagePrice(provider, base, { ...emptyUsage(), inputTokens: 900_000 }, boundary - 1))
         .toMatchObject({ input: 2, output: 10 })
     }

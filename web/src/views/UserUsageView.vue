@@ -51,6 +51,7 @@ const message = useMessage()
 const route = useRoute()
 const activeTab = ref(route.query.tab === 'wallet' ? 'wallet' : 'usage')
 const usageLoading = ref(true)
+const usageError = ref('')
 const walletLoading = ref(true)
 const usageRows = ref<UsageLog[]>([])
 const walletRows = ref<WalletTransaction[]>([])
@@ -152,6 +153,9 @@ function totalTokens(row: UsageLog) {
 async function loadUsage() {
   const version = ++usageVersion
   usageLoading.value = true
+  usageRows.value = []
+  usageTotal.value = 0
+  usageError.value = ''
   try {
     const params: Record<string, unknown> = { page: usagePage.value, pageSize }
     if (dateFrom.value) params.startDate = calendarDayRangeMs(dateFrom.value)[0]
@@ -162,7 +166,7 @@ async function loadUsage() {
     usageRows.value = usageRes.data.logs
     usageTotal.value = usageRes.data.total
   } catch (e) {
-    if (version === usageVersion) message.error(errMsg(e))
+    if (version === usageVersion) usageError.value = errMsg(e, '用量加载失败')
   } finally {
     if (version === usageVersion) usageLoading.value = false
   }
@@ -302,10 +306,14 @@ onMounted(() => { void loadWallet(); void loadUsage() })
           <input type="date" v-model="dateEnd" class="date-input" title="结束日期" />
         </div>
       </div>
-      <UiCard class="table-card hidden md:block" :bordered="false">
+      <div v-if="usageError" class="card flex items-center justify-between gap-3 p-4" role="alert">
+        <span>{{ usageError }}</span>
+        <UiButton size="small" @click="loadUsage">重试</UiButton>
+      </div>
+      <UiCard v-if="!usageError" class="table-card hidden md:block" :bordered="false">
         <UiDataTable :columns="usageColumns" :data="usageRows" :loading="usageLoading" :bordered="false" :scroll-x="940" />
       </UiCard>
-      <div class="grid gap-3 md:hidden">
+      <div v-if="!usageError" class="grid gap-3 md:hidden">
         <p v-if="usageLoading" class="py-8 text-center text-sm text-gray-500" role="status">正在加载用量…</p>
         <p v-else-if="!usageRows.length" class="card p-6 text-center text-sm text-gray-500">当前筛选范围内没有调用记录</p>
         <article v-for="row in usageRows" :key="row.id" class="card min-w-0 p-4">
@@ -316,7 +324,7 @@ onMounted(() => { void loadWallet(); void loadUsage() })
           <details class="mt-3 border-t border-gray-100 pt-3 text-xs dark:border-dark-700"><summary class="cursor-pointer text-primary-700 dark:text-primary-300">用量与耗时详情</summary><dl class="mt-3 grid grid-cols-2 gap-3"><div><dt class="text-gray-500">用量来源</dt><dd>{{ usageSourceLabel(row.usageSource) }}</dd></div><div><dt class="text-gray-500">服务商</dt><dd>{{ row.provider === 'modelbridge' ? 'Model Bridge' : row.provider }}</dd></div><div><dt class="text-gray-500">首字</dt><dd>{{ duration(row.firstTokenMs) }}</dd></div><div><dt class="text-gray-500">耗时</dt><dd>{{ duration(row.latencyMs) }}</dd></div></dl><p v-if="row.modelMismatch" class="mt-2 text-amber-700">调用模型与返回模型不一致</p></details>
         </article>
       </div>
-      <UiPagination class="mt-4" v-model:page="usagePage" :page-size="pageSize" :item-count="usageTotal" :disabled="usageLoading" />
+      <UiPagination v-if="!usageError && !usageLoading" class="mt-4" v-model:page="usagePage" :page-size="pageSize" :item-count="usageTotal" />
     </UiTabPane>
     <UiTabPane name="wallet" tab="钱包">
       <UiCard class="table-card hidden md:block" :bordered="false">
