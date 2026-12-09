@@ -324,6 +324,61 @@ describe('upstream recovery and client responses', () => {
   }))
 })
 
+describe('automatic image routing', () => {
+  it('uses OpenAI for the default model when both providers are allowed', () => withRelay(async request => {
+    mocks.key.allowedProviders = ['openai', 'grsai']
+    mocks.key.accountGroupId = 'image-group'
+    mocks.fetch.mockResolvedValueOnce(sse([{ type: 'response.completed', response: {
+      output: [{ id: 'image-1', type: 'image_generation_call', result: 'aGVsbG8=', output_format: 'png' }],
+    } }]))
+
+    const response = await request({ prompt: 'Draw a cat' }, '/v1/images/generations')
+
+    expect(response.status).toBe(200)
+    expect(JSON.parse(response.body).data).toEqual([{ b64_json: 'aGVsbG8=' }])
+    expect(mocks.pickAccount).toHaveBeenCalledExactlyOnceWith('openai', [], null, 'image-group', 'gpt-image-2', 'auto')
+    expect(mocks.logs.map(row => row[4])).toEqual(['openai'])
+  }))
+
+  it('uses GrsAI within the same group when the OpenAI pool is unavailable', () => withRelay(async request => {
+    mocks.key.allowedProviders = ['openai', 'grsai']
+    mocks.key.accountGroupId = 'image-group'
+    mocks.pickAccount.mockResolvedValueOnce(null)
+    mocks.fetch.mockResolvedValueOnce(Response.json({ id: 'fallback', status: 'succeeded', results: [{ url: 'https://files.example.com/fallback.png' }] }))
+
+    const response = await request({ prompt: 'Draw a cat', response_format: 'url' }, '/v1/images/generations')
+
+    expect(response.status).toBe(200)
+    expect(JSON.parse(response.body).data).toEqual([{ url: 'https://files.example.com/fallback.png' }])
+    expect(mocks.pickAccount.mock.calls.map(([provider, , , group]) => [provider, group])).toEqual([
+      ['openai', 'image-group'], ['grsai', 'image-group'],
+    ])
+    expect(mocks.fetch).toHaveBeenCalledOnce()
+    expect(mocks.logs.map(row => row[4])).toEqual(['grsai'])
+  }))
+
+  it.each([
+    ['/api/openai/v1/images/generations', ['openai', 'grsai']],
+    ['/v1/images/generations', ['openai']],
+  ] as const)('keeps OpenAI routing when the path or key pins it (%s)', (path, providers) => withRelay(async request => {
+    mocks.key.allowedProviders = providers
+    mocks.pickAccount.mockResolvedValueOnce(null)
+
+    expect((await request({ prompt: 'Draw a cat' }, path)).status).toBe(503)
+    expect(mocks.pickAccount.mock.calls.map(([provider]) => provider)).toEqual(['openai'])
+    expect(mocks.fetch).not.toHaveBeenCalled()
+  }))
+
+  it('returns an OpenAI generation rejection without submitting to GrsAI', () => withRelay(async request => {
+    mocks.key.allowedProviders = ['openai', 'grsai']
+    mocks.fetch.mockResolvedValueOnce(Response.json({ error: { code: 'content_policy_violation' } }, { status: 400 }))
+
+    expect((await request({ prompt: 'Draw a cat' }, '/v1/images/generations')).status).toBe(400)
+    expect(mocks.fetch).toHaveBeenCalledOnce()
+    expect(mocks.pickAccount.mock.calls.map(([provider]) => provider)).toEqual(['openai'])
+  }))
+})
+
 describe('GrsAI image relay', () => {
   it.each([
     ['/v1/images/generations', null, false, false],

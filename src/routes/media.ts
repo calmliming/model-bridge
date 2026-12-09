@@ -11,6 +11,9 @@ import { ProviderRequestError } from '../providers/requestError'
 import { createMediaTask, getMediaTask, getMediaTaskForUser, MediaTaskError, publicMediaTask, refreshMediaTask, type MediaTask } from '../media/tasks'
 import { publicMediaError, publicProviderLabel } from '../providers/publicIdentity'
 import { registerStudioFileRoute, withStudioFiles } from '../media/studioFiles'
+import { tryStudioOpenAIImage } from './relay'
+
+const DEFAULT_STUDIO_MEDIA_IMAGE_MODEL = 'gpt-image-2.6'
 
 export function registerMediaRoutes(app: FastifyInstance): void {
   type Kind = MediaTask['kind']
@@ -20,12 +23,15 @@ export function registerMediaRoutes(app: FastifyInstance): void {
     try {
       const raw = request.body as Record<string, unknown> | null
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new ProviderRequestError('invalid_media_request', 'request body must be an object')
-      const requested = typeof raw.model === 'string' ? raw.model : kind === 'video' ? 'minimax-h3' : ''
+      const automaticImage = studio && kind === 'image' && raw.model === undefined
+      const requested = typeof raw.model === 'string' ? raw.model : kind === 'video' ? 'minimax-h3'
+        : automaticImage ? DEFAULT_STUDIO_MEDIA_IMAGE_MODEL : ''
       const model = mapRequestedModel(requested, key.modelMappings)
       const body = parseGrsaiGenerateRequest({ ...raw, model })
       if (kind === 'video' && model !== 'minimax-h3') throw new ProviderRequestError('invalid_video_model', 'videos endpoint requires minimax-h3')
       if (kind === 'image' && model === 'minimax-h3') throw new ProviderRequestError('invalid_image_model', 'image tasks require an image model')
       if (body.replyType && body.replyType !== 'async') throw new ProviderRequestError('invalid_reply_type', 'task endpoints support replyType=async; use images/generations for synchronous images')
+      if (automaticImage && await tryStudioOpenAIImage(request, reply, body)) return
       if (!isAllowedModel(requested, key.allowedModels) && !isAllowedModel(model, key.allowedModels)) return reply.code(403).send({ error: 'model is not allowed' })
       if (!isGroupModelAllowed(model, key.groupAllowedModels)) return reply.code(403).send({ error: 'model is not allowed in this group' })
       if (key.rateLimit != null && !await checkRateLimit(key.id, key.rateLimit)) return reply.code(429).send({ error: 'rate limit exceeded' })
@@ -76,8 +82,16 @@ export function registerMediaRoutes(app: FastifyInstance): void {
   const studioImageResult = withStudioFiles('image', 'results')
   for (const { prefix, admin } of studioScopes) {
     const submit = { preHandler: requireStudioSession(admin), bodyLimit: 64 * 1024 * 1024 }
-    const query = { preHandler: requireStudioSession(admin, true) }
-    app.post(`${prefix}/image-tasks`, { ...submit, onSend: studioImageResult }, generate('image', true))
+    const query = { preHandler: requireStudioSession(admin, { resultOnly: true }) }
+    app.post(`${prefix}/image-tasks`, {
+      ...submit, preHandler: requireStudioSession(admin, { allowOpenAIImages: true }),
+      onSend: [async (request, reply, payload) => {
+        // An upstream credential failure must not log the Studio user out.
+        if (request.apiKey && reply.statusCode === 401) reply.code(502)
+        reply.header('Cache-Control', 'private, no-store')
+        return payload
+      }, studioImageResult],
+    }, generate('image', true))
     app.get(`${prefix}/image-tasks/:id`, { ...query, onSend: studioImageResult }, result('image'))
     app.post(`${prefix}/videos`, { ...submit, onSend: studioVideoResult }, generate('video', true))
     app.get(`${prefix}/videos/:id`, { ...query, onSend: studioVideoResult }, result('video'))

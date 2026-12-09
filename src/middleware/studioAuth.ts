@@ -5,7 +5,7 @@ import { db } from '../db'
 import { accountGroups } from '../db/schema'
 import { getUserById } from '../users/manager'
 import { requireAdmin } from './adminAuth'
-import { resolveRelayBilling } from './apiKeyAuth'
+import { resolveRelayBilling, type AuthedApiKey } from './apiKeyAuth'
 import { requireUser } from './userAuth'
 
 export const studioScopes = [
@@ -13,7 +13,8 @@ export const studioScopes = [
   { prefix: '/api/admin/studio', admin: true },
 ] as const
 
-export function requireStudioSession(admin: boolean, resultOnly = false) {
+export function requireStudioSession(admin: boolean, options: { resultOnly?: boolean; allowOpenAIImages?: boolean } = {}) {
+  const { resultOnly = false, allowOpenAIImages = false } = options
   return async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
     await (admin ? requireAdmin : requireUser)(request, reply)
     if (reply.sent) return
@@ -46,11 +47,12 @@ export function requireStudioSession(admin: boolean, resultOnly = false) {
     request.apiKey = {
       id: `studio:${user.id}`,
       name: '创作工作台',
-      allowedProviders: ['grsai'],
+      allowedProviders: allowOpenAIImages ? ['openai', 'grsai'] : ['grsai'],
       allowedModels: null,
       modelMappings: null,
       accountGroupId: group?.id ?? null,
       groupMultiplier: group?.rateMultiplier ?? 1,
+      imageBillingMode: (group?.imageBillingMode ?? 'both') as AuthedApiKey['imageBillingMode'],
       groupAllowedModels: group?.allowedModels ?? null,
       rateLimit: null,
       concurrencyLimit: null,

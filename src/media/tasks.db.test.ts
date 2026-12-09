@@ -230,6 +230,55 @@ describe.runIf(database)('GrsAI persistent media tasks', () => {
       await app.close()
     }
   })
+  it('uses OpenAI in the selected Studio group and falls back to a pollable image task', async () => {
+    const { key, account } = await fixture()
+    const group = await createGroup({ name: 'Automatic images', allowedModels: ['gpt-image-2', 'gpt-image-2.6'] })
+    await pool.query('INSERT INTO account_group_members (group_id, account_id) VALUES ($1, $2)', [group.id, account.id])
+    const openai = await createAccount({ provider: 'openai', name: 'Studio OpenAI', groupIds: [group.id],
+      tokens: { accessToken: 'test-openai', refreshToken: '', expiresAt: Date.now() + 60 * 60_000 } })
+    const app = Fastify()
+    await app.register(fastifyJwt, { secret: 'test-studio-automatic-image' })
+    registerMediaRoutes(app)
+    const headers = { authorization: `Bearer ${app.jwt.sign({ sub: key.userId, role: 'user' })}`, 'x-model-bridge-studio': '1' }
+    const path = '/api/users/studio/image-tasks'
+    const submit = (payload: object) => app.inject({ method: 'POST', url: `${path}?groupId=${group.id}`, headers, payload })
+    const image = 'data:image/png;base64,YQ=='
+    try {
+      const event = { type: 'response.completed', response: {
+        output: [{ type: 'image_generation_call', result: 'YQ==', output_format: 'png' }],
+        tool_usage: { image_gen: { images: 1, input_tokens: 100, output_tokens: 100 } },
+      } }
+      mocks.fetch.mockResolvedValueOnce(new Response(`data: ${JSON.stringify(event)}\n\n`, { headers: { 'content-type': 'text/event-stream' } }))
+      const generated = await submit({ prompt: 'Draw a cat', aspectRatio: '1024x1024', quality: 'auto', images: [image] })
+      expect(generated.statusCode).toBe(200)
+      expect(generated.json()).toMatchObject({ model: 'gpt-image-2', data: [{ url: image }] })
+      expect(JSON.parse(mocks.fetch.mock.calls[0]![1].body)).toMatchObject({
+        tools: [{ type: 'image_generation', action: 'edit', model: 'gpt-image-2' }],
+        input: [{ content: [{ type: 'input_text' }, { type: 'input_image', image_url: image }] }],
+      })
+
+      await pool.query("UPDATE accounts SET status = 'disabled' WHERE id = $1", [openai.id])
+      mocks.fetch.mockResolvedValueOnce(Response.json({ id: 'fallback-studio-image', status: 'running' }))
+      const fallback = await submit({ prompt: 'Draw a cat', aspectRatio: '1024x1024', quality: 'auto' })
+      expect(fallback.statusCode).toBe(202)
+      const task = fallback.json()
+      expect(task).toMatchObject({ object: 'image', model: 'gpt-image-2.6', status: 'running' })
+      expect(JSON.parse(mocks.fetch.mock.calls[1]![1].body)).toMatchObject({ model: 'gpt-image-2.6', replyType: 'async' })
+
+      await due(task.id)
+      mocks.fetch.mockResolvedValueOnce(Response.json({ id: 'fallback-studio-image', status: 'succeeded', results: [{ url: 'https://files.example.com/cat.png' }] }))
+      const completed = await app.inject({ url: `${path}/${task.id}`, headers })
+      expect(completed.json()).toMatchObject({ status: 'succeeded', results: [{ studio_url: expect.stringContaining('/api/media/v1/studio-file?ticket=') }] })
+
+      const { rows } = await pool.query('SELECT provider, model, account_id FROM usage_logs WHERE user_id = $1 ORDER BY provider', [key.userId])
+      expect(rows).toEqual([
+        { provider: 'grsai', model: 'gpt-image-2.6', account_id: account.id },
+        { provider: 'openai', model: 'gpt-image-2', account_id: openai.id },
+      ])
+    } finally {
+      await app.close()
+    }
+  })
   it('creates and bills studio work with sessions alone and only returns the owner’s tasks', async () => {
     const { key, account } = await fixture()
     const userId = randomUUID()

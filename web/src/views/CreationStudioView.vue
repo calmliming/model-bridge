@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api, errMsg } from '../api/client'
 import {
-  createTask, CreationRequestError, getTask, IMAGE_MODELS, mediaUrl,
+  createTask, CreationRequestError, getTask, IMAGE_MODELS, inlineImageUrl, mediaUrl,
   VIDEO_MODEL, type CreationMode as Mode, type TaskStatus, type CreationTask,
 } from '../api/creation'
 import { useAuthStore } from '../stores/auth'
@@ -37,7 +37,10 @@ const statusLabels: Record<TaskStatus, string> = {
 }
 const qualityLabels: Record<string, string> = { auto: '自动', low: '低', medium: '中', high: '高', xhigh: '极高', max: '最高' }
 const sizes = ['1024x1024', '1536x1024', '1024x1536', 'auto']
-const imageModelOptions = IMAGE_MODELS.map(model => ({ label: model.id, value: model.id }))
+const imageModelOptions = [
+  { label: '自动选择（优先 OpenAI）', value: '' },
+  ...IMAGE_MODELS.map(model => ({ label: model.id, value: model.id })),
+]
 const videoModelOptions = [{ label: VIDEO_MODEL, value: VIDEO_MODEL }]
 const sizeOptions = sizes.map(value => ({ label: value === 'auto' ? '自动' : value.replace('x', ' × '), value }))
 const aspectOptions = [{ label: '横屏', value: 'landscape' }, { label: '竖屏', value: 'portrait' }]
@@ -54,7 +57,7 @@ const mode = ref<Mode>('image')
 const prompts = ref({ image: '', video: '' })
 const references = ref<Record<Mode, { file: File; preview: string } | null>>({ image: null, video: null })
 const referenceError = ref({ image: '', video: '' })
-const imageModel = ref<string>(IMAGE_MODELS[0].id)
+const imageModel = ref('')
 const size = ref(sizes[0]!)
 const quality = ref('auto')
 const aspectRatio = ref<'landscape' | 'portrait'>('landscape')
@@ -68,14 +71,21 @@ watch(qualities, options => { quality.value = options[0] }, { flush: 'sync' })
 watch(maxDuration, max => { if (duration.value > max) duration.value = max })
 
 const groups = ref<StudioGroup[]>([])
+const groupId = ref('')
+const eligibleGroups = computed(() => groups.value.filter(group =>
+  group.providers?.includes(role === 'admin' ? 'grsai' : 'media') ||
+    (mode.value === 'image' && !imageModel.value && group.providers?.includes('openai')),
+))
 const groupOptions = computed(() => [
   { label: '默认池 · 钱包余额', value: '' },
-  ...groups.value.map(group => ({
+  ...eligibleGroups.value.map(group => ({
     label: `${group.name}${group.rateMultiplier !== 1 ? ` ×${group.rateMultiplier}` : ''}`,
     value: group.id,
   })),
 ])
-const groupId = ref('')
+watch(eligibleGroups, options => {
+  if (groupId.value && !options.some(group => group.id === groupId.value)) groupId.value = ''
+}, { flush: 'sync' })
 const groupError = ref('')
 const activeMode = ref<Mode | null>(null)
 const submitting = ref(false)
@@ -89,12 +99,16 @@ const result = computed(() => {
   return entries.find(item => item.id === selectedId.value[mode.value]) ?? entries[0]
 })
 const isSubmitting = computed(() => submitting.value && activeMode.value === mode.value)
-const resultUrl = computed(() => isSubmitting.value ? undefined : mediaUrl(result.value?.url))
+const resultUrl = computed(() => isSubmitting.value ? undefined : previewUrl(result.value))
 const progressPercent = computed(() => {
   const value = result.value?.progress
   return typeof value === 'number' && value > 0 && value <= 100 ? value : undefined
 })
 watch(resultUrl, () => { previewError.value = '' })
+
+function previewUrl(item: Creation | undefined): string | undefined {
+  return mediaUrl(item?.url) ?? (item?.mode === 'image' ? inlineImageUrl(item.url) : undefined)
+}
 
 function readHistory(): Creation[] {
   if (!storageKey) return []
@@ -110,10 +124,19 @@ function saveResult(item: Creation): void {
   const index = history.value.findIndex(entry => entry.id === item.id)
   if (index === -1) history.value = [item, ...history.value].slice(0, historyLimit)
   else history.value[index] = item
-  try {
-    if (storageKey) sessionStorage.setItem(storageKey, JSON.stringify(history.value))
-  } catch {
-    // The current page remains usable when session storage is disabled.
+  if (!storageKey) return
+  const saved = [...history.value]
+  for (;;) {
+    try {
+      sessionStorage.setItem(storageKey, JSON.stringify(saved))
+      return
+    } catch (error) {
+      if (!(error instanceof DOMException) || error.name !== 'QuotaExceededError') return
+      // Keep history and task IDs even when an inline image exceeds the tab's storage quota.
+      const oldest = saved.map(entry => !!inlineImageUrl(entry.url)).lastIndexOf(true)
+      if (oldest === -1) return
+      saved[oldest] = { ...saved[oldest], url: undefined }
+    }
   }
 }
 
@@ -127,7 +150,7 @@ async function loadGroups(): Promise<void> {
   try {
     const namespace = role === 'admin' ? 'admin' : 'users'
     const { data } = await api.get<{ groups: StudioGroup[] }>(`/${namespace}/account-groups`, { signal: lifetime.signal })
-    groups.value = data.groups.filter(group => group.providers?.includes(role === 'admin' ? 'grsai' : 'media'))
+    groups.value = data.groups
   } catch (error) {
     if (!lifetime.signal.aborted) groupError.value = '暂时无法加载其他生成渠道。'
   }
@@ -215,7 +238,7 @@ async function submit(): Promise<void> {
   const prompt = prompts.value[current].trim()
   if (activeMode.value || !prompt || referenceError.value[current]) return
   const reference = references.value[current]?.file ?? null
-  const imageSettings = { model: imageModel.value, prompt, size: size.value, quality: quality.value }
+  const imageSettings = { model: imageModel.value || undefined, prompt, size: size.value, quality: quality.value }
   const videoSettings = { prompt, aspectRatio: aspectRatio.value, resolution: resolution.value, duration: duration.value }
   if (current === 'video' && (!Number.isInteger(videoSettings.duration) || videoSettings.duration < 1 || videoSettings.duration > maxDuration.value)) return
 
@@ -225,7 +248,15 @@ async function submit(): Promise<void> {
   try {
     const createdAt = Date.now()
     const task = await createTask(role, current === 'image' ? imageSettings : videoSettings, reference, lifetime.signal, selectedGroup)
-    const item = updateTask({ id: task.id, mode: current, model: current === 'image' ? imageSettings.model : VIDEO_MODEL,
+    if ('data' in task) {
+      const url = inlineImageUrl(task.data?.[0]?.url)
+      if (current !== 'image' || !url) throw new Error('服务未返回可预览的图片。')
+      const id = `local_${crypto.randomUUID?.() ?? crypto.getRandomValues(new Uint32Array(4)).join('-')}`
+      saveResult({ id, mode: current, model: task.model, createdAt, status: 'succeeded', progress: 100, url })
+      selectedId.value[current] = id
+      return
+    }
+    const item = updateTask({ id: task.id, mode: current, model: task.model,
       createdAt, status: 'running', ...(current === 'video' ? { duration: videoSettings.duration } : {}) }, task)
     selectedId.value[current] = item.id
     submitting.value = false
@@ -274,7 +305,7 @@ onBeforeUnmount(() => {
       <form class="card min-w-0 space-y-4 p-4 sm:p-5" aria-labelledby="studio-settings" @submit.prevent="submit">
         <h2 id="studio-settings" class="text-lg font-bold text-gray-900 dark:text-white">创作设置</h2>
 
-        <div v-if="groups.length">
+        <div v-if="eligibleGroups.length">
           <span class="field-label">生成渠道</span>
           <UiSelect id="studio-group" v-model:value="groupId" :options="groupOptions" aria-label="生成渠道" />
           <p v-if="groupId" class="field-hint">有可用的渠道订阅时优先使用订阅额度。</p>
@@ -361,7 +392,7 @@ onBeforeUnmount(() => {
               {{ result.status === 'running' && pollingId !== result.id ? '待查询' : statusLabels[result.status] }}
             </span>
           </div>
-          <a v-if="resultUrl" class="btn btn-secondary" :href="`${resultUrl}&download=1`" download>
+          <a v-if="resultUrl" class="btn btn-secondary" :href="mediaUrl(resultUrl) ? `${resultUrl}&download=1` : resultUrl" download>
             <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="icons.download" /></svg>
             {{ mode === 'image' ? '下载图片' : '下载视频' }}
           </a>
@@ -376,8 +407,8 @@ onBeforeUnmount(() => {
             <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="icons[mode]" /></svg>
           </span>
           <template v-if="isSubmitting">
-            <p class="text-sm font-medium text-gray-700 dark:text-dark-200">正在提交任务</p>
-            <progress class="h-2 w-full max-w-64 accent-primary-600" max="100" aria-label="正在提交任务" />
+            <p class="text-sm font-medium text-gray-700 dark:text-dark-200">{{ mode === 'image' ? '正在生成图片' : '正在提交任务' }}</p>
+            <progress class="h-2 w-full max-w-64 accent-primary-600" max="100" :aria-label="mode === 'image' ? '正在生成图片' : '正在提交任务'" />
           </template>
           <template v-else-if="previewError">
             <p class="text-sm font-medium text-gray-700 dark:text-dark-200">{{ previewError }}</p>
@@ -419,7 +450,7 @@ onBeforeUnmount(() => {
               >
                 <div class="relative flex aspect-video items-center justify-center overflow-hidden text-gray-400 dark:text-dark-400">
                   <svg class="absolute h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="icons[item.mode]" /></svg>
-                  <img v-if="item.mode === 'image' && mediaUrl(item.url)" :src="mediaUrl(item.url)" alt="" loading="lazy" referrerpolicy="no-referrer" class="absolute inset-0 h-full w-full object-cover" />
+                  <img v-if="item.mode === 'image' && previewUrl(item)" :src="previewUrl(item)" alt="" loading="lazy" referrerpolicy="no-referrer" class="absolute inset-0 h-full w-full object-cover" />
                   <video v-else-if="item.mode === 'video' && mediaUrl(item.url)" :src="`${mediaUrl(item.url)}#t=0.1`" preload="metadata" muted playsinline aria-hidden="true" class="absolute inset-0 h-full w-full object-cover" />
                   <span v-if="item.mode === 'video' && item.duration" class="absolute bottom-1 right-1 rounded bg-black/70 px-1.5 py-0.5 text-[10px] text-white">{{ item.duration }} 秒</span>
                 </div>

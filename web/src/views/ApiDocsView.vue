@@ -1134,7 +1134,7 @@ anthropic-version: 2023-06-01</code></pre>
             <span class="method-post">POST</span><code>{{ baseOrigin }}/api/media/v1/images/generations</code>
             <UiButton size="tiny" secondary @click="copy(`${baseOrigin}/api/media/v1/images/generations`)">复制地址</UiButton>
           </div>
-          <p class="doc-copy">下列平台图片渠道模型共用这一组请求与响应约定：请求体为 <code>application/json</code>，一次请求生成一张图片，响应结构与 OpenAI Images 一致。标准路径 <code>{{ apiBaseUrl }}/images/generations</code> 完全等价——只开通图片 / 视频权限的 Key 会自动落到同一渠道，同时开通文本权限时推荐显式使用 <code>/api/media/v1</code>。<code>gpt-image-2.6</code> 属于此按次计费渠道；<code>gpt-image-2.6-flare</code> / <code>gpt-image-2.6-sunburst</code> 使用独立的 OpenAI 接入入口，详见左侧型号说明。</p>
+          <p class="doc-copy">该接口使用平台图片渠道，接收 <code>application/json</code>，一次生成一张图片，响应结构与 OpenAI Images 一致。使用通用路径 <code>{{ apiBaseUrl }}/images/generations</code> 并省略 <code>model</code> 或指定 <code>gpt-image-2</code> 时，有权限且有可用账号的 OpenAI 渠道优先，平台图片渠道在 Key 开通图片 / 视频权限时兜底。<code>gpt-image-2.6</code> 属于此按次计费渠道。<code>gpt-image-2.6-flare</code> 和 <code>gpt-image-2.6-sunburst</code> 可通过专用 OpenAI 接口调用。</p>
 
           <section class="article-section">
             <h2>模型与参数契约</h2>
@@ -1226,7 +1226,7 @@ anthropic-version: 2023-06-01</code></pre>
             <span class="method-post">POST</span><code>{{ baseOrigin }}/api/media/v1/images/edits</code>
             <UiButton size="tiny" secondary @click="copy(`${baseOrigin}/api/media/v1/images/edits`)">复制地址</UiButton>
           </div>
-          <p class="doc-copy">在原图基础上按提示词编辑。浏览器上传本地文件用 <code>multipart/form-data</code>；服务端也可以直接传图片地址或 base64 data URL。标准路径 <code>{{ apiBaseUrl }}/images/edits</code> 等价。</p>
+          <p class="doc-copy">在原图基础上按提示词编辑。浏览器上传本地文件用 <code>multipart/form-data</code>，也可以直接传图片地址或 base64 data URL。通用路径 <code>{{ apiBaseUrl }}/images/edits</code> 与通用生成接口使用相同的渠道选择规则。</p>
 
           <UiAlert type="info">单个文件最大 20 MB，整个请求体最大 64 MB。使用 FormData 时不要手动设置 Content-Type，浏览器会自动补全 boundary。</UiAlert>
 

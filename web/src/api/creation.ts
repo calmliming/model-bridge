@@ -18,14 +18,20 @@ export type TaskStatus = 'running' | 'succeeded' | 'failed' | 'violation'
 export interface CreationTask {
   id: string
   object: CreationMode
+  model: string
   status: TaskStatus
   progress: number
   results: Array<{ studio_url?: string }>
   error?: string
 }
 
-interface ImageSettings {
+interface CompletedImage {
   model: string
+  data: Array<{ url?: string }>
+}
+
+interface ImageSettings {
+  model?: string
   prompt: string
   size: string
   quality: string
@@ -44,6 +50,10 @@ export class CreationRequestError extends Error {
 
 export function mediaUrl(value: unknown): string | undefined {
   if (typeof value === 'string' && /^\/api\/media\/v1\/studio-file\?ticket=[\w-]+\.[\w-]+$/.test(value)) return value
+}
+
+export function inlineImageUrl(value: unknown): string | undefined {
+  if (typeof value === 'string' && /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]/.test(value)) return value
 }
 
 async function mediaRequest<T>(role: SessionRole, path: string, signal: AbortSignal, body?: object, groupId?: string): Promise<T> {
@@ -83,7 +93,7 @@ function taskPath(mode: CreationMode): string {
 
 export async function createTask(
   role: SessionRole, settings: ImageSettings | VideoSettings, reference: File | null, signal: AbortSignal, groupId?: string,
-): Promise<CreationTask> {
+): Promise<CreationTask | CompletedImage> {
   const images = reference ? [await readReference(reference)] : undefined
   if ('size' in settings) {
     const { size, ...fields } = settings

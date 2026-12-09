@@ -72,6 +72,7 @@ import {
   convertOpenAIImagesSse,
   createOpenAIImagesStreamTransform,
   createOpenAIImagesUsageParser,
+  DEFAULT_IMAGE_MODEL,
   parseOpenAIImagesRequest,
   relayOpenaiImages,
   summarizeOpenAIImagesRequest,
@@ -170,6 +171,7 @@ import { emptyUsage, type UsageData } from '../providers/types'
 import { estimateResponsesInputTokens } from './inputTokens'
 import { isUpstreamConnectionReset, setRetryAfterUntil, upstreamRequestId, streamFailureDetails, redactUpstreamError, normalizeUpstreamError, type UpstreamErrorDetails } from '../http/upstreamDiagnostics'
 import { buildGrsaiImageRequest, relayGrsaiImages, grsaiImageUsage, createGrsaiImageStream } from '../providers/grsai/images'
+import type { GrsaiGenerateRequest } from '../providers/grsai/client'
 import { publicMediaError, publicModelProvider, publicProviderLabel } from '../providers/publicIdentity'
 
 const OAUTH_ROTATION_PROVIDERS = new Set(['claude', 'openai', 'gemini', 'antigravity', 'grok'])
@@ -1766,6 +1768,85 @@ function isOpenaiModelScopedLimit(provider: string, response: Response, text = '
   return parseCodexReset(response.headers) == null
 }
 
+type RelayAccount = NonNullable<Awaited<ReturnType<typeof pickAccount>>>
+
+function imageModelAllowed(key: AuthedApiKey, requestedModel: string, mappedModel: string): boolean {
+  return isGroupModelAllowed(requestedModel, key.groupAllowedModels) &&
+    isAnyAllowedModel([requestedModel, mappedModel], key.allowedModels)
+}
+
+async function pickOpenAIImageAccount(request: FastifyRequest, body: OpenAIImagesRequestBody, mappedModel: string) {
+  const key = request.apiKey!
+  if (!config.OPENAI_IMAGE_GENERATION_ENABLED || !isProviderAllowed('openai', key) || !imageModelAllowed(key, body.model, mappedModel)) return null
+
+  const mapped = bodyWithMappedModel(body, mappedModel)
+  const session = computeSessionInfo('openai', key.id, request.headers, mapped)
+  try {
+    return await pickAccount('openai', [], session?.key ?? null, key.accountGroupId, mappedModel, requestedImageTier(mapped, true) ?? 'auto')
+  } catch (error) {
+    if (jsonRecord(error)?.code === 'image_size_tier_unavailable') return null
+    throw error
+  }
+}
+
+function executeImageRelay(
+  request: FastifyRequest, reply: FastifyReply, provider: ProviderHandler,
+  body: OpenAIImagesRequestBody, mappedModel: string, initialAccount?: RelayAccount,
+): Promise<void> {
+  const key = request.apiKey!
+  return withLiveImageRequest({ apiKeyId: key.id, userId: key.userId, provider: provider.id,
+    model: mappedModel, requestedModel: body.model, requestInput: summarizeOpenAIImagesRequest(body) },
+  () => executeRelay(request, reply, provider, body, initialAccount), () => reply.statusCode)
+}
+
+function executeOpenAIImageRelay(
+  request: FastifyRequest, reply: FastifyReply, body: OpenAIImagesRequestBody,
+  mappedRequest: OpenAIImagesRequestBody, initialAccount?: RelayAccount,
+): Promise<void> {
+  const native = isNativeImageModel(mappedRequest.model)
+  return executeImageRelay(request, reply, {
+    id: 'openai',
+    forceStream: false,
+    parseRoute: () => ({ model: body.model, action: `images.${body.__image_endpoint}` }),
+    callUpstream: (token, input, ctx) => relayOpenaiImages(token, input,
+      (ctx.account.metadata as { openai?: { chatgptAccountId?: string } } | null)?.openai?.chatgptAccountId),
+    classifyUpstreamFailure: (response, model) => classifyOpenAIImageUpstreamFailure(response, model),
+    classifyBufferedFailure: (text, model) => classifyBufferedOpenAIImageFailure(text, mappedRequest, model),
+    createStreamParser: () => native ? createNativeImagesUsageParser(mappedRequest) : createOpenAIImagesUsageParser(mappedRequest),
+    parseJsonUsage: () => emptyUsage(),
+    parseStreamEventsFrom: 'upstream',
+    bufferSseResponse: (text) => native ? convertNativeImageResponse(text, mappedRequest) : convertOpenAIImagesSse(text, mappedRequest),
+    ...(native ? { bufferJsonResponse: (text: string) => convertNativeImageResponse(text, mappedRequest) } : {}),
+    createStreamTransform: () => native ? createNativeImagesStreamTransform(mappedRequest) : createOpenAIImagesStreamTransform(mappedRequest),
+    summarizeRequestInput: summarizeOpenAIImagesRequest,
+  }, body, mappedRequest.model, initialAccount)
+}
+
+/** Reuse the synchronous Images relay for the Studio's automatic selection. */
+export async function tryStudioOpenAIImage(
+  request: FastifyRequest, reply: FastifyReply,
+  input: Pick<GrsaiGenerateRequest, 'prompt' | 'aspectRatio' | 'quality' | 'images' | 'mask' | 'background'>,
+): Promise<boolean> {
+  const { prompt, aspectRatio, quality, images, mask, background } = input
+  const endpoint = images?.length ? 'edits' : 'generations'
+  const body = parseOpenAIImagesRequest({ prompt, size: aspectRatio, quality, images, mask, background,
+    response_format: 'url' }, 'application/json', endpoint, { deferModelValidation: true })
+  const account = await pickOpenAIImageAccount(request, body, body.model)
+  if (!account) return false
+
+  try { validateOpenAIImagesRequestModel(body, body.model) }
+  catch (error) {
+    await sendInvalidImageRequest(reply, error)
+    return true
+  }
+  await executeOpenAIImageRelay(request, reply, body, body, account)
+  return true
+}
+
+async function sendInvalidImageRequest(reply: FastifyReply, error: unknown): Promise<void> {
+  await reply.code(400).send({ error: { type: 'invalid_request_error', code: 'invalid_image_request', message: (error as Error).message } })
+}
+
 /** Registers the provider relay endpoints. */
 export function registerRelayRoutes(app: FastifyInstance): void {
   registerResponsesUtf8Validation(app)
@@ -1813,94 +1894,71 @@ export function registerRelayRoutes(app: FastifyInstance): void {
           deferModelValidation: true,
           ...(imageProvider === 'minimax' ? { defaultModel: MINIMAX_IMAGE_MODEL } : {}),
         })
-        const mapped = { ...body, model: mapRequestedModel(body.model, request.apiKey!.modelMappings) }
-        if (!explicitProvider) {
-          const inferred = inferProviderForModel(mapped.model)
-          if (inferred === 'grsai' || inferred === 'minimax') imageProvider = inferred
-        }
-        if (imageProvider === 'grsai') buildGrsaiImageRequest(mapped)
-        else if (imageProvider === 'minimax') buildMiniMaxImageRequest(mapped)
-        else validateOpenAIImagesRequestModel(body, mapped.model)
       } catch (error) {
-        await reply.code(400).send({
-          error: {
-            type: 'invalid_request_error',
-            code: 'invalid_image_request',
-            message: (error as Error).message,
-          },
-        })
+        await sendInvalidImageRequest(reply, error)
         return
       }
       const requestedModel = body.model
+      const key = request.apiKey!
+      const mappedRequest: OpenAIImagesRequestBody = { ...body, model: mapRequestedModel(requestedModel, key.modelMappings) }
+      if (!explicitProvider) {
+        const inferred = inferProviderForModel(mappedRequest.model)
+        if (inferred === 'grsai' || inferred === 'minimax') imageProvider = inferred
+      }
+      // The neutral path can route the shared default before any billable call.
+      const canUseGrsaiFallback = !explicitProvider && imageProvider === 'openai' && mappedRequest.model === DEFAULT_IMAGE_MODEL &&
+        isProviderAllowed('grsai', key) && imageModelAllowed(key, requestedModel, mappedRequest.model)
+      const initialAccount = canUseGrsaiFallback ? await pickOpenAIImageAccount(request, body, mappedRequest.model) : null
+      if (canUseGrsaiFallback && !initialAccount) imageProvider = 'grsai'
+
+      try {
+        if (imageProvider === 'grsai') buildGrsaiImageRequest(mappedRequest)
+        else if (imageProvider === 'minimax') buildMiniMaxImageRequest(mappedRequest)
+        else validateOpenAIImagesRequestModel(body, mappedRequest.model)
+      } catch (error) {
+        await sendInvalidImageRequest(reply, error)
+        return
+      }
       if (imageProvider === 'openai' && !config.OPENAI_IMAGE_GENERATION_ENABLED) {
         await reply.code(403).send({ error: { type: 'permission_error', code: 'image_generation_disabled', message: 'OpenAI image generation is disabled on this gateway.' } })
         return
       }
-      const mappedRequest: OpenAIImagesRequestBody = {
-        ...body,
-        model: mapRequestedModel(requestedModel, request.apiKey!.modelMappings),
-      }
-      await withLiveImageRequest({ apiKeyId: request.apiKey!.id, userId: request.apiKey!.userId ?? null,
-        provider: imageProvider, model: mappedRequest.model, requestedModel, requestInput: summarizeOpenAIImagesRequest(body) }, async () => {
-        if (imageProvider === 'grsai') {
-          const parser = () => createGrsaiImageStream(mappedRequest)
-          await executeRelay(request, reply, {
-            id: 'grsai', forceStream: false,
-            parseRoute: () => ({ model: requestedModel, action: `images.${endpoint}` }),
-            callUpstream: (token, input, ctx) => relayGrsaiImages(token, input as OpenAIImagesRequestBody, ctx.account.proxyUrl),
-            // A submission timeout can hide an accepted paid generation. Return
-            // the failure instead of automatically submitting a duplicate task.
-            classifyUpstreamFailure: async response => ({ ...(await classifyUpstreamFailure('grsai', response, mappedRequest.model)), retryable: false }),
-            createStreamParser: parser, parseJsonUsage: grsaiImageUsage,
-            parseStreamEventsFrom: 'upstream', createStreamTransform: () => {
-              const stream = parser()
-              return { transform: raw => { stream.feed(raw); return stream.transform(raw) }, flush: stream.flush,
-                status: () => stream.result().imageCount ? 'success' : 'error' }
-            },
-            summarizeRequestInput: summarizeOpenAIImagesRequest,
-          }, body)
-          return
-        }
-        if (imageProvider === 'minimax') {
-          await executeRelay(request, reply, {
-            id: 'minimax', forceStream: false,
-            parseRoute: () => ({ model: requestedModel, action: `images.${endpoint}` }),
-            callUpstream: (token, input, ctx) => relayMiniMaxImages(token, input as OpenAIImagesRequestBody, ctx.account.proxyUrl),
-            classifyUpstreamFailure: (response, model) => classifyMiniMaxImageUpstreamFailure(response, model),
-            createStreamParser: () => createMiniMaxImagesStreamParser(mappedRequest),
-            parseJsonUsage: payload => parseMiniMaxImageUsage(
-              payload,
-              mappedRequest.model,
-              typeof mappedRequest.size === 'string' && mappedRequest.size !== 'auto' ? mappedRequest.size : undefined,
-            ),
-            summarizeRequestInput: summarizeOpenAIImagesRequest,
-          }, body)
-          return
-        }
-        const native = isNativeImageModel(mappedRequest.model)
-        const provider: ProviderHandler = {
-          id: 'openai',
-          forceStream: false,
-          parseRoute: () => ({
-            model: requestedModel,
-            action: `images.${endpoint}`,
-          }),
-          callUpstream: (token, input, ctx) => relayOpenaiImages(token, input,
-            (ctx.account.metadata as { openai?: { chatgptAccountId?: string } } | null)?.openai?.chatgptAccountId),
-          classifyUpstreamFailure: (response, model) =>
-            classifyOpenAIImageUpstreamFailure(response, model),
-          classifyBufferedFailure: (text, model) =>
-            classifyBufferedOpenAIImageFailure(text, mappedRequest, model),
-          createStreamParser: () => native ? createNativeImagesUsageParser(mappedRequest) : createOpenAIImagesUsageParser(mappedRequest),
-          parseJsonUsage: () => emptyUsage(),
-          parseStreamEventsFrom: 'upstream',
-          bufferSseResponse: (text) => native ? convertNativeImageResponse(text, mappedRequest) : convertOpenAIImagesSse(text, mappedRequest),
-          ...(native ? { bufferJsonResponse: (text: string) => convertNativeImageResponse(text, mappedRequest) } : {}),
-          createStreamTransform: () => native ? createNativeImagesStreamTransform(mappedRequest) : createOpenAIImagesStreamTransform(mappedRequest),
+      if (imageProvider === 'grsai') {
+        const parser = () => createGrsaiImageStream(mappedRequest)
+        await executeImageRelay(request, reply, {
+          id: 'grsai', forceStream: false,
+          parseRoute: () => ({ model: requestedModel, action: `images.${endpoint}` }),
+          callUpstream: (token, input, ctx) => relayGrsaiImages(token, input as OpenAIImagesRequestBody, ctx.account.proxyUrl),
+          // A submission timeout can hide an accepted paid generation. Return
+          // the failure instead of automatically submitting a duplicate task.
+          classifyUpstreamFailure: async response => ({ ...(await classifyUpstreamFailure('grsai', response, mappedRequest.model)), retryable: false }),
+          createStreamParser: parser, parseJsonUsage: grsaiImageUsage,
+          parseStreamEventsFrom: 'upstream', createStreamTransform: () => {
+            const stream = parser()
+            return { transform: raw => { stream.feed(raw); return stream.transform(raw) }, flush: stream.flush,
+              status: () => stream.result().imageCount ? 'success' : 'error' }
+          },
           summarizeRequestInput: summarizeOpenAIImagesRequest,
-        }
-        await executeRelay(request, reply, provider, body)
-      }, () => reply.statusCode)
+        }, body, mappedRequest.model)
+        return
+      }
+      if (imageProvider === 'minimax') {
+        await executeImageRelay(request, reply, {
+          id: 'minimax', forceStream: false,
+          parseRoute: () => ({ model: requestedModel, action: `images.${endpoint}` }),
+          callUpstream: (token, input, ctx) => relayMiniMaxImages(token, input as OpenAIImagesRequestBody, ctx.account.proxyUrl),
+          classifyUpstreamFailure: (response, model) => classifyMiniMaxImageUpstreamFailure(response, model),
+          createStreamParser: () => createMiniMaxImagesStreamParser(mappedRequest),
+          parseJsonUsage: payload => parseMiniMaxImageUsage(
+            payload,
+            mappedRequest.model,
+            typeof mappedRequest.size === 'string' && mappedRequest.size !== 'auto' ? mappedRequest.size : undefined,
+          ),
+          summarizeRequestInput: summarizeOpenAIImagesRequest,
+        }, body, mappedRequest.model)
+        return
+      }
+      await executeOpenAIImageRelay(request, reply, body, mappedRequest, initialAccount ?? undefined)
     }
   const geminiHandler = (request: FastifyRequest, reply: FastifyReply) =>
     executeRelay(request, reply, PROVIDERS.gemini!)
@@ -2352,6 +2410,7 @@ async function executeRelay(
   reply: FastifyReply,
   provider: ProviderHandler,
   bodyOverride?: Record<string, unknown>,
+  initialAccount?: RelayAccount,
 ): Promise<void> {
   const apiKey = request.apiKey!
   if (
@@ -2485,7 +2544,7 @@ async function executeRelay(
       if (reply.raw.destroyed) onClose()
       try {
         await withUpstreamMemory(() => withRequestAdmission(admission.id, () => withUpstreamSignal(AbortSignal.any([controller.signal, admission.signal]),
-          () => runRelayLoop(request, reply, provider, preparedBody, parsed))))
+          () => runRelayLoop(request, reply, provider, preparedBody, parsed, initialAccount))))
       } finally {
         clearTimeout(drainTimer)
         reply.raw.off('close', onClose)
@@ -2568,6 +2627,7 @@ async function runRelayLoop(
   provider: ProviderHandler,
   body: Record<string, unknown>,
   parsed: ParsedRoute,
+  initialAccount?: RelayAccount,
 ): Promise<void> {
   const apiKey = request.apiKey!
   if (parsed.action.startsWith('images.') && provider.id === 'openai') {
@@ -2632,7 +2692,7 @@ async function runRelayLoop(
       request.log.info(`client disconnected; skipping further ${provider.id} attempts`)
       return
     }
-    const account = await pickAccount(
+    const account = initialAccount ?? await pickAccount(
       provider.id,
       tried,
       sessionKey,
@@ -2640,6 +2700,7 @@ async function runRelayLoop(
       parsed.model,
       imageTier,
     )
+    initialAccount = undefined
     if (account && boundCacheAccount && account.id !== boundCacheAccount) {
       await reply.code(503).send({ error: 'Explicit cache owner is temporarily unavailable; retry on the original account.' })
       return

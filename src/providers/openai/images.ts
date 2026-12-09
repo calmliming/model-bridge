@@ -71,7 +71,7 @@ export interface BufferedImageConversion {
   failureSource?: OpenAIImageFailureSource
 }
 
-const DEFAULT_IMAGE_MODEL = 'gpt-image-2'
+export const DEFAULT_IMAGE_MODEL = 'gpt-image-2'
 // Host model for the image_generation tool. gpt-5.4-mini left ChatGPT-signed-in
 // Codex on 2026-08-31; OpenAI names gpt-6-luna as its replacement.
 const IMAGE_RESPONSES_MODEL = 'gpt-6-luna'
