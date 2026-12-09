@@ -1829,7 +1829,14 @@ export async function tryStudioOpenAIImage(
 ): Promise<boolean> {
   const { prompt, aspectRatio, quality, images, mask, background } = input
   const endpoint = images?.length ? 'edits' : 'generations'
-  const body = parseOpenAIImagesRequest({ prompt, size: aspectRatio, quality, images, mask, background,
+  const flare = 'gpt-image-2.6-flare'
+  const sunburst = 'gpt-image-2.6-sunburst'
+  const preferredModels = endpoint === 'edits' ? [sunburst, flare] : [flare, sunburst]
+  const key = request.apiKey!
+  const model = [...preferredModels, DEFAULT_IMAGE_MODEL].find(candidate => imageModelAllowed(key, candidate, candidate))
+  if (!model) return false
+
+  const body = parseOpenAIImagesRequest({ model, prompt, size: aspectRatio, quality, images, mask, background,
     response_format: 'url' }, 'application/json', endpoint, { deferModelValidation: true })
   const account = await pickOpenAIImageAccount(request, body, body.model)
   if (!account) return false

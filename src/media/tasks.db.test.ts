@@ -26,7 +26,7 @@ import { initDb } from '../db/init'
 import { initPricing, reloadPricing } from '../usage/pricing'
 import { recordUsage } from '../usage/recorder'
 import { createAccount } from '../accounts/manager'
-import { createGroup } from '../accounts/groups'
+import { createGroup, updateGroup } from '../accounts/groups'
 import { setSetting } from '../db/settings'
 import { createApiKey } from '../keys/manager'
 import { pickAccount } from '../accounts/scheduler'
@@ -230,9 +230,10 @@ describe.runIf(database)('GrsAI persistent media tasks', () => {
       await app.close()
     }
   })
-  it('uses OpenAI in the selected Studio group and falls back to a pollable image task', async () => {
+  it('uses OpenAI Image 2.6 in the Studio and respects group model restrictions and GrsAI fallback', async () => {
     const { key, account } = await fixture()
-    const group = await createGroup({ name: 'Automatic images', allowedModels: ['gpt-image-2', 'gpt-image-2.6'] })
+    const group = await createGroup({ name: 'Automatic images',
+      allowedModels: ['gpt-image-2', 'gpt-image-2.6-flare', 'gpt-image-2.6-sunburst', 'gpt-image-2.6'] })
     await pool.query('INSERT INTO account_group_members (group_id, account_id) VALUES ($1, $2)', [group.id, account.id])
     const openai = await createAccount({ provider: 'openai', name: 'Studio OpenAI', groupIds: [group.id],
       tokens: { accessToken: 'test-openai', refreshToken: '', expiresAt: Date.now() + 60 * 60_000 } })
@@ -243,37 +244,50 @@ describe.runIf(database)('GrsAI persistent media tasks', () => {
     const path = '/api/users/studio/image-tasks'
     const submit = (payload: object) => app.inject({ method: 'POST', url: `${path}?groupId=${group.id}`, headers, payload })
     const image = 'data:image/png;base64,YQ=='
+    const input = { prompt: 'Draw a cat', aspectRatio: '1024x1024', quality: 'auto' }
     try {
+      for (const [endpoint, model] of [['generations', 'gpt-image-2.6-flare'], ['edits', 'gpt-image-2.6-sunburst']]) {
+        const editing = endpoint === 'edits'
+        mocks.fetch.mockResolvedValueOnce(Response.json({ data: [{ b64_json: 'YQ==' }],
+          usage: { input_tokens: 100, output_tokens: 100 } }))
+        const generated = await submit(editing ? { ...input, images: [image] } : input)
+        expect(generated.statusCode).toBe(200)
+        expect(generated.json()).toMatchObject({ model, data: [{ url: image }] })
+        const [url, options] = mocks.fetch.mock.calls.at(-1)!
+        expect(url).toBe(`https://chatgpt.com/backend-api/codex/images/${endpoint}`)
+        expect(JSON.parse(options.body)).toEqual({ model, prompt: input.prompt, size: input.aspectRatio, quality: input.quality,
+          ...(editing ? { images: [{ image_url: image }] } : {}) })
+      }
+
+      await updateGroup(group.id, { allowedModels: ['gpt-image-2', 'gpt-image-2.6'] })
       const event = { type: 'response.completed', response: {
         output: [{ type: 'image_generation_call', result: 'YQ==', output_format: 'png' }],
         tool_usage: { image_gen: { images: 1, input_tokens: 100, output_tokens: 100 } },
       } }
       mocks.fetch.mockResolvedValueOnce(new Response(`data: ${JSON.stringify(event)}\n\n`, { headers: { 'content-type': 'text/event-stream' } }))
-      const generated = await submit({ prompt: 'Draw a cat', aspectRatio: '1024x1024', quality: 'auto', images: [image] })
-      expect(generated.statusCode).toBe(200)
-      expect(generated.json()).toMatchObject({ model: 'gpt-image-2', data: [{ url: image }] })
-      expect(JSON.parse(mocks.fetch.mock.calls[0]![1].body)).toMatchObject({
-        tools: [{ type: 'image_generation', action: 'edit', model: 'gpt-image-2' }],
-        input: [{ content: [{ type: 'input_text' }, { type: 'input_image', image_url: image }] }],
-      })
+      const restricted = await submit(input)
+      expect(restricted.statusCode).toBe(200)
+      expect(restricted.json()).toMatchObject({ model: 'gpt-image-2', data: [{ url: image }] })
 
       await pool.query("UPDATE accounts SET status = 'disabled' WHERE id = $1", [openai.id])
       mocks.fetch.mockResolvedValueOnce(Response.json({ id: 'fallback-studio-image', status: 'running' }))
-      const fallback = await submit({ prompt: 'Draw a cat', aspectRatio: '1024x1024', quality: 'auto' })
+      const fallback = await submit(input)
       expect(fallback.statusCode).toBe(202)
       const task = fallback.json()
       expect(task).toMatchObject({ object: 'image', model: 'gpt-image-2.6', status: 'running' })
-      expect(JSON.parse(mocks.fetch.mock.calls[1]![1].body)).toMatchObject({ model: 'gpt-image-2.6', replyType: 'async' })
+      expect(JSON.parse(mocks.fetch.mock.calls.at(-1)![1].body)).toMatchObject({ model: 'gpt-image-2.6', replyType: 'async' })
 
       await due(task.id)
       mocks.fetch.mockResolvedValueOnce(Response.json({ id: 'fallback-studio-image', status: 'succeeded', results: [{ url: 'https://files.example.com/cat.png' }] }))
       const completed = await app.inject({ url: `${path}/${task.id}`, headers })
       expect(completed.json()).toMatchObject({ status: 'succeeded', results: [{ studio_url: expect.stringContaining('/api/media/v1/studio-file?ticket=') }] })
 
-      const { rows } = await pool.query('SELECT provider, model, account_id FROM usage_logs WHERE user_id = $1 ORDER BY provider', [key.userId])
+      const { rows } = await pool.query('SELECT provider, model, account_id FROM usage_logs WHERE user_id = $1 ORDER BY provider, model', [key.userId])
       expect(rows).toEqual([
         { provider: 'grsai', model: 'gpt-image-2.6', account_id: account.id },
         { provider: 'openai', model: 'gpt-image-2', account_id: openai.id },
+        { provider: 'openai', model: 'gpt-image-2.6-flare', account_id: openai.id },
+        { provider: 'openai', model: 'gpt-image-2.6-sunburst', account_id: openai.id },
       ])
     } finally {
       await app.close()

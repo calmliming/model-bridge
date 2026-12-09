@@ -164,7 +164,8 @@ export function convertNativeImageResponse(textBody: string, request: OpenAIImag
     const failure = failureFrom(root) ?? (entries.length ? null : incomplete())
     if (failure) return { body: { ...root, error: failure }, usage, status: 'error', httpStatus: failure.status,
       failureSource: root.error ? 'upstream' : 'missing_output' }
-    return { body: { ...root, output_format: text(root.output_format) || text(request.output_format) || 'png', data: entries.map(row => {
+    return { body: { ...root, model: text(root.model) || request.model,
+      output_format: text(root.output_format) || text(request.output_format) || 'png', data: entries.map(row => {
       if (request.response_format !== 'url') return row
       const { b64_json: _image, ...rest } = row
       return { ...rest, url: dataUrl({ ...root, ...row }, request) }

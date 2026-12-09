@@ -38,7 +38,7 @@ const statusLabels: Record<TaskStatus, string> = {
 const qualityLabels: Record<string, string> = { auto: '自动', low: '低', medium: '中', high: '高', xhigh: '极高', max: '最高' }
 const sizes = ['1024x1024', '1536x1024', '1024x1536', 'auto']
 const imageModelOptions = [
-  { label: '自动选择（优先 OpenAI）', value: '' },
+  { label: '自动选择（优先 OpenAI 2.6）', value: '' },
   ...IMAGE_MODELS.map(model => ({ label: model.id, value: model.id })),
 ]
 const videoModelOptions = [{ label: VIDEO_MODEL, value: VIDEO_MODEL }]
