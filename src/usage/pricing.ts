@@ -746,6 +746,13 @@ function grokPrice(model: string): TierPrice {
 }
 
 // MiniMax public USD prices, verified against official paygo tables.
+const MINIMAX_M4_MODEL = 'minimax-m4'
+const MINIMAX_M4_PRICE: TierPrice = { input: 0.8, output: 3.1, cacheRead: 0.05, cacheWrite: 0 }
+
+function isMiniMaxM4(model: string): boolean {
+  return model.trim().toLowerCase().split('/').at(-1) === MINIMAX_M4_MODEL
+}
+
 // H3-Image (2026-11) bills text input, image input and image output tokens.
 const MINIMAX_H3_IMAGE: TierPrice = {
   input: 2.3,
@@ -765,6 +772,7 @@ const MINIMAX_H3_IMAGE_HIGHSPEED: TierPrice = {
 }
 
 function minimaxPrice(model: string): TierPrice {
+  if (isMiniMaxM4(model)) return MINIMAX_M4_PRICE
   const m = model.toLowerCase()
   if (isMiniMaxImageModel(m)) {
     return m.includes('highspeed') ? MINIMAX_H3_IMAGE_HIGHSPEED : MINIMAX_H3_IMAGE
@@ -793,7 +801,7 @@ function sub2apiPrice(model: string, atMs: number): TierPrice {
   // price when the relay preserves the original model name for auditing.
   if (isKimiK31Model(m)) return KIMI_TIERS[kimiTier(m)]
   if (m.startsWith('kimi') || m.startsWith('moonshot') || m === 'k3' || m === 'k3-256k' || m === 'kimi-code/k3') return KIMI_TIERS.k3
-  if (m.startsWith('minimax-')) return minimaxPrice(model)
+  if (m.startsWith('minimax-') || isMiniMaxM4(model)) return minimaxPrice(model)
   if (m.startsWith('grok') || m.startsWith('xai/grok')) return grokPrice(model)
   return CLAUDE_SONNET
 }
@@ -986,13 +994,15 @@ const SEED_ROWS: SeedRow[] = [
   },
   { provider: 'qwen', model: 'qwen-max', price: QWEN_TIERS.legacyMax },
   { provider: 'qwen', model: 'qwen-plus', price: QWEN_TIERS.legacyPlus },
-  // Kimi — exact rows for the discoverable models; kimiTier() covers other
-  // kimi-* / moonshot-* variants via substring tiers.
+  { provider: 'minimax', model: MINIMAX_M4_MODEL, price: MINIMAX_M4_PRICE },
+  { provider: 'sub2api', model: MINIMAX_M4_MODEL, price: MINIMAX_M4_PRICE },
   ...['MiniMax-M3', 'MiniMax-M2.7', 'MiniMax-M2.7-highspeed', 'MiniMax-M2.5', MINIMAX_IMAGE_MODEL, MINIMAX_IMAGE_HIGHSPEED_MODEL].map((model) => ({
     provider: 'minimax',
     model,
     price: minimaxPrice(model)
   })),
+  // Kimi — exact rows for the discoverable models; kimiTier() covers other
+  // kimi-* / moonshot-* variants via substring tiers.
   { provider: 'kimi', model: KIMI_K31_PRO, price: KIMI_TIERS.k31 },
   { provider: 'kimi', model: KIMI_K31_PRO_HIGHSPEED, price: KIMI_TIERS.k31Highspeed },
   { provider: 'kimi', model: 'kimi-k3', price: KIMI_TIERS.k3 },
@@ -1141,7 +1151,10 @@ const SEED_CORRECTIONS: SeedCorrection[] = [
 const priceCache = new Map<string, TierPrice>()
 let loaded = false
 
-const cacheKey = (provider: string, model: string) => `${provider}:${model}`
+function cacheKey(provider: string, model: string): string {
+  const isM4 = (provider === 'minimax' || provider === 'sub2api') && model.toLowerCase() === MINIMAX_M4_MODEL
+  return `${provider}:${isM4 ? MINIMAX_M4_MODEL : model}`
+}
 
 function sameTokenPrice(a: TierPrice, b: TierPrice): boolean {
   return (
@@ -1264,13 +1277,14 @@ export async function reloadPricing(): Promise<void> {
  */
 export async function initPricing(): Promise<void> {
   for (const row of SEED_ROWS) {
+    const matchModel = row.model === MINIMAX_M4_MODEL ? 'lower(model) = $3' : 'model = $3'
     await pool.query(
       `INSERT INTO model_pricing
          (id, provider, model, input_price, output_price, cache_write_price, cache_read_price,
           image_input_price, image_output_price, image_cache_read_price,
           image_request_price, video_second_480_price, video_second_768_price, video_second_1080_price)
        SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14
-       WHERE NOT EXISTS (SELECT 1 FROM model_pricing WHERE provider = $2 AND model = $3)`,
+       WHERE NOT EXISTS (SELECT 1 FROM model_pricing WHERE provider = $2 AND ${matchModel})`,
       [
         `${row.provider}-${row.model}`,
         row.provider,
@@ -1360,6 +1374,9 @@ export function resolvePrice(provider: string, model: string, atMs = Date.now())
   if ((provider === 'minimax' || provider === 'sub2api') && isMiniMaxImageModel(normalizedModel)) {
     return priceCache.get(cacheKey(provider, canonicalMiniMaxImageModel(normalizedModel))) ?? builtinPrice(provider, model, atMs)
   }
+  if ((provider === 'minimax' || provider === 'sub2api') && isMiniMaxM4(model)) {
+    return priceCache.get(cacheKey(provider, MINIMAX_M4_MODEL)) ?? MINIMAX_M4_PRICE
+  }
   if ((provider === 'qwen' || provider === 'sub2api') && /^qwen4[.-]max(?:$|-)/i.test(normalizedModel)) {
     return priceCache.get(cacheKey(provider, 'qwen4-max')) ?? QWEN_TIERS.max4
   }
@@ -1406,7 +1423,7 @@ export function resolvePrice(provider: string, model: string, atMs = Date.now())
     const [p, dbModel] = key.split(':', 2)
     if (p !== provider) continue
     if ((provider === 'kimi' || provider === 'sub2api') && isKimiK31Model(dbModel)) continue
-    if ((provider === 'minimax' || provider === 'sub2api') && isMiniMaxImageModel(dbModel)) continue
+    if ((provider === 'minimax' || provider === 'sub2api') && (isMiniMaxImageModel(dbModel) || isMiniMaxM4(dbModel))) continue
     if (CLAUDE_PRICE_PROVIDERS.has(provider) && CLAUDE_FABLE_MYTHOS_52.test(dbModel)) continue
     if (isManagedScheduledDefault(provider, dbModel, price)) continue
     const dm = dbModel.toLowerCase()

@@ -26,6 +26,31 @@ describe('GPT Image 2.6', () => {
     expect(resolvePrice('sub2api', model)).toEqual(resolvePrice('openai', model))
   })
 
+  it('accepts a single reference on generations and requires a reference when a mask is supplied', () => {
+    const image = 'https://example.test/ref.png'
+    const mask = 'data:image/png;base64,AAAA'
+    expect(buildNativeImageRequest(request({ image, mask }))).toMatchObject({
+      images: [{ image_url: image }], mask: { image_url: mask },
+    })
+    expect(() => request({ mask })).toThrow(/mask requires an image/)
+  })
+
+  it('forwards multipart reference and mask uploads on generations', () => {
+    const boundary = 'native-26-test'
+    const body = Buffer.from([
+      `--${boundary}\r\nContent-Disposition: form-data; name="model"\r\n\r\n${model}`,
+      `--${boundary}\r\nContent-Disposition: form-data; name="prompt"\r\n\r\nDraw`,
+      `--${boundary}\r\nContent-Disposition: form-data; name="image[]"; filename="reference.png"\r\nContent-Type: image/png\r\n\r\nreference`,
+      `--${boundary}\r\nContent-Disposition: form-data; name="mask"; filename="mask.png"\r\nContent-Type: image/png\r\n\r\nmask`,
+      `--${boundary}--`, '',
+    ].join('\r\n'))
+    const parsed = parseOpenAIImagesRequest(body, `multipart/form-data; boundary=${boundary}`, 'generations')
+    expect(buildNativeImageRequest(parsed)).toMatchObject({
+      images: [{ image_url: `data:image/png;base64,${Buffer.from('reference').toString('base64')}` }],
+      mask: { image_url: `data:image/png;base64,${Buffer.from('mask').toString('base64')}` },
+    })
+  })
+
   it('forwards GIF parameters, preserves GIF encoding and charges each animation once', () => {
     const parsed = request({ output_format: 'gif', size: '256x256', frame_count: '9', frame_duration_ms: '200', complexity: 'low' })
     expect(buildNativeImageRequest(parsed)).toMatchObject({ output_format: 'gif', frame_count: 9, frame_duration_ms: 200, size: '256x256', complexity: 'low' })

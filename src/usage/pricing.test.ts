@@ -857,6 +857,15 @@ describe('OpenAI image pricing', () => {
 })
 
 describe('MiniMax pricing', () => {
+  it.each(['minimax', 'sub2api'])('bills MiniMax M4 at its own input, output and cache rates on %s', provider => {
+    for (const model of ['MiniMax-M4', 'minimax/MiniMax-M4']) {
+      expect(resolvePrice(provider, model)).toEqual({ input: 0.8, output: 3.1, cacheRead: 0.05, cacheWrite: 0 })
+      expect(calculateUsageCostForTest(provider, model, {
+        ...emptyUsage(), inputTokens: 1_000_000, outputTokens: 1_000_000, cacheReadTokens: 1_000_000, cacheCreateTokens: 1_000_000,
+      })).toBeCloseTo(3.95, 8)
+    }
+  })
+
   it('prices native and aggregator models consistently', () => {
     expect(resolvePrice('minimax', 'MiniMax-M3')).toMatchObject({
       input: 0.3,

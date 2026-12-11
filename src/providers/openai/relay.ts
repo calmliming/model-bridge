@@ -3,7 +3,7 @@ import type { IncomingHttpHeaders } from 'node:http'
 import { sanitizeToolSchemas } from '../toolSchema'
 import { withoutRelayReasoningItems } from '../chatResponsesStream'
 import { chatCompletionsToResponses } from './chat'
-import { CODEX_ORIGINATOR, CODEX_USER_AGENT } from './constants'
+import { CODEX_BASE_INSTRUCTIONS, CODEX_ORIGINATOR, CODEX_USER_AGENT } from './constants'
 import { isGpt61SolModel, isGpt62Model } from './models'
 import { ProviderRequestError } from '../requestError'
 import { fetchWithConnectTimeout } from '../../http/upstream'
@@ -15,7 +15,6 @@ const CODEX_RESPONSES_URL = 'https://chatgpt.com/backend-api/codex/responses'
 //   - requires `stream: true`, `store: false`, and `instructions`
 //   - 400s on `max_output_tokens` and `parallel_tool_calls`
 // Reverse-engineered; update here if OpenAI changes the requirements.
-const DEFAULT_INSTRUCTIONS = 'You are Codex, a helpful AI coding assistant.'
 const DEFAULT_OPENAI_BETA = 'responses=experimental'
 const FORBIDDEN_FIELDS = ['max_output_tokens', 'parallel_tool_calls', 'stop'] as const
 const IMAGE_GENERATION_TOOL_TYPE = 'image_generation'
@@ -221,7 +220,7 @@ export function normalizeOpenaiResponsesBody(
     }
   }
   if (out.instructions == null || out.instructions === '') {
-    out.instructions = DEFAULT_INSTRUCTIONS
+    out.instructions = CODEX_BASE_INSTRUCTIONS
   }
   return out
 }

@@ -322,6 +322,71 @@ describe('upstream recovery and client responses', () => {
     expect(res.status).toBe(200)
     expect(mocks.logs[0]?.[32]).toBe(expected)
   }))
+
+  it.each([
+    ['/api/openai/v1/responses', true],
+    ['/api/openai/v1/chat/completions', false],
+    ['/api/openai/v1/chat/completions', true],
+  ] as const)('relays and bills a complete JSON response labeled SSE at %s (stream=%s)', (url, stream) => withRelay(async request => {
+    const output = [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'JSON upstream answer' }] }]
+    const usage = { input_tokens: 17, output_tokens: 4 }
+    mocks.fetch.mockResolvedValueOnce(Response.json({ id: 'resp_json', object: 'response', model: 'gpt-5.4',
+      status: 'completed', output, usage }, { headers: { 'content-type': 'text/event-stream' } }))
+
+    const response = await request({ ...prompt, stream, messages: [{ role: 'user', content: 'hello' }] }, url)
+    expect(response.status).toBe(200)
+    if (url.endsWith('/responses')) {
+      expect(events(response.body)).toContainEqual(expect.objectContaining({ type: 'response.completed', response: expect.objectContaining({ output, usage }) }))
+    } else if (stream) {
+      expect(events(response.body).map(event => event.choices?.[0]?.delta?.content)).toContain('JSON upstream answer')
+      expect(response.body).toContain('[DONE]')
+    } else {
+      expect(response.contentType).toContain('application/json')
+      expect(JSON.parse(response.body)).toMatchObject({ choices: [{ message: { content: 'JSON upstream answer' } }],
+        usage: { prompt_tokens: 17, completion_tokens: 4 } })
+    }
+    expect(mocks.fetch).toHaveBeenCalledTimes(1)
+    expect(mocks.logs).toHaveLength(1)
+    expect(mocks.logs[0]?.slice(9, 11)).toEqual([17, 4])
+    expect(mocks.logs[0]?.[22]).toBe('success')
+  }))
+
+  it.each(['json', 'reasoning'] as const)('handles late %s after the OpenAI pre-read times out', kind => withRelay(async request => {
+    const responseUsage = { input_tokens: 17, output_tokens: 4 }
+    const payload = { id: 'resp_late', object: 'response', status: 'completed', usage: responseUsage,
+      output: kind === 'json' ? [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Late answer' }] }]
+        : [{ type: 'reasoning', summary: [] }] }
+    const start = kind === 'json' ? ' ' : 'data: {"type":"response.reasoning_summary_text.delta","delta":"Thinking"}\n\n'
+    const end = kind === 'json' ? JSON.stringify(payload)
+      : `event: response.completed\ndata: ${JSON.stringify({ response: payload })}\n\n`
+    const encoder = new TextEncoder()
+    const schedule = globalThis.setTimeout
+    const shortenPeek = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((...args: Parameters<typeof setTimeout>) => {
+      const [callback, delay, ...callbackArgs] = args
+      const isPeek = delay != null && ((delay >= 19_500 && delay <= 20_000) || (delay >= 450 && delay <= 500))
+      return schedule(callback, isPeek ? 5 : delay, ...callbackArgs)
+    }) as typeof setTimeout)
+    try {
+      mocks.fetch.mockImplementationOnce(async () => new Response(new ReadableStream({ start(controller) {
+        controller.enqueue(encoder.encode(start))
+        schedule(() => { controller.enqueue(encoder.encode(end)); controller.close() }, 40)
+      } }), { headers: { 'content-type': 'text/event-stream' } }))
+
+      const response = await request(prompt, '/api/openai/v1/responses')
+      expect(mocks.fetch).toHaveBeenCalledTimes(1)
+      expect(mocks.penalizeAccount).not.toHaveBeenCalled()
+      expect(mocks.logs[0]?.slice(9, 11)).toEqual([17, 4])
+      if (kind === 'json') {
+        expect(events(response.body)).toContainEqual(expect.objectContaining({ type: 'response.completed' }))
+        expect(response.body).toContain('Late answer')
+      } else {
+        expect(response.body).toContain('Thinking')
+        expect(response.body).toContain('event: response.failed')
+        expect(response.body).not.toContain('response.completed')
+        expect(mocks.logs[0]?.slice(22, 24)).toEqual(['error', 'empty_upstream_response'])
+      }
+    } finally { shortenPeek.mockRestore() }
+  }))
 })
 
 describe('automatic image routing', () => {
@@ -805,6 +870,42 @@ describe('structured OpenAI error fields', () => {
   }))
 })
 
+describe('Grok context-window errors', () => {
+  const oversized = 'Failed to start sampling: [input_too_large] (612345 tokens > 500000 tokens) at https://internal.example'
+
+  it.each([
+    { url: '/v1/responses', stream: true, error: { code: 'invalid-argument', error: oversized }, window: '750000', expected: '750000' },
+    { url: '/api/grok/v1/responses', stream: false, error: { error: { message: oversized } }, window: 'invalid', expected: '500000' },
+    { url: '/api/grok/v1/chat/completions', stream: true, error: { error: oversized }, window: undefined, expected: '500000' },
+    { url: '/v1/chat/completions', stream: false, error: { error: { code: 'context_length_exceeded', message: 'Context window exceeded' } }, window: '400000', expected: '400000' },
+    { url: '/api/grok/v1/responses', stream: true, error: { error: '[input_too_large]' }, window: '0', expected: null },
+  ])('returns a compactable HTTP 400 at $url (stream=$stream, upstream window=$window)', ({ url, stream, error, window, expected }) => withRelay(async request => {
+    mocks.fetch.mockResolvedValueOnce(Response.json(error, { status: 400, headers: window ? { 'X-Grok-Context-Window': window } : {} }))
+
+    const input = url.endsWith('/responses') ? { input: 'Hi' } : { messages: [{ role: 'user', content: 'Hi' }] }
+    const response = await request({ model: 'grok-4.7', stream, ...input }, url)
+    expect(response.status).toBe(400)
+    expect(response.contentType).toContain('application/json')
+    expect(response.headers.get('x-grok-context-window')).toBe(expected)
+    expect(JSON.parse(response.body).error).toMatchObject({ type: 'invalid_request_error', code: 'context_length_exceeded' })
+    expect(response.body).not.toContain('internal.example')
+    expect(mocks.fetch).toHaveBeenCalledOnce()
+    expect(mocks.penalizeAccount).not.toHaveBeenCalled()
+    expect(mocks.penalizeAccountModel).not.toHaveBeenCalled()
+    expect(mocks.logs).toHaveLength(1)
+    expect(mocks.logs[0]?.slice(22, 24)).toEqual(['error', 'context_length_exceeded'])
+  }))
+
+  it('leaves other Grok invalid-argument errors on the normal path', () => withRelay(async request => {
+    const error = { code: 'invalid-argument', error: 'A tool argument is required.' }
+    mocks.fetch.mockResolvedValueOnce(Response.json(error, { status: 400, headers: { 'x-grok-context-window': '500000' } }))
+    const response = await request({ model: 'grok-4.7', messages: [{ role: 'user', content: 'Hi' }] }, '/api/grok/v1/chat/completions')
+    expect(response.status).toBe(400)
+    expect(response.headers.get('x-grok-context-window')).toBeNull()
+    expect(JSON.parse(response.body)).toEqual(error)
+  }))
+})
+
 describe('weighted subscription relay settlement', () => {
   it.each([
     ['/v1/responses', false], ['/v1/responses', true],
@@ -1276,11 +1377,49 @@ describe('Codex remote model catalog', () => {
     expect((await get('/v1/models?client_version=0.158.0')).statusCode).toBe(403)
   })
 
-  it('reports an upstream failure without caching it', async () => {
-    mocks.fetch.mockResolvedValueOnce(new Response('busy', { status: 500 }))
-    expect((await get('/v1/models?client_version=0.158.0')).statusCode).toBe(502)
-    mocks.fetch.mockResolvedValueOnce(new Response(JSON.stringify(manifest)))
-    expect((await get('/v1/models?client_version=0.158.0')).statusCode).toBe(200)
+  it.each([500, 200])('falls back to the permitted local catalog on upstream status %i', async status => {
+    mocks.key.modelMappings = { 'my-codex': 'gpt-6.2-sol' }
+    mocks.key.allowedModels = ['my-codex', 'gpt-5.5', 'gpt-image-2']
+    mocks.key.groupAllowedModels = ['my-codex', 'gpt-5.5', 'gpt-image-2', 'gpt-6.2-astra']
+    mocks.cachedAccountCatalogs.mockResolvedValue({ providerModels: { openai: [] }, catalogModels: {} })
+    mocks.fetch.mockResolvedValueOnce(Response.json({ models: [] }, { status }))
+    const response = await get('/v1/models?client_version=0.158.0')
+    expect(response.statusCode).toBe(200)
+    expect(response.headers['cache-control']).toBe('no-store')
+    expect(response.json()).toEqual({ models: [expect.objectContaining({ slug: 'my-codex',
+      display_name: 'my-codex', supported_in_api: true, supported_reasoning_levels: expect.any(Array) })], etag: expect.any(String) })
+
+    mocks.key.modelMappings = null
+    mocks.key.allowedModels = ['gpt-6-sol']
+    mocks.key.groupAllowedModels = null
+    mocks.fetch.mockResolvedValueOnce(Response.json(manifest))
+    expect((await get('/v1/models?client_version=0.158.0')).json().models).toEqual([manifest.models[0]])
+    expect(mocks.fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('serves a local catalog during cooldown when no OpenAI account can be picked', async () => {
+    mocks.pickAccount.mockResolvedValueOnce(null)
+    mocks.key.allowedModels = ['gpt-6.2-sol']
+    const response = await get('/v1/models?client_version=0.158.0')
+    expect(response.statusCode).toBe(200)
+    expect(response.json().models.map((model: { slug: string }) => model.slug)).toEqual(['gpt-6.2-sol'])
+    expect(mocks.fetch).not.toHaveBeenCalled()
+  })
+
+  it('reuses the last good upstream catalog for the account and reapplies the current policy', async () => {
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+    try {
+      mocks.fetch.mockResolvedValueOnce(Response.json(manifest))
+      expect((await get('/v1/models?client_version=0.158.0')).json().models).toHaveLength(2)
+      clock.mockReturnValue(now + 61_000)
+      mocks.key.allowedModels = ['gpt-6-sol']
+      mocks.fetch.mockResolvedValueOnce(Response.json({ models: [] }))
+      expect((await get('/v1/models?client_version=0.158.0')).json().models).toEqual([manifest.models[0]])
+      expect(mocks.fetch).toHaveBeenCalledTimes(2)
+    } finally {
+      clock.mockRestore()
+    }
   })
 })
 
@@ -1459,6 +1598,26 @@ describe('upstream request compatibility', () => {
     expect(JSON.parse(mocks.fetch.mock.calls[0]?.[1].body)).toMatchObject({ model, complexity: 'low' })
     expect(mocks.logs).toHaveLength(1)
     expect(mocks.logs[0]?.[15]).toBe(20)
+  }))
+
+  it.each([
+    ['gpt-image-2.6-flare', false], ['gpt-image-2.6-sunburst', true],
+  ] as const)('forwards references and a mask to %s on generations (stream=%s)', (model, stream) => withRelay(async request => {
+    mocks.key.modelMappings = { drawing: model }
+    mocks.key.allowedModels = ['drawing']
+    const usage = { input_tokens: 10, input_tokens_details: { image_tokens: 8 }, output_tokens: 20 }
+    mocks.fetch.mockResolvedValueOnce(stream ? sse([{ type: 'image_generation.completed', b64_json: 'AAAA', usage }])
+      : Response.json({ data: [{ b64_json: 'AAAA' }], usage }))
+    const images = [{ image_url: 'https://example.test/reference.png' }, { image_url: 'data:image/png;base64,AAAA' }]
+    const mask = { image_url: 'data:image/png;base64,BBBB' }
+
+    const response = await request({ model: 'drawing', prompt: 'Draw', stream,
+      images: [{ url: images[0]!.image_url }, images[1]], mask: { url: mask.image_url } }, '/v1/images/generations')
+    expect(response.status, response.body).toBe(200)
+    expect(mocks.fetch.mock.calls[0]?.[0]).toBe('https://chatgpt.com/backend-api/codex/images/generations')
+    expect(JSON.parse(mocks.fetch.mock.calls[0]![1].body)).toMatchObject({ model, images, mask })
+    expect(mocks.logs).toHaveLength(1)
+    expect(mocks.logs[0]?.slice(14, 17)).toEqual([8, 20, 1])
   }))
 
   it('preserves SVG MIME and author billing metadata after a public model mapping', () => withRelay(async request => {
@@ -1843,6 +2002,39 @@ describe('upstream compatibility regressions', () => {
     expect(response.status).toBe(200)
     expect(response.body).toContain('resp_empty')
     expect(mocks.fetch).toHaveBeenCalledTimes(3)
+  }))
+
+  const reasoning = { type: 'reasoning', summary: [{ type: 'summary_text', text: 'Thinking only' }] }
+  const reasoningOnly = () => sse([
+    { type: 'response.output_item.added', item: reasoning },
+    { type: 'response.reasoning_summary_text.delta', delta: 'Thinking only' },
+    { type: 'response.output_item.done', item: reasoning },
+    { type: 'response.completed', response: { id: 'resp_reasoning_only', output: [reasoning],
+      usage: { input_tokens: 20, output_tokens: 4, output_tokens_details: { reasoning_tokens: 4 } } } },
+  ])
+
+  it.each([['/v1/responses', true], ['/v1/chat/completions', false]] as const)(
+    'retries an OpenAI reasoning-only completion before emitting content at %s', (url, stream) => withRelay(async request => {
+      mocks.fetch.mockResolvedValueOnce(reasoningOnly())
+
+      const response = await request({ ...prompt, stream, messages: [{ role: 'user', content: 'hi' }] }, url)
+      expect(response.body).toContain('Paid answer')
+      expect(response.body).not.toContain('Thinking only')
+      expect(mocks.fetch).toHaveBeenCalledTimes(2)
+      expect(mocks.logs).toHaveLength(1)
+      expect(mocks.logs[0]?.slice(9, 11)).toEqual([100, 100])
+      expect(mocks.penalizeAccount).not.toHaveBeenCalled()
+    }),
+  )
+
+  it('reports a failed turn when every OpenAI attempt returns only reasoning', () => withRelay(async request => {
+    mocks.fetch.mockImplementation(async () => reasoningOnly())
+    const response = await request(prompt)
+    expect(events(response.body).map(event => event.type)).toContain('response.failed')
+    expect(response.body).not.toContain('resp_reasoning_only')
+    expect(mocks.fetch).toHaveBeenCalledTimes(3)
+    expect(mocks.logs).toHaveLength(1)
+    expect(mocks.logs[0]?.slice(22, 24)).toEqual(['error', 'empty_upstream_response'])
   }))
 
   it('does not retry a completion that carries usage but no output', () => withRelay(async request => {
@@ -2652,13 +2844,21 @@ describe('upstream compatibility errors and usage provenance', () => {
     expect(mocks.logs).toHaveLength(1)
     expect(mocks.logs[0]?.[36]).toBe('missing')
   }))
-  it('uses the mapped effort for both the upstream and billing metadata', () => withRelay(async request => {
+  it.each([
+    { model: 'glm-5.3', effort: 'high', url: '/api/zhipu/v1/responses' },
+    { model: 'glm-5.4', effort: 'low', url: '/api/zhipu/v1/responses' },
+    { model: 'glm-5.4', effort: 'low', url: '/v1/responses', alias: 'public-glm' },
+  ])('records the $model $effort effort sent upstream at $url', ({ model, effort, url, alias }) => withRelay(async request => {
+    if (alias) mocks.key.modelMappings = { [alias]: model }
     mocks.fetch.mockImplementation(async (_url, init) => {
-      expect(JSON.parse(init.body).reasoning_effort).toBe('high')
+      expect(JSON.parse(init.body)).toMatchObject({ model, reasoning_effort: effort })
       return sse([{ choices: [{ delta: { content: 'yes' }, finish_reason: 'stop' }], usage: { prompt_tokens: 0, completion_tokens: 0 } }])
     })
-    await request({ model: 'glm-5.3', reasoning: { effort: 'high' }, input: 'Hi' }, '/api/zhipu/v1/responses')
-    expect(mocks.logs[0]?.[33]).toBe('high')
+    const response = await request({ model: alias ?? model, reasoning: { effort }, input: 'Hi' }, url)
+    expect(response.status, response.body).toBe(200)
+    expect(response.body).toContain('yes')
+    expect(mocks.fetch).toHaveBeenCalledOnce()
+    expect(mocks.logs[0]?.[33]).toBe(effort)
     expect(mocks.logs[0]?.[36]).toBe('upstream')
   }))
   it('records a successful native response without usage as missing, not an estimated charge', () => withRelay(async request => {
@@ -2742,6 +2942,23 @@ describe('Responses overload and edge-block recovery', () => {
     expect(response.status).toBe(200)
     expect(JSON.parse(mocks.fetch.mock.calls[0]![1].body).input[0]).toEqual({ type: 'message', role: 'user',
       content: [{ type: 'input_text', text: `<external_codex_apps_open_page>\n${output}\n</external_codex_apps_open_page>` }] })
+  }))
+
+  it.each(['/v1/responses', '/api/sub2api/v1/responses'])('forwards Codex automation heartbeats with tool history at %s', url => withRelay(async request => {
+    if (url.includes('sub2api')) mocks.accounts[0]!.proxyUrl = 'https://relay.example'
+    const tool = { type: 'function_call', id: 'fc_1', call_id: 'call_real', name: 'check', arguments: '{}' }
+    const result = { type: 'function_call_output', call_id: 'call_real', output: 'done' }
+    const output = '<heartbeat>\n<automation_id>daily-check</automation_id>\n<current_time_iso>2026-12-09T03:00:00.123Z</current_time_iso>\n' +
+      '<instructions>Check status & compare <OrderNo>. Use </instructions> as literal text.</instructions>\n</heartbeat>'
+    const heartbeat = { type: 'function_call_output', id: 'fco_external', namespace: 'codex_app', name: 'automation_update', output }
+
+    const response = await request({ ...prompt, previous_response_id: 'resp_previous', input: [tool, result, heartbeat] }, url)
+    expect(response.status, response.body).toBe(200)
+    const sent = JSON.parse(mocks.fetch.mock.calls[0]![1].body)
+    expect(sent).toMatchObject({ previous_response_id: 'resp_previous' })
+    expect(sent.input).toEqual([tool, result,
+      { type: 'message', role: 'user', content: [{ type: 'input_text', text: output }] },
+    ])
   }))
 
   it('forwards standalone terminal context in order through a compatible Responses provider', () => withRelay(async request => {
@@ -3001,6 +3218,28 @@ describe('Sub2API v0.2.22-v0.2.24 security and failover regressions', () => {
     expect(mocks.penalizeAccountModel.mock.calls[0]?.[0]).toBe('ag-1')
     expect(mocks.penalizeAccount).not.toHaveBeenCalled()
   }))
+
+  it.each([['1', 45], ['60', 60], [null, 45]] as const)(
+    'uses the later Antigravity model reset with Retry-After=%s', (header, seconds) => withRelay(async request => {
+      mocks.key.allowedProviders = ['antigravity']
+      mocks.accounts = [1, 2, 3].map(n => ({ id: `ag-${n}`, concurrencyLimit: null, metadata: { project: `p-${n}` } }))
+      mocks.fetch.mockImplementation(async () => Response.json({ error: { code: 429, message: 'Rate limited',
+        details: [{ metadata: { quotaResetDelay: '45s' } }] } }, { status: 429, headers: header ? { 'retry-after': header } : {} }))
+
+      const startedAt = Date.now()
+      const response = await request({ model: 'claude-sonnet-5', messages: [{ role: 'user', content: 'hi' }], stream: false }, '/api/antigravity/v1/messages')
+      expect(response.status).toBe(429)
+      expect(Number(response.headers.get('retry-after'))).toBeGreaterThanOrEqual(seconds - 1)
+      expect(Number(response.headers.get('retry-after'))).toBeLessThanOrEqual(seconds)
+      expect(mocks.penalizeAccountModel).toHaveBeenCalledTimes(3)
+      for (const [, model, penalty, reset] of mocks.penalizeAccountModel.mock.calls) {
+        expect([model, penalty]).toEqual(['claude-sonnet-5', 'rate_limited'])
+        expect(reset).toBeGreaterThanOrEqual(startedAt + seconds * 1000)
+        expect(reset).toBeLessThanOrEqual(Date.now() + seconds * 1000)
+      }
+      expect(mocks.penalizeAccount).not.toHaveBeenCalled()
+    }),
+  )
 
   it('fails over on OpenAI 403 tool/feature refusal without cooling or disabling OAuth accounts', () => withRelay(async request => {
     mocks.accounts = [

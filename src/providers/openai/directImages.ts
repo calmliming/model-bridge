@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { fetchWithConnectTimeout } from '../../http/upstream'
 import { CODEX_ORIGINATOR, CODEX_USER_AGENT } from './constants'
 import { emptyUsage, type UsageData } from '../types'
-import { imageOutputMime } from './imageModels'
+import { imageOutputMime, isImage26Model } from './imageModels'
 import type { BufferedImageConversion, NamedSseEvent, OpenAIImagesRequestBody } from './images'
 
 function object(value: unknown): Record<string, unknown> | null {
@@ -48,11 +48,12 @@ export function buildNativeImageRequest(request: OpenAIImagesRequestBody): Recor
   if (request.n > 1) body.n = request.n
   if (request.stream) body.stream = true
   if (object(request.svg)) body.svg = request.svg
-  if (request.__image_endpoint === 'edits') {
+  const edit = request.__image_endpoint === 'edits'
+  if (edit || (isImage26Model(request.model) && request.images.length > 0)) {
     body.images = request.images.map(image => ({ image_url: image.image_url }))
     if (request.mask) body.mask = { image_url: request.mask.image_url }
-    if (request.markup) body.markup = { image_url: request.markup.image_url }
   }
+  if (edit && request.markup) body.markup = { image_url: request.markup.image_url }
   return body
 }
 

@@ -625,12 +625,55 @@ export function responsesStreamStartVerdict(raw: unknown): PeekVerdict {
   return responsesEventStartsClientOutput(raw) ? 'pass' : 'continue'
 }
 
+function isReasoningOnlyCompletion(event: ResponsesStreamEvent): boolean {
+  const output = event.response?.output
+  if (event.error || event.response?.error || !Array.isArray(output)) return false
+  return output.some(item => item?.type === 'reasoning') && output.every(item => item?.type === 'reasoning' ||
+    (item?.type === 'message' && Array.isArray(item.content) && !item.content.some(responsesPartHasOutput)))
+}
+
+export const OPENAI_EMPTY_RESPONSE_ERROR: UpstreamErrorDetails = {
+  type: 'upstream_error', code: 'empty_upstream_response', message: 'Upstream returned reasoning without a final answer.',
+}
+
+/** Wait for a usable product while the OpenAI response can still be replayed. */
+export function openAIResponsesStreamStartVerdict(raw: unknown): PeekVerdict {
+  const event = raw as ResponsesStreamEvent | null
+  const type = event?.type
+  if (event && (type === 'response.completed' || type === 'response.done') && isReasoningOnlyCompletion(event)) {
+    return { retry: 'reasoning_only' }
+  }
+  if (typeof type === 'string' && type.startsWith('response.reasoning_')) {
+    return responsesEventStartsClientOutput(raw) ? 'reasoning' : 'continue'
+  }
+  if (type === 'response.output_item.added' || type === 'response.output_item.done') {
+    const item = event?.item
+    if (item?.type === 'reasoning') return responsesItemHasOutput(item) ? 'reasoning' : 'continue'
+    if (item?.type === 'message' && !responsesItemHasOutput(item)) return 'continue'
+  }
+  return responsesStreamStartVerdict(raw)
+}
+
+/** After streaming starts, end a reasoning-only turn with a terminal error and retain reported usage. */
+export function createOpenAIResponsesCompletionCheck(): (event: unknown) => unknown {
+  let hasProduct = false
+  return raw => {
+    const verdict = openAIResponsesStreamStartVerdict(raw)
+    if (verdict === 'pass') hasProduct = true
+    if (hasProduct || typeof verdict !== 'object' || verdict.retry !== 'reasoning_only') return raw
+    const event = raw as ResponsesStreamEvent
+    return { ...event, type: 'response.failed', response: {
+      ...event.response, status: 'failed', error: OPENAI_EMPTY_RESPONSE_ERROR,
+    } }
+  }
+}
+
 /** Applies the stream-start verdict to a buffered transcript; null = keep it. */
-export function responsesSseEmptyCompletionReason(text: string): string | null {
+export function responsesSseEmptyCompletionReason(text: string, verdictFor = responsesStreamStartVerdict): string | null {
   for (const event of parseResponsesSseEvents(text, true)) {
-    const verdict = responsesStreamStartVerdict(event)
+    const verdict = verdictFor(event)
     if (verdict === 'pass') return null
-    if (verdict !== 'continue') return verdict.failureEvent !== undefined ? null : verdict.retry
+    if (typeof verdict === 'object') return verdict.failureEvent !== undefined ? null : verdict.retry
   }
   return null
 }
@@ -869,6 +912,8 @@ export function createOpenaiChatCompletionsStreamTransform(): {
     sentRole: false,
     completed: false,
     hasToolCalls: false,
+    sawText: false,
+    sawRefusal: false,
   }
 
   function roleDelta(delta: Record<string, unknown>): Record<string, unknown> {
@@ -893,26 +938,27 @@ export function createOpenaiChatCompletionsStreamTransform(): {
       if (calls.output().length) state.hasToolCalls = true
 
       if (event.type === 'response.output_text.delta' && typeof event.delta === 'string') {
+        state.sawText ||= event.delta.length > 0
         return [chatChunk(state.id, state.created, state.model, roleDelta({ content: event.delta }), null)]
       }
       if (event.type === 'response.refusal.delta' && typeof event.delta === 'string') {
+        state.sawRefusal ||= event.delta.length > 0
         return [chatChunk(state.id, state.created, state.model, roleDelta({ refusal: event.delta }), null)]
       }
 
-      if (event.type === 'response.completed') {
+      if (event.type === 'response.completed' || event.type === 'response.incomplete') {
         state.completed = true
         const output = event.response?.output ?? []
+        // A buffered upstream result can deliver the full text only at the terminal.
+        const content = state.sawText ? '' : textFromOutputItems(output)
+        const refusal = state.sawRefusal ? '' : refusalFromOutputItems(output)
+        if (content || refusal) toolChunks.push(chatChunk(state.id, state.created, state.model, roleDelta({
+          ...(content ? { content } : {}), ...(refusal ? { refusal } : {}),
+        }), null))
         const hasToolCalls = state.hasToolCalls || toolCallsFromOutputItems(output).length > 0
-        const delta = state.sentRole ? {} : { role: 'assistant' }
-        return [...toolChunks, chatChunk(state.id, state.created, state.model, delta, hasToolCalls ? 'tool_calls' : 'stop'), '[DONE]']
-      }
-
-      // Truncated-but-usable terminal: finish with the mapped reason (length /
-      // content_filter) instead of letting flush() fake a clean 'stop'.
-      if (event.type === 'response.incomplete') {
-        state.completed = true
-        const finish =
-          finishReasonFromIncomplete(event.response?.incomplete_details?.reason) ?? 'stop'
+        const finish = event.type === 'response.incomplete'
+          ? finishReasonFromIncomplete(event.response?.incomplete_details?.reason) ?? 'stop'
+          : hasToolCalls ? 'tool_calls' : 'stop'
         const delta = state.sentRole ? {} : { role: 'assistant' }
         return [...toolChunks, chatChunk(state.id, state.created, state.model, delta, finish), '[DONE]']
       }

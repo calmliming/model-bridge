@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { inspectResponsesSseTerminalFailure, responsesSseEmptyCompletionReason, responsesStreamStartVerdict } from './chat'
+import { createOpenAIResponsesCompletionCheck, inspectResponsesSseTerminalFailure, responsesSseEmptyCompletionReason, responsesStreamStartVerdict } from './chat'
 import { peekSseStart } from '../streamPeek'
 
 const sse = (...events: unknown[]) => events.map(event => `data: ${JSON.stringify(event)}\n\n`).join('')
@@ -85,5 +85,12 @@ describe('Responses pre-output replay boundaries', () => {
       .toBe('empty_completed')
     expect(responsesStreamStartVerdict({ type: 'response.completed', response: { output: [], usage: { input_tokens: 5 } } }))
       .toBe('pass')
+  })
+
+  it('preserves a streamed answer when the final snapshot lists only reasoning', () => {
+    const check = createOpenAIResponsesCompletionCheck()
+    check({ type: 'response.output_text.delta', delta: 'Answer already delivered' })
+    const terminal = { type: 'response.completed', response: { output: [{ type: 'reasoning', summary: [] }] } }
+    expect(check(terminal)).toBe(terminal)
   })
 })

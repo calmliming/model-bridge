@@ -66,7 +66,7 @@ import {
 import { relayOpenaiChatCompletions, relayOpenaiResponses } from '../providers/openai/relay'
 import { isRetiredOpenAISubscriptionModel, validateOpenAISubscriptionModel } from '../providers/openai/models'
 import { createResponsesFieldNormalizer, publicResponsesPayload, withResponsesFrameType } from '../providers/openai/responseFields'
-import { CodexCatalogError, codexClientVersion, fetchCodexManifest, projectCodexManifest } from '../providers/openai/codexCatalog'
+import { buildLocalCodexManifest, codexClientVersion, fetchCodexManifest, lastGoodCodexManifest, projectCodexManifest } from '../providers/openai/codexCatalog'
 import { openAIAccountIdFromMetadata } from '../providers/openai/quota'
 import {
   convertOpenAIImagesSse,
@@ -89,6 +89,9 @@ import {
   isResponsesInputError,
   parseChatCompletionUsage,
   responsesSseEmptyCompletionReason,
+  openAIResponsesStreamStartVerdict,
+  createOpenAIResponsesCompletionCheck,
+  OPENAI_EMPTY_RESPONSE_ERROR,
   responsesSseToChatCompletion,
   responsesStreamStartVerdict,
   chatCompletionsToResponses,
@@ -157,6 +160,7 @@ import {
   relaySub2ApiGemini,
 } from '../providers/sub2api/relay'
 import { mapGrokModel, relayGrokChatCompletions, relayGrokResponses } from '../providers/grok/relay'
+import { GROK_CONTEXT_WINDOW_HEADER, grokContextLengthError } from '../providers/grok/errors'
 import {
   inferProviderForModel,
   isProviderAllowed,
@@ -848,6 +852,7 @@ export interface UpstreamFailure {
   retryable: boolean
   /** A request-level transient, not an account fault: a retry may reuse the account. */
   transientResponse?: boolean
+  reasoningOnly?: boolean
   /** Bounded request retry wait, separate from persistent account/model cooldown. */
   retryDelayMs?: number
   resetAt?: number | null
@@ -1256,10 +1261,14 @@ function parseBodyReset(text: string, provider: string): number | null {
 }
 
 function parseRateLimitReset(provider: string, response: Response, text: string): number | null {
+  const retryAt = parseRetryHeaders(response.headers)
+  if (provider === 'antigravity' && response.status === 429 && retryAt != null) {
+    return Math.max(retryAt, parseBodyReset(text, provider) ?? retryAt)
+  }
   return (
     parseCodexReset(response.headers) ??
     parseAnthropicReset(response.headers) ??
-    parseRetryHeaders(response.headers) ??
+    retryAt ??
     parseResetHeader(response.headers.get('x-ratelimit-reset-requests')) ??
     parseResetHeader(response.headers.get('x-ratelimit-reset-tokens')) ??
     parseBodyReset(text, provider)
@@ -1719,6 +1728,13 @@ function bufferedUpstreamText(upstream: Response, provider?: ProviderHandler): P
   if (!pending) {
     pending = (provider?.bufferedResponsesProtocol || provider?.responsesProtocol) && upstream.ok
       ? readResponsesSse(upstream) : readBoundedText(upstream)
+    if (upstream.ok && provider?.bufferedResponsesProtocol && provider.bufferSseResponse) {
+      pending = pending.then(text => {
+        const json = text.trimStart().startsWith('{') ? parseResponseObject(text) : null
+        return json && (json.object === 'response' || Array.isArray(json.output))
+          ? `data: ${JSON.stringify(responsesJsonTerminal(json))}\n\n` : text
+      })
+    }
     bufferedTranscripts.set(upstream, pending)
   }
   return pending
@@ -2292,32 +2308,42 @@ async function sendOpenAIStyleModelList(
   })
 }
 
-/** Serves the Codex model manifest through one OpenAI account, filtered to the key's models. */
+/** Serves upstream capabilities where possible and falls back to scoped model discovery. */
 async function sendCodexModelsManifest(request: FastifyRequest, reply: FastifyReply, clientVersion: string): Promise<void> {
   const apiKey = request.apiKey!
   if (!isProviderAllowed('openai', apiKey)) {
     void reply.code(403).send({ error: 'this API key may not use openai' })
     return
   }
+  const allowed = (model: string, target: string) => isAnyAllowedModel([model, target], apiKey.allowedModels)
+    && isGroupModelAllowed(model, apiKey.groupAllowedModels) && !isRetiredOpenAISubscriptionModel(target)
   const account = await pickAccount('openai', [], null, apiKey.accountGroupId ?? null, null)
-  if (!account) {
-    void reply.code(503).send({ error: 'no openai account available for the Codex model catalog' })
+  let upstream: Awaited<ReturnType<typeof fetchCodexManifest>> | undefined
+  if (account) {
+    try {
+      const token = await ensureFreshToken(account)
+      upstream = await fetchCodexManifest({
+        accountId: account.id, token, clientVersion,
+        chatgptAccountId: openAIAccountIdFromMetadata(account.metadata),
+      })
+    } catch (err) {
+      request.log.warn(`codex model catalog failed via ${account.id}: ${err instanceof Error ? err.message : String(err)}`)
+      upstream = lastGoodCodexManifest(account.id, clientVersion)
+    }
+  }
+  if (upstream) {
+    void reply.header('cache-control', 'no-store').send(projectCodexManifest(upstream, apiKey.modelMappings, allowed))
     return
   }
-  try {
-    const token = await ensureFreshToken(account)
-    const manifest = await fetchCodexManifest({
-      accountId: account.id, token, clientVersion,
-      chatgptAccountId: openAIAccountIdFromMetadata(account.metadata),
-    })
-    void reply.header('cache-control', 'no-store').send(projectCodexManifest(manifest, apiKey.modelMappings, (model, target) =>
-      isAnyAllowedModel([model, target], apiKey.allowedModels) && isGroupModelAllowed(model, apiKey.groupAllowedModels)
-      && !isRetiredOpenAISubscriptionModel(target)))
-  } catch (err) {
-    const status = err instanceof CodexCatalogError ? err.statusCode : 503
-    request.log.warn(`codex model catalog failed via ${account.id}: ${err instanceof Error ? err.message : String(err)}`)
-    void reply.code(status).send({ error: err instanceof CodexCatalogError ? err.message : 'Codex model catalog is unavailable' })
-  }
+  const discovery = await modelDiscoveryKey(request, 'openai')
+  // An empty upstream snapshot cannot supply the degraded catalog either.
+  const providerModels = discovery.providerModels.openai?.length ? discovery.providerModels : {}
+  const local = listOpenAIStyleModels({ ...discovery, providerModels }, 'openai').flatMap(model => {
+    const target = mapRequestedModel(model.id, apiKey.modelMappings)
+    if (!allowed(model.id, target) || /^(?:gpt-image-|dall-e-)/i.test(target)) return []
+    return [target === model.id ? model : { ...model, display_name: model.id }]
+  })
+  void reply.header('cache-control', 'no-store').send(buildLocalCodexManifest(local))
 }
 
 async function sendGeminiModelList(request: FastifyRequest, reply: FastifyReply): Promise<void> {
@@ -2684,6 +2710,8 @@ async function runRelayLoop(
   let openAiPreOutputIdleSwitches = 0
   const canReplayOpenAi = provider.id === 'openai' && ['responses', 'chat.completions'].includes(parsed.action) &&
     !(Array.isArray(body.tools) && body.tools.some(tool => tool?.type === 'image_generation'))
+  const streamStartVerdict = canReplayOpenAi ? openAIResponsesStreamStartVerdict : provider.streamStartVerdict
+  const acceptsResponsesJson = provider.responsesProtocol === true || provider.bufferedResponsesProtocol === true
   let connectionResetRetried = false
   const upstreamAttemptCount = () => Math.max(1, attempts + Number(connectionResetRetried))
   const poolAvailability = () => accountAvailability(provider.id, tried, parsed.model, apiKey.accountGroupId ?? null, Date.now(), imageTier)
@@ -2838,16 +2866,15 @@ async function runRelayLoop(
         if (!canReplayOpenAi || connectionResetRetried) return callUpstream(accessToken)
         try {
           const response = await callUpstream(accessToken)
-          if (!response.ok || !provider.streamStartVerdict) return response
+          if (!response.ok || !streamStartVerdict) return response
           if (!isNonStreamContentType(response.headers.get('content-type'))) {
-            preflight = await peekSseStart(response, provider.streamStartVerdict, STREAM_START_PEEK_MS)
+            preflight = await peekSseStart(response, streamStartVerdict, STREAM_START_PEEK_MS, acceptsResponsesJson)
             if (!isUpstreamConnectionReset(preflight.readError)) return preflight.response
             await cancelUpstreamResponse(response)
             await cancelUpstreamResponse(preflight.response)
             throw preflight.readError
           }
           // JSON replies (e.g. compact) are also buffered before anything is written.
-          if (wantStream) bufferedTranscripts.set(response, readBoundedText(response))
           try { await bufferedUpstreamText(response, provider) }
           catch (error) { if (isUpstreamConnectionReset(error)) throw error }
           return response
@@ -2969,6 +2996,17 @@ async function runRelayLoop(
       const quota = extractAccountQuota(provider.id, upstream.headers)
       if (quota) defer(updateAccountQuota(account.id, quota))
 
+      if (provider.id === 'grok' && upstream.status === 400) {
+        const contextError = grokContextLengthError(await readErrorText(upstream), upstream.headers)
+        if (contextError) {
+          // Grok clients use this HTTP error to compact and resend the prompt before streaming starts.
+          await cancelUpstreamResponse(upstream)
+          if (contextError.window != null) reply.header(GROK_CONTEXT_WINDOW_HEADER, String(contextError.window))
+          await sendBuffered(reply, Response.json({ error: contextError.error }, { status: 400 }), meta, provider)
+          return
+        }
+      }
+
       const failure = provider.classifyUpstreamFailure
         ? await provider.classifyUpstreamFailure(upstream, parsed.model)
         : await classifyUpstreamFailure(provider.id, upstream, parsed.model)
@@ -3003,15 +3041,15 @@ async function runRelayLoop(
       // fault, so the same account stays eligible. A JSON body (e.g. Codex
       // remote-compact) has no SSE events to judge and is never retried here.
       let streamFailure: UpstreamFailure | null = null
-      if (wantStream && upstream.ok && provider.streamStartVerdict &&
+      if (wantStream && upstream.ok && streamStartVerdict &&
         !isNonStreamContentType(upstream.headers.get('content-type'))) {
-        const peeked = preflight ?? await peekSseStart(upstream, provider.streamStartVerdict, STREAM_START_PEEK_MS)
+        const peeked = preflight ?? await peekSseStart(upstream, streamStartVerdict, STREAM_START_PEEK_MS, acceptsResponsesJson)
         upstream = peeked.response
         if (peeked.failureEvent !== undefined) {
           streamFailure = await classifyBufferedResponsesFailure(provider.id,
             `data: ${JSON.stringify(peeked.failureEvent)}\n\n`, parsed.model, upstream.headers)
         } else if (peeked.retryReason) {
-          streamFailure = { penalty: null, retryable: true, transientResponse: true }
+          streamFailure = { penalty: null, retryable: true, transientResponse: true, reasoningOnly: peeked.retryReason === 'reasoning_only' }
         } else if (
           provider.id === 'openai' &&
           peeked.timedOutWithoutBytes &&
@@ -3034,6 +3072,9 @@ async function runRelayLoop(
         : null)
       let skipStickyBind = false
       if (bufferedFailure) {
+        const emptyResponse = bufferedFailure.reasoningOnly
+          ? Response.json({ error: OPENAI_EMPTY_RESPONSE_ERROR }, { status: 502 }) : null
+        if (emptyResponse) lastRoutingFailure = { response: emptyResponse, meta }
         if (bufferedFailure.retryable && !lastAttempt && !upstreamSignal()?.aborted) {
           const retryMode = await applyFailureSideEffects(
             bufferedFailure,
@@ -3050,6 +3091,10 @@ async function runRelayLoop(
           await cancelUpstreamResponse(upstream)
           retryDelayMs = bufferedFailure.retryDelayMs ?? 0
           continue
+        }
+        if (emptyResponse) {
+          await cancelUpstreamResponse(upstream)
+          upstream = emptyResponse
         }
         if (bufferedFailure.disable || bufferedFailure.penalty) {
           await applyFailureSideEffects(
@@ -3114,7 +3159,8 @@ async function runRelayLoop(
       if (upstream.status === 429 && !failure.transientResponse) {
         const text = await readErrorText(upstream)
         if (!isCapacityShedError(text)) {
-          setRetryAfterUntil(reply.raw, parseRetryHeaders(upstream.headers) ?? parseBodyRetryReset(text))
+          const resetAt = provider.id === 'antigravity' ? failure.resetAt : null
+          setRetryAfterUntil(reply.raw, resetAt ?? parseRetryHeaders(upstream.headers) ?? parseBodyRetryReset(text))
         }
       }
       if (relayToRelay && !upstream.ok && !provider.responsesProtocol) {
@@ -3285,6 +3331,12 @@ function parseResponseObject(text: string): Record<string, unknown> | null {
   }
 }
 
+function responsesJsonTerminal(response: Record<string, unknown>) {
+  const type = response.status === 'failed' ? 'response.failed'
+    : response.status === 'incomplete' ? 'response.incomplete' : 'response.completed'
+  return { type, response }
+}
+
 function withReportedTier(usage: UsageData, meta: RelayMeta): UsageData {
   return meta.geminiServiceTier ? { ...usage, serviceTier: meta.geminiServiceTier } : usage
 }
@@ -3304,10 +3356,21 @@ async function sendStreaming(
       (provider.createStreamParser().failure && isNonStreamContentType(upstream.headers.get('content-type')))) {
     return sendBuffered(reply, upstream, meta, provider)
   }
+  if (upstream.ok && provider.bufferedResponsesProtocol && provider.createStreamTransform &&
+      isNonStreamContentType(upstream.headers.get('content-type'))) {
+    const transcript = await bufferedUpstreamText(upstream, provider)
+    const headers = new Headers(upstream.headers)
+    if (bodyHasSseFraming(transcript)) headers.set('content-type', 'text/event-stream')
+    upstream = new Response(transcript, { status: upstream.status, headers })
+  }
   reply.hijack()
   const raw = reply.raw
   const responsesProtocol = provider.responsesProtocol === true
-  const responseFields = createResponsesFieldNormalizer({ restoreInstructions: !!meta.restoreInstructions, instructions: meta.clientInstructions })
+  const checkCompletion = provider.id === 'openai' && provider.streamStartVerdict === responsesStreamStartVerdict
+    ? createOpenAIResponsesCompletionCheck() : undefined
+  const responseFields = createResponsesFieldNormalizer({
+    restoreInstructions: !!meta.restoreInstructions, instructions: meta.clientInstructions, mapEvent: checkCompletion,
+  })
 
   // Responses-protocol providers (Codex backend): an upstream error body is
   // usually JSON, not Responses SSE. Streaming it verbatim makes Codex reconnect
@@ -3373,9 +3436,7 @@ async function sendStreaming(
     const responseObject = parseResponseObject(bodyText)
     const upstreamModel = extractDeclaredModel(responseObject)
     if (responseObject) {
-      const type = responseObject.status === 'failed' ? 'response.failed'
-        : responseObject.status === 'incomplete' ? 'response.incomplete' : 'response.completed'
-      const event = responseFields.event({ type, response: responseObject })
+      const event = responseFields.event(responsesJsonTerminal(responseObject))
       jsonParser.feed(event)
       noteResponsesTerminal(event, jsonState)
       await writeSseData(raw, event)
@@ -3455,6 +3516,8 @@ async function sendStreaming(
   let reachedUpstreamTerminal = false
   const eventBudget = new SseBudget()
   let transformedBytes = 0
+  let bodyKind: 'unknown' | 'sse' | 'json' = stopAtTerminal && sseOutput ? 'unknown' : 'sse'
+  let jsonBytes = 0
 
   if (upstream.body) {
     const reader = upstream.body.getReader()
@@ -3484,6 +3547,18 @@ async function sendStreaming(
         const { done, value } = await readWithDeadline(reader)
         if (done) break
         const chunkText = decoder.decode(value, { stream: true })
+        // The pre-read may have timed out before a mislabeled JSON response began.
+        if (bodyKind === 'unknown') {
+          const first = chunkText.trimStart()[0]
+          if (first !== undefined) bodyKind = first === '{' ? 'json' : 'sse'
+        }
+        if (bodyKind === 'json') {
+          jsonBytes += value.byteLength
+          if (jsonBytes > config.UPSTREAM_BUFFER_MAX_BYTES) throw new UpstreamResourceError('response_too_large', 'Buffered response is too large.')
+          accountUpstreamMemory(jsonBytes)
+          buffer += chunkText
+          continue
+        }
         if (streamTransform) {
           transformedBytes += value.byteLength
           if (transformedBytes > config.UPSTREAM_BUFFER_MAX_BYTES) throw new UpstreamResourceError('response_too_large', 'Converted stream exceeds its retention budget.')
@@ -3510,6 +3585,7 @@ async function sendStreaming(
               markEmitted,
               streamState,
               modelAudit,
+              checkCompletion,
             )
             if (!wrote) downstreamClosed = true
             buffer = buffer.slice(sep + 2)
@@ -3583,6 +3659,11 @@ async function sendStreaming(
       if (reachedUpstreamTerminal) await cancelUpstreamResponse(upstream)
     }
   }
+  if (bodyKind === 'json' && !streamReadFailed) {
+    const response = parseResponseObject(buffer)
+    const event = response ? responsesJsonTerminal(response) : { type: 'response.failed', error: extractUpstreamError(buffer, upstream.status) }
+    buffer = `data: ${JSON.stringify(event)}`
+  }
   // Some upstreams close immediately after the final SSE line without the
   // customary blank separator. Preserve that final event instead of dropping
   // it while still keeping the normal event-level write path.
@@ -3591,7 +3672,7 @@ async function sendStreaming(
     if (omitComments) buffer = withoutSseComments(buffer)
     if (streamTransform) {
       if (!await emitFromStreamTransform(downstreamClosed ? null : raw, buffer, streamTransform, parser,
-        parseUpstreamStream, markFirstToken, streamState, modelAudit)) downstreamClosed = true
+        parseUpstreamStream, markFirstToken, streamState, modelAudit, checkCompletion)) downstreamClosed = true
     } else if (transform) {
       if (!await rewriteAndEmit(downstreamClosed ? null : raw, buffer, transform, parser, markFirstToken, modelAudit)) downstreamClosed = true
     } else {
@@ -3648,7 +3729,8 @@ async function sendStreaming(
   }
   // Apply account/model side effects when a stream emits a terminal error
   // (e.g. quota exhaustion, rate limit, or revoked token) after output started.
-  if (upstream.ok && !options.alreadyPenalized && !clientCanceled && streamState.terminalFailureEvent) {
+  if (upstream.ok && !options.alreadyPenalized && !clientCanceled && streamState.terminalFailureEvent &&
+      streamState.errorCode !== OPENAI_EMPTY_RESPONSE_ERROR.code) {
     const midStreamFailure = await classifyMidStreamTerminalFailure(
       provider.id,
       streamState.terminalFailureEvent,
@@ -3910,11 +3992,14 @@ async function sendBuffered(
   if (provider.id === 'antigravity' && !upstream.ok) {
     return sendAntigravityUpstreamError(reply, upstream, meta, provider)
   }
-  const contentType = upstream.headers.get('content-type') ?? 'application/json'
+  let contentType = upstream.headers.get('content-type') ?? 'application/json'
   let bufferedText = await bufferedUpstreamText(upstream, provider)
+  const responsesUpstream = provider.id === 'openai' || provider.responsesProtocol || provider.bufferedResponsesProtocol
+  if (responsesUpstream && contentType.includes('text/event-stream') && bufferedText.trimStart().startsWith('{') && parseResponseObject(bufferedText)) {
+    contentType = 'application/json'
+  }
   const isSse = contentType.includes('text/event-stream') || bodyHasSseFraming(bufferedText)
   const bufferResponse = isSse ? provider.bufferSseResponse : provider.bufferJsonResponse
-  const responsesUpstream = provider.id === 'openai' || provider.responsesProtocol || provider.bufferedResponsesProtocol
   if (responsesUpstream && isSse && (!bufferResponse || !upstream.ok)) {
     const fields = createResponsesFieldNormalizer({ restoreInstructions: !!meta.restoreInstructions, instructions: meta.clientInstructions })
     bufferedText = bufferedText.split(/(\r?\n\r?\n)/).map((part, i) => i % 2 ? part : fields.sseBlock(part)).join('')
@@ -4160,6 +4245,7 @@ async function emitFromStreamTransform(
   onEmit: (() => void) | undefined,
   state: ResponsesStreamState,
   modelAudit?: ModelAuditState,
+  mapEvent?: (event: unknown) => unknown,
 ): Promise<boolean> {
   const dataLines: string[] = []
   for (const line of block.split('\n')) {
@@ -4175,6 +4261,7 @@ async function emitFromStreamTransform(
   } catch {
     return true
   }
+  if (mapEvent) parsed = mapEvent(parsed)
   noteDeclaredModel(parsed, modelAudit)
   if (parseUpstream) noteResponsesTerminal(parsed, state)
   if (parseUpstream) parser.feed(parsed)
@@ -4300,7 +4387,8 @@ function legacyChatStream(transform: StreamTransform, meta: RelayMeta): StreamTr
 
 /** A buffered OpenAI transcript ending in an empty completion is retried like the stream path. */
 async function classifyOpenAIChatBufferedFailure(text: string, model: string, headers: Headers): Promise<UpstreamFailure | null> {
-  if (responsesSseEmptyCompletionReason(text)) return { penalty: null, retryable: true, transientResponse: true }
+  const reason = responsesSseEmptyCompletionReason(text, openAIResponsesStreamStartVerdict)
+  if (reason) return { penalty: null, retryable: true, transientResponse: true, reasoningOnly: reason === 'reasoning_only' }
   return classifyBufferedResponsesFailure('openai', text, model, headers)
 }
 

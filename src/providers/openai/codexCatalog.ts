@@ -10,9 +10,10 @@
  */
 
 import { fetchWithConnectTimeout } from '../../http/upstream'
-import { CODEX_ORIGINATOR, CODEX_USER_AGENT } from './constants'
+import { CODEX_BASE_INSTRUCTIONS, CODEX_ORIGINATOR, CODEX_USER_AGENT } from './constants'
 import { createHash } from 'node:crypto'
 import { mapRequestedModel, type ModelMappings } from '../../keys/modelMapping'
+import type { CatalogModel } from '../modelCatalog'
 
 const CODEX_MODELS_URL = 'https://chatgpt.com/backend-api/codex/models'
 const MAX_MANIFEST_BYTES = 1 << 20
@@ -33,6 +34,16 @@ export function codexClientVersion(value: unknown): string | null {
 type Manifest = Record<string, unknown> & { models: unknown[] }
 
 const cache = new Map<string, { manifest: Manifest; expiresAt: number }>()
+
+function modelSlug(entry: unknown): string | null {
+  const slug = entry && typeof entry === 'object' ? (entry as { slug?: unknown }).slug : undefined
+  return typeof slug === 'string' && slug.trim() ? slug : null
+}
+
+/** Only the account and client version that supplied a usable catalog can reuse it. */
+export function lastGoodCodexManifest(accountId: string, clientVersion: string): Manifest | undefined {
+  return cache.get(`${accountId}:${clientVersion}`)?.manifest
+}
 
 async function boundedText(response: Response): Promise<string> {
   if (!response.body) return ''
@@ -105,9 +116,12 @@ async function fetchManifest(input: {
   if (!manifest || typeof manifest !== 'object' || !Array.isArray((manifest as { models?: unknown }).models)) {
     throw new CodexCatalogError('Codex model catalog is not a valid manifest', 502)
   }
+  const valid = manifest as Manifest
+  if (!valid.models.some(modelSlug)) throw new CodexCatalogError('Codex model catalog has no usable models', 502)
+  cache.delete(key)
   if (cache.size >= CACHE_MAX_ENTRIES) cache.delete(cache.keys().next().value!)
-  cache.set(key, { manifest: manifest as Manifest, expiresAt: now + CACHE_TTL_MS })
-  return manifest as Manifest
+  cache.set(key, { manifest: valid, expiresAt: now + CACHE_TTL_MS })
+  return valid
 }
 
 /** Keeps manifest entries whose slug the caller may use; other fields pass through. */
@@ -115,10 +129,45 @@ export function filterCodexManifest(manifest: Manifest, allowed: (model: string)
   return {
     ...manifest,
     models: manifest.models.filter(entry => {
-      const slug = entry && typeof entry === 'object' ? (entry as { slug?: unknown }).slug : undefined
-      return typeof slug === 'string' && slug.trim() !== '' && allowed(slug)
+      const slug = modelSlug(entry)
+      return slug !== null && allowed(slug)
     }),
   }
+}
+
+/** Builds a Codex ModelInfo manifest from the gateway's already filtered discovery list. */
+export function buildLocalCodexManifest(catalog: CatalogModel[]): Manifest {
+  const models = catalog.map((model, priority) => {
+    const levels = model.supported_reasoning_levels ?? [{ effort: 'medium', description: 'Medium' }]
+    return {
+      slug: model.id,
+      display_name: model.display_name ?? model.id,
+      description: null,
+      default_reasoning_level: levels.find(level => level.effort === 'medium')?.effort ?? levels[0]?.effort,
+      supported_reasoning_levels: levels,
+      shell_type: 'unified_exec',
+      visibility: 'list',
+      supported_in_api: true,
+      priority,
+      availability_nux: null,
+      upgrade: null,
+      base_instructions: CODEX_BASE_INSTRUCTIONS,
+      model_messages: { instructions_template: CODEX_BASE_INSTRUCTIONS },
+      supports_reasoning_summaries: true,
+      default_reasoning_summary: 'auto',
+      support_verbosity: false,
+      default_verbosity: null,
+      apply_patch_tool_type: null,
+      web_search_tool_type: 'text',
+      truncation_policy: { mode: 'bytes', limit: 10_000 },
+      supports_parallel_tool_calls: false,
+      context_window: model.context_window,
+      max_context_window: model.max_context_window ?? model.context_window,
+      experimental_supported_tools: [],
+      input_modalities: model.input_modalities?.filter(value => value === 'text' || value === 'image') ?? ['text'],
+    }
+  })
+  return { models, etag: createHash('sha256').update(JSON.stringify(models)).digest('hex') }
 }
 
 /** Project capabilities from the actual target before checking public-name policy. */

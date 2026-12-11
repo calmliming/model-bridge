@@ -11,7 +11,7 @@ export function zhipuResponsesEffort(body: Record<string, unknown>, model: strin
     throw new ProviderRequestError('invalid_reasoning_effort', 'reasoning.effort and reasoning_effort must agree when both are supplied.')
   }
   const effort = native ?? legacy
-  const allowed = /^glm-5\.3(?:$|-)/i.test(model) ? ['low', 'high', 'max']
+  const allowed = /^glm-5\.[34](?:$|-)/i.test(model) ? ['low', 'high', 'max']
     : /^glm-5\.2(?:$|-)/i.test(model) ? ['high', 'max'] : []
   if (typeof effort !== 'string' || !allowed.includes(effort)) {
     throw new ProviderRequestError('invalid_reasoning_effort', `Unsupported reasoning effort for ${model}${allowed.length ? `; expected ${allowed.join(', ')}` : ''}.`)

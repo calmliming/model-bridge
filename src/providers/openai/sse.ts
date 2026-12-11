@@ -1,6 +1,7 @@
 import { readWithDeadline, SseBudget, UpstreamResourceError } from '../../http/bodyLimits'
 import { config } from '../../config'
 import { cancelUpstreamResponse } from '../../http/cancellation'
+import { accountUpstreamMemory } from '../../http/upstreamMemory'
 import { withResponsesFrameType } from './responseFields'
 
 /** A semantic Responses terminal, including protocol errors, ends generation. */
@@ -23,6 +24,7 @@ export async function readResponsesSse(response: Response): Promise<string> {
   let buffer = ''
   let transcript = ''
   let terminal = false
+  let jsonBody: boolean | undefined
   let bytes = 0
   const budget = new SseBudget()
   try {
@@ -35,6 +37,15 @@ export async function readResponsesSse(response: Response): Promise<string> {
       bytes += value.byteLength
       if (bytes > config.UPSTREAM_BUFFER_MAX_BYTES) throw new UpstreamResourceError('response_too_large', 'Buffered response is too large.')
       const text = decoder.decode(value, { stream: true })
+      if (jsonBody === undefined) {
+        const first = text.trimStart()[0]
+        if (first !== undefined) jsonBody = first === '{'
+      }
+      if (jsonBody) {
+        accountUpstreamMemory(bytes)
+        buffer += text
+        continue
+      }
       budget.feed(text)
       buffer = (buffer + text).replace(/\r\n/g, '\n')
       let sep: number

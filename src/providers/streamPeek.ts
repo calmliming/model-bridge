@@ -14,7 +14,9 @@ import { withResponsesFrameType } from './openai/responseFields'
 
 import type { ReadableStreamReadResult } from 'node:stream/web'
 
-export type PeekVerdict = 'continue' | 'pass' | { retry: string; failureEvent?: unknown }
+export type PeekVerdict = 'continue' | 'pass' | 'reasoning' | { retry: string; failureEvent?: unknown }
+
+const REASONING_LOOKAHEAD_MS = 500
 
 export interface PeekResult {
   response: Response
@@ -52,6 +54,7 @@ export async function peekSseStart(
   upstream: Response,
   verdictFor: (event: unknown) => PeekVerdict,
   maxWaitMs: number,
+  acceptJson = false,
 ): Promise<PeekResult> {
   if (!upstream.body) return { response: upstream, retryReason: null }
   const reader = upstream.body.getReader()
@@ -60,24 +63,30 @@ export async function peekSseStart(
   let buffered = ''
   let bytes = 0
   const budget = new SseBudget()
-  const budgetDecoder = new TextDecoder()
+  let bodyStarted = false
+  let jsonBody = false
   let pending: Promise<ReadableStreamReadResult<Uint8Array>> | null = null
   let done = false
   let readError: unknown = null
   let verdict: PeekVerdict = 'continue'
+  let deadline = Date.now() + maxWaitMs
 
   const inspect = (block: string): PeekVerdict => {
     const data = eventData(block)
     if (!data || data === '[DONE]') return 'continue'
     try {
-      return verdictFor(withResponsesFrameType(JSON.parse(data), block))
+      const verdict = verdictFor(withResponsesFrameType(JSON.parse(data), block))
+      if (verdict !== 'reasoning') return verdict
+      // Give an immediately following terminal time to arrive without delaying
+      // legitimate reasoning updates for the entire initial peek.
+      deadline = Math.min(deadline, Date.now() + REASONING_LOOKAHEAD_MS)
+      return 'continue'
     } catch {
       // Unknown data is a replay boundary, not evidence of an empty answer.
       return 'pass'
     }
   }
 
-  const deadline = Date.now() + maxWaitMs
   let timedOut = false
   while (verdict === 'continue' && !done && !readError) {
     const remaining = deadline - Date.now()
@@ -106,17 +115,27 @@ export async function peekSseStart(
       done = true
       break
     }
+    chunks.push(result.value)
+    const text = decoder.decode(result.value, { stream: true })
+    if (acceptJson && !bodyStarted) {
+      const first = text.trimStart()[0]
+      bodyStarted = first !== undefined
+      if (first === '{') {
+        jsonBody = true
+        verdict = 'pass'
+        break
+      }
+    }
     bytes += result.value.byteLength
     if (bytes > config.STREAM_PEEK_MAX_BYTES) {
       void reader.cancel().catch(() => {})
       reader.releaseLock()
       throw new UpstreamResourceError('response_too_large', 'Upstream preread exceeds the configured limit.')
     }
-    try { budget.feed(budgetDecoder.decode(result.value, { stream: true })) }
+    try { budget.feed(text) }
     catch (error) { void reader.cancel().catch(() => {}); reader.releaseLock(); throw error }
-    chunks.push(result.value)
     // Normalize the joined text so a CRLF split across chunks is still found.
-    buffered = (buffered + decoder.decode(result.value, { stream: true })).replace(/\r\n/g, '\n')
+    buffered = (buffered + text).replace(/\r\n/g, '\n')
     const blocks = buffered.split('\n\n')
     buffered = blocks.pop() ?? ''
     for (const block of blocks) {
@@ -153,8 +172,10 @@ export async function peekSseStart(
       return reader.cancel(reason)
     },
   })
+  const response = new Response(replay, { status: upstream.status, statusText: upstream.statusText, headers: upstream.headers })
+  if (jsonBody) response.headers.set('content-type', 'application/json')
   return {
-    response: new Response(replay, { status: upstream.status, statusText: upstream.statusText, headers: upstream.headers }),
+    response,
     retryReason,
     ...(readError ? { readError } : {}),
     ...(typeof verdict === 'object' && verdict.failureEvent !== undefined ? { failureEvent: verdict.failureEvent } : {}),

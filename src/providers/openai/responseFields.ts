@@ -39,7 +39,9 @@ export function publicResponsesPayload(value: unknown, frameType?: string, httpE
 }
 
 /** Repair absent/null fields and retain complete public payloads byte-for-byte. */
-export function createResponsesFieldNormalizer(options?: { restoreInstructions: boolean; instructions: unknown }) {
+export function createResponsesFieldNormalizer(options?: {
+  restoreInstructions: boolean; instructions: unknown; mapEvent?: (value: unknown) => unknown
+}) {
   let timestamp: number | undefined
   let sequence = 0
   let snapshot: Row = {}
@@ -54,7 +56,7 @@ export function createResponsesFieldNormalizer(options?: { restoreInstructions: 
     return value.created_at == null ? { ...value, created_at: createdAt() } : value
   }
   const event = (raw: unknown, frameType?: string): unknown => {
-    const value = publicResponsesPayload(raw, frameType)
+    const value = publicResponsesPayload(options?.mapEvent ? options.mapEvent(raw) : raw, frameType)
     const object = row(value)
     if (!object || typeof object.type !== 'string' || !object.type.startsWith('response.')) return value
     if (object.type === 'response.created' || object.type === 'response.in_progress') started = true
@@ -99,10 +101,16 @@ export function createResponsesFieldNormalizer(options?: { restoreInstructions: 
       if (!data || data === '[DONE]') return block
       let parsed: unknown
       try { parsed = JSON.parse(data) } catch { return block }
-      const normalized = event(withResponsesFrameType(parsed, block), responseFrameName.exec(block)?.[1])
+      const frameType = responseFrameName.exec(block)?.[1]
+      const framed = withResponsesFrameType(parsed, block)
+      const normalized = event(framed, frameType)
       if (normalized === parsed) return block
+      const mappedType = row(normalized)?.type
       let emitted = false
       return lines.flatMap(line => {
+        if (frameType && typeof mappedType === 'string' && mappedType !== row(framed)?.type && responseFrameName.test(line)) {
+          return [`event: ${mappedType}`]
+        }
         if (!line.trimStart().startsWith('data:')) return [line]
         if (emitted) return []
         emitted = true

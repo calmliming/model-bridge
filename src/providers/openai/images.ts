@@ -168,7 +168,7 @@ function imageReference(value: unknown): OpenAIImageReference | null {
   if (typeof value === 'string' && value.trim()) return { image_url: value.trim() }
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
   const row = value as Record<string, unknown>
-  const imageUrl = stringField(row.image_url)
+  const imageUrl = stringField(row.image_url) || stringField(row.url)
   if (imageUrl) return { image_url: imageUrl }
   const fileId = stringField(row.file_id)
   if (fileId) return { file_id: fileId }
@@ -306,8 +306,12 @@ export function validateOpenAIImagesRequestModel(
     }
     if (body.complexity != null && (!image26 || !['low', 'medium', 'high'].includes(stringField(body.complexity)))) throw new Error('complexity requires Image 2.6 and must be low, medium or high')
     if (body.background === 'transparent' && !['png', 'webp'].includes(format)) throw new Error('transparent backgrounds require png or webp')
-    if (collectImageReferences(body.images ?? body.image).some(image => image.file_id)) throw new Error('native images require image_url instead of file_id')
-    if (collectImageReferences(body.images ?? body.image).length > 16) throw new Error('native edits accept at most 16 images')
+    const images = collectImageReferences(body.images ?? body.image)
+    if (images.some(image => image.file_id)) throw new Error('native images require image_url instead of file_id')
+    if (images.length > 16) throw new Error('native images accept at most 16 images')
+    if (image26 && endpoint === 'generations' && body.mask != null && images.length === 0) {
+      throw new Error('mask requires an image reference')
+    }
     if (body.markup != null) {
       if (endpoint !== 'edits') throw new Error('markup is only supported on image edits')
       const markup = body.markup as OpenAIImageReference

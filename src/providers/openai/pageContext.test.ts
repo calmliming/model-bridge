@@ -94,3 +94,34 @@ describe('Codex Desktop page context', () => {
     expect(normalize([{ ...item, call_id: 'real-call' }])).toEqual([{ ...item, call_id: 'real-call' }])
   })
 })
+
+describe('Codex Desktop automation heartbeats', () => {
+  const item = { type: 'function_call_output', namespace: 'codex_app', name: 'automation_update', id: 'fco_heartbeat' }
+  const id = '<automation_id>daily.review-1</automation_id>'
+  const time = '<current_time_iso>2026-12-09T11:00:00.123456789+08:00</current_time_iso>'
+  const instructions = '<instructions>Compare A & B with <OrderNo>. The string </instructions> ends the example.</instructions>'
+  const heartbeat = (inner: string) => `<heartbeat>${inner}</heartbeat>`
+
+  it.each([id, `${id}\r\n${time}\r\n${instructions}`, `${instructions}${time}${id}`])(
+    'preserves valid heartbeat text exactly, including unescaped instructions', inner => {
+      const output = ` \n${heartbeat(inner)}\r\n`
+      expect(normalize([{ ...item, call_id: ' ', output }])).toEqual([
+        { type: 'message', role: 'user', content: [{ type: 'input_text', text: output }] },
+      ])
+    },
+  )
+
+  it.each([
+    { call_id: 'call_real' }, { call_id: null }, { namespace: 'codex_tui' }, { name: 'other' },
+    { output: heartbeat(`${id}${time}`) }, { output: heartbeat(`${id}${instructions}`) },
+    { output: heartbeat(`${id}${id}`) }, { output: heartbeat(id.replace('daily.review-1', '../other')) },
+    { output: heartbeat(`${id}${time.replace('2026-12-09', '2026-02-30')}${instructions}`) },
+    { output: heartbeat(`${id}${time}<instructions> </instructions>`) },
+    { output: heartbeat(`${id}${time}${instructions}${instructions}`) },
+    { output: heartbeat(`${id}${time}<instructions>text</heartbeat>outside</instructions>`) },
+    { output: heartbeat(id) + ' trailing text' },
+  ])('leaves real tool outputs and malformed envelopes intact: %j', override => {
+    const original = { ...item, output: heartbeat(`${id}${time}${instructions}`), ...override }
+    expect(normalize([original])).toEqual([original])
+  })
+})

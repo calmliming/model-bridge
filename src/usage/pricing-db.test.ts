@@ -33,6 +33,12 @@ describe('one-time seed corrections', () => {
     expect(seeded('gpt-6.2-astra')?.slice(3, 7)).toEqual([8, 40, 10, 0.4])
     expect(seeded('gpt-6.2-sol')?.slice(3, 7)).toEqual([2, 10, 2.5, 0.1])
     expect(seeded('qwen4-max')?.slice(3, 7)).toEqual([1.4, 4.2, 1.75, 0.07])
+    for (const provider of ['minimax', 'sub2api']) {
+      const [sql, row] = calls.find(([statement, values]) => statement.includes('INSERT INTO model_pricing') &&
+        values?.[1] === provider && values?.[2] === 'minimax-m4') ?? []
+      expect(sql).toContain('lower(model) = $3')
+      expect(row?.slice(3, 7)).toEqual([0.8, 3.1, 0, 0.05])
+    }
     expect(seeded('MiniMax-H3-Image')?.slice(3, 7)).toEqual([2.3, 0, 0, 0])
     expect(seeded('MiniMax-H3-Image-Highspeed')?.slice(3, 7)).toEqual([2.3, 0, 0, 0])
   })
@@ -52,6 +58,20 @@ function priceRow(model: string, input: number, output: number, cacheRead: numbe
 }
 
 describe('scheduled database price overrides', () => {
+  it.each(['minimax', 'sub2api'])('resolves the M4 price before a broad row and honors exact overrides on %s', async provider => {
+    const broad = priceRow('minimax', 0.3, 1.2, 0.03, provider)
+    mocks.query.mockResolvedValue({ rows: [broad] })
+    await loadPricing()
+    expect(resolvePrice(provider, 'MiniMax-M4')).toMatchObject({ input: 0.8, output: 3.1, cacheRead: 0.05 })
+    expect(resolvePrice(provider, 'minimax/MiniMax-M4')).toMatchObject({ input: 0.8, output: 3.1, cacheRead: 0.05 })
+
+    mocks.query.mockResolvedValue({ rows: [broad, priceRow('MiniMax-M4', 0.9, 3.2, 0.06, provider)] })
+    await loadPricing()
+    expect(resolvePrice(provider, 'minimax-m4')).toMatchObject({ input: 0.9, output: 3.2, cacheRead: 0.06 })
+    expect(resolvePrice(provider, 'minimax/MiniMax-M4')).toMatchObject({ input: 0.9, output: 3.2, cacheRead: 0.06 })
+    expect(resolvePrice(provider, 'MiniMax-M3')).toMatchObject({ input: 0.3, output: 1.2, cacheRead: 0.03 })
+  })
+
   it('retains Fable and Mythos history when the 5.2 seed is loaded', async () => {
     mocks.query.mockResolvedValue({ rows: [{ ...priceRow('claude-fable-5-2', 8, 40, 0.2, 'claude'), cache_write_price: 10 }] })
     await loadPricing()

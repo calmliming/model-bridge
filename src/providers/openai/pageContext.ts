@@ -1,6 +1,7 @@
 type Row = Record<string, unknown>
 const row = (value: unknown): Row | null => value && typeof value === 'object' && !Array.isArray(value) ? value as Row : null
 const selectedPage = /^codex_apps_selected_page_part_([1-9][0-9]*)_of_([1-9][0-9]*)$/
+const heartbeatField = /^<(automation_id|current_time_iso|instructions)>/
 
 /** Validate the envelope only; the snapshot itself is forwarded verbatim. */
 function validSnapshot(text: string): boolean {
@@ -66,16 +67,63 @@ function contextText(name: string, output: string): string | null {
   return `<external_${tag}>${output}</external_${tag}>`
 }
 
-/** Desktop page snapshots and IDE/external contexts are user context, not model-issued tool results. */
+function heartbeatInstructionsEnd(text: string): number {
+  const closing = '</instructions>'
+  let offset = 0
+  for (;;) {
+    const end = text.indexOf(closing, offset)
+    if (end === -1) return -1
+    offset = end + closing.length
+    const after = text.slice(offset).trimStart()
+    if (!after || heartbeatField.test(after)) return end
+  }
+}
+
+function validHeartbeatTime(value: string): boolean {
+  const match = /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.exec(value)
+  if (!match || !Number.isFinite(Date.parse(value))) return false
+  const date = match[1]
+  // Date.parse can normalize an invalid calendar day into the next month.
+  return new Date(`${date}T00:00:00Z`).toISOString().startsWith(`${date}T`)
+}
+
+/** Codex Desktop inserts unescaped user instructions into its heartbeat envelope. */
+function validHeartbeat(output: string): boolean {
+  const start = '<heartbeat>', end = '</heartbeat>'
+  const envelope = output.trim()
+  if (!envelope.startsWith(start) || !envelope.endsWith(end)) return false
+  let content = envelope.slice(start.length, -end.length).trim()
+  const fields = new Map<string, string>()
+  while (content) {
+    const match = heartbeatField.exec(content)
+    const field = match?.[1]
+    if (!match || !field || fields.has(field)) return false
+    const value = content.slice(match[0].length)
+    const closing = `</${field}>`
+    const boundary = field === 'instructions' ? heartbeatInstructionsEnd(value) : value.indexOf(closing)
+    if (boundary < 0) return false
+    fields.set(field, value.slice(0, boundary))
+    content = value.slice(boundary + closing.length).trimStart()
+  }
+  const id = fields.get('automation_id')
+  if (!id || !/^[A-Za-z0-9_.-]{1,128}$/.test(id) || id === '.' || id === '..') return false
+  const time = fields.get('current_time_iso')
+  const instructions = fields.get('instructions')
+  if (time === undefined || instructions === undefined) return time === undefined && instructions === undefined
+  return validHeartbeatTime(time) && instructions.trim() !== '' && !instructions.includes(end)
+}
+
+/** Convert standalone Codex Desktop context items into user messages. */
 export function normalizeCodexPageContext(body: Row): Row {
   if (!Array.isArray(body.input)) return body
   let changed = false
   const input = body.input.map(raw => {
     const item = row(raw)
-    if (!item || item.type !== 'function_call_output' || item.namespace !== 'agent' ||
-      typeof item.output !== 'string') return raw
+    if (!item || item.type !== 'function_call_output' || typeof item.output !== 'string') return raw
     if ('call_id' in item && (typeof item.call_id !== 'string' || item.call_id.trim())) return raw
-    const text = contextText(typeof item.name === 'string' ? item.name : '', item.output)
+    let text: string | null = null
+    if (item.namespace === 'agent') text = contextText(typeof item.name === 'string' ? item.name : '', item.output)
+    else if (item.namespace === 'codex_app' && item.name === 'automation_update' && validHeartbeat(item.output)) text = item.output
     if (text === null) return raw
     changed = true
     return { type: 'message', role: 'user', content: [{ type: 'input_text', text }] }
