@@ -1,9 +1,10 @@
+import { createHash } from 'node:crypto'
 import { isAllowedModel, isGroupModelAllowed } from '../keys/modelAllowlist'
 import { mapRequestedModel } from '../keys/modelMapping'
 import type { ProviderId } from './types'
 import type { CatalogModel } from './modelCatalog'
 import { NATIVE_IMAGE_MODELS } from './openai/imageModels'
-import { isRetiredOpenAISubscriptionModel } from './openai/models'
+import { GPT63_ASTRA, GPT63_EFFORTS, isRetiredOpenAISubscriptionModel, parseGpt63Astra } from './openai/models'
 import { isForwardableDeepseekModel } from './deepseek/converter'
 import { isRetiredXiaomiModel } from './xiaomi/converter'
 import { GRSAI_MODELS } from './grsai/models'
@@ -48,6 +49,7 @@ const CREATED_AT = 1_704_067_200
 const NATIVE_MODELS: Record<Exclude<ProviderId, 'sub2api' | 'antigravity' | 'grsai'>, string[]> = {
   claude: [CLAUDE_FABLE_52, 'claude-opus-5-5', 'claude-fable-5-1', 'claude-opus-5', 'claude-opus-4-8', 'claude-sonnet-5-5', 'claude-sonnet-5', 'claude-haiku-5-5', 'claude-haiku-4-5', 'claude-fable-5'],
   openai: [
+    GPT63_ASTRA,
     'gpt-6.2-astra',
     'gpt-6.2-sol',
     'gpt-6.1-terra',
@@ -137,7 +139,7 @@ function inferProvider(model: string): ProviderId | null {
   const lower = model.toLowerCase()
   if (lower === 'minimax-h3' || lower === 'gpt-image-2-vip' || lower === 'gpt-image-2.5' || lower === 'gpt-image-2.6') return 'grsai'
   if (lower.startsWith('claude-')) return 'claude'
-  if (lower.startsWith('gpt-') || lower.startsWith('o1') || lower.startsWith('o3')) return 'openai'
+  if (lower.startsWith('gpt-') || lower.startsWith('o1') || lower.startsWith('o3') || parseGpt63Astra(lower)) return 'openai'
   if (lower.startsWith('gemini-')) return 'gemini'
   if (lower.startsWith('deepseek-')) return 'deepseek'
   if (lower.startsWith('mimo-')) return 'xiaomi'
@@ -233,7 +235,10 @@ export function isProviderAllowed(provider: ProviderId, key: ModelDiscoveryKey):
  * to other providers keep their own rules.
  */
 const CATALOG_MODEL_FILTERS: Partial<Record<ProviderId, (model: string) => boolean>> = {
-  openai: (model) => !isRetiredOpenAISubscriptionModel(model),
+  openai: (model) => {
+    const effort = parseGpt63Astra(model)?.effort
+    return !isRetiredOpenAISubscriptionModel(model) && (!effort || GPT63_EFFORTS.includes(effort))
+  },
   deepseek: isForwardableDeepseekModel,
   xiaomi: (model) => !isRetiredXiaomiModel(model)
 }
@@ -274,15 +279,24 @@ export function listOpenAIStyleModels(key: ModelDiscoveryKey, requested?: Provid
   return listModelIdsForKey(key, requested).map((id) => {
     const target = mapRequestedModel(id, key.modelMappings)
     const routeProvider = requested ?? (providers.length === 1 ? providers[0] : inferProvider(target))
-    const capability = routeProvider ? key.catalogModels?.[routeProvider]?.[target] : undefined
+    const astra = routeProvider === 'openai' ? parseGpt63Astra(target) : null
+    const catalog = routeProvider ? key.catalogModels?.[routeProvider] : undefined
+    const capability = catalog?.[target] ?? (astra ? catalog?.[astra.model] : undefined)
+    // Respect explicit account capabilities. Third-party gateways can have
+    // different audio support and must declare it themselves.
+    const levels = astra?.effort ? [astra.effort] : GPT63_EFFORTS
     return {
+      ...(astra && !capability ? { input_modalities: ['text', 'image', 'audio'] } : {}),
       ...capability,
+      ...(astra && (!capability || astra.effort) ? {
+        supported_reasoning_levels: levels.map(effort => ({ effort, description: effort })),
+      } : {}),
       id,
       object: 'model',
       created: CREATED_AT,
       owned_by: publicModelProvider(routeProvider === 'grsai' ? 'grsai' : inferProvider(target) ?? requested ?? 'model-bridge', target),
       type: 'model',
-      display_name: id === target ? (capability?.display_name ?? displayName(id)) : displayName(id)
+      display_name: id === target ? (capability?.display_name ?? (id === GPT63_ASTRA ? 'GPT-6.3 Astra' : displayName(id))) : displayName(id)
     }
   })
 }
@@ -298,4 +312,27 @@ export function listGeminiModels(key: ModelDiscoveryKey, provider: 'gemini' | 's
       displayName: displayName(id),
       supportedGenerationMethods: ['generateContent', 'streamGenerateContent']
     }))
+}
+
+/** Page the authorized catalog, never the raw upstream list. A changed list
+ * invalidates old cursors so SDKs do not silently skip or repeat models. */
+export function paginateGeminiModels(models: GeminiModelItem[], query: { pageSize?: unknown; pageToken?: unknown }) {
+  const { pageSize, pageToken } = query
+  if (pageSize != null && (typeof pageSize !== 'string' || !/^\d+$/.test(pageSize))) {
+    return { error: 'pageSize must be a non-negative integer.' }
+  }
+  const size = Math.min(Number(pageSize) || 50, 1000)
+  if (!pageToken && models.length <= size) return { models }
+  const fingerprint = createHash('sha256').update(JSON.stringify([size, models.map(model => model.name)]))
+    .digest('base64url').slice(0, 16)
+  let start = 0
+  if (pageToken != null && pageToken !== '') {
+    const match = typeof pageToken === 'string' && /^([1-9]\d*)\.([\w-]{16})$/.exec(pageToken)
+    if (!match || match[2] !== fingerprint || Number(match[1]) >= models.length || Number(match[1]) % size !== 0) {
+      return { error: 'Invalid or expired pageToken. Restart from the first page.' }
+    }
+    start = Number(match[1])
+  }
+  const end = start + size
+  return { models: models.slice(start, end), ...(end < models.length ? { nextPageToken: `${end}.${fingerprint}` } : {}) }
 }

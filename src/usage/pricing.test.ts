@@ -223,6 +223,34 @@ describe('openai gpt-6.1 sol pricing', () => {
   })
 })
 
+describe('GPT-6.3 Astra pricing', () => {
+  const base = { input: 8, output: 40, imageInput: 8, cacheRead: 0.4, cacheWrite: 10, cacheWrite12h: 20 }
+  const usage = { ...emptyUsage(), inputTokens: 270_000, cacheCreateTokens: 1000, cacheCreate12hTokens: 500,
+    cacheReadTokens: 900, imageInputTokens: 100, outputTokens: 100 }
+  it.each(['openai', 'sub2api'])('prices inputs, fixed effort, Fast and mixed cache retention on %s', provider => {
+    for (const model of ['gpt-6.3-astra', 'gpt-6-3-astra-high', 'openai/GPT-6.3-ASTRA-2026-12-11-max']) {
+      expect(resolveUsagePrice(provider, model, usage)).toMatchObject(base)
+      expect(calculateUsageCost(provider, model, usage)).toBeCloseTo(2.18016, 6)
+      for (const serviceTier of ['priority', 'fast']) {
+        expect(resolveUsagePrice(provider, model, { ...usage, serviceTier })).toMatchObject({
+          input: 16, output: 80, imageInput: 16, cacheRead: 0.8, cacheWrite: 20, cacheWrite12h: 40,
+        })
+      }
+      expect(resolveUsagePrice(provider, model, { ...usage, serviceTier: 'ultrafast' })).toMatchObject(base)
+    }
+  })
+
+  it('charges for long context only above 272K on the API-key route and exempts subscriptions', () => {
+    const over = { ...usage, cacheReadTokens: 901 }
+    const model = 'gpt-6.3-astra-2026-12-11'
+    expect(resolveUsagePrice('openai', model, over)).toMatchObject(base)
+    expect(resolveUsagePrice('sub2api', model, over)).toMatchObject({
+      input: 16, output: 60, imageInput: 16, cacheRead: 0.8, cacheWrite: 20, cacheWrite12h: 40,
+    })
+    expect(resolveUsagePrice('sub2api', model, { ...over, serviceTier: 'priority' })).toMatchObject({ input: 32, output: 120 })
+  })
+})
+
 describe('gpt-6.2 pricing', () => {
   it('prices gpt-6.2-astra and gpt-6.2-sol across dashed and suffixed spellings', () => {
     for (const model of ['gpt-6.2-astra', 'gpt-6-2-astra', 'gpt-6.2-astra-codex']) {

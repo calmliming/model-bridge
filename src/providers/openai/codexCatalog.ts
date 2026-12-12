@@ -14,6 +14,7 @@ import { CODEX_BASE_INSTRUCTIONS, CODEX_ORIGINATOR, CODEX_USER_AGENT } from './c
 import { createHash } from 'node:crypto'
 import { mapRequestedModel, type ModelMappings } from '../../keys/modelMapping'
 import type { CatalogModel } from '../modelCatalog'
+import { GPT63_EFFORTS, parseGpt63Astra } from './models'
 
 const CODEX_MODELS_URL = 'https://chatgpt.com/backend-api/codex/models'
 const MAX_MANIFEST_BYTES = 1 << 20
@@ -136,14 +137,15 @@ export function filterCodexManifest(manifest: Manifest, allowed: (model: string)
 }
 
 /** Builds a Codex ModelInfo manifest from the gateway's already filtered discovery list. */
-export function buildLocalCodexManifest(catalog: CatalogModel[]): Manifest {
+export function buildLocalCodexManifest(catalog: CatalogModel[], mappings?: ModelMappings | null): Manifest {
   const models = catalog.map((model, priority) => {
+    const astra = parseGpt63Astra(mapRequestedModel(model.id, mappings))
     const levels = model.supported_reasoning_levels ?? [{ effort: 'medium', description: 'Medium' }]
     return {
       slug: model.id,
       display_name: model.display_name ?? model.id,
       description: null,
-      default_reasoning_level: levels.find(level => level.effort === 'medium')?.effort ?? levels[0]?.effort,
+      default_reasoning_level: levels.find(level => level.effort === (astra ? 'low' : 'medium'))?.effort ?? levels[0]?.effort,
       supported_reasoning_levels: levels,
       shell_type: 'unified_exec',
       visibility: 'list',
@@ -160,11 +162,12 @@ export function buildLocalCodexManifest(catalog: CatalogModel[]): Manifest {
       apply_patch_tool_type: null,
       web_search_tool_type: 'text',
       truncation_policy: { mode: 'bytes', limit: 10_000 },
-      supports_parallel_tool_calls: false,
-      context_window: model.context_window,
-      max_context_window: model.max_context_window ?? model.context_window,
+      supports_parallel_tool_calls: !!astra,
+      context_window: model.context_window ?? (astra ? 272_000 : undefined),
+      max_context_window: model.max_context_window ?? model.context_window ?? (astra ? 872_000 : undefined),
+      ...(astra ? { service_tiers: [{ id: 'priority', name: 'Fast', description: 'Fast mode (2x)' }] } : {}),
       experimental_supported_tools: [],
-      input_modalities: model.input_modalities?.filter(value => value === 'text' || value === 'image') ?? ['text'],
+      input_modalities: model.input_modalities?.filter(value => value === 'text' || value === 'image' || value === 'audio') ?? ['text'],
     }
   })
   return { models, etag: createHash('sha256').update(JSON.stringify(models)).digest('hex') }
@@ -188,9 +191,16 @@ export function projectCodexManifest(manifest: Manifest, mappings: ModelMappings
     if (!name || seen.has(name.toLowerCase())) continue
     seen.add(name.toLowerCase())
     const target = mapRequestedModel(name, mappings)
-    const entry = source.get(target.toLowerCase())
+    const astra = parseGpt63Astra(target)
+    const entry = source.get(astra?.model ?? target.toLowerCase())
     if (!entry || !allowed(name, target)) continue
-    models.push(name === entry.slug ? entry : { ...entry, slug: name, display_name: name })
+    if (astra?.effort) {
+      if (!GPT63_EFFORTS.includes(astra.effort)) continue
+      models.push({ ...entry, slug: name, display_name: name, default_reasoning_level: astra.effort,
+        supported_reasoning_levels: [{ effort: astra.effort, description: astra.effort }] })
+    } else {
+      models.push(name === entry.slug ? entry : { ...entry, slug: name, display_name: name })
+    }
   }
   const unchanged = models.length === manifest.models.length && models.every((entry, i) => entry === manifest.models[i])
   return { ...manifest, models, ...(!unchanged && typeof manifest.etag === 'string'

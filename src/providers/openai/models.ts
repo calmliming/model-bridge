@@ -1,3 +1,56 @@
+import { ProviderRequestError } from '../requestError'
+
+export const GPT63_ASTRA = 'gpt-6.3-astra'
+export const GPT63_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
+
+/** Preserve pinned snapshots. Only known suffixes belong to the public model. */
+export function parseGpt63Astra(model: unknown) {
+  if (typeof model !== 'string') return null
+  const match = /^(?:openai\/)?gpt-6[.-]3-astra(-\d{4}-\d{2}-\d{2})?(?:-(none|minimal|low|medium|high|xhigh|max)|-openai-compact)?$/i.exec(model.trim())
+  if (!match) return null
+  return { model: GPT63_ASTRA + (match[1] ?? ''), effort: match[2]?.toLowerCase() }
+}
+
+/** Resolve effort aliases before account selection so cooldowns use the forwarded ID. */
+export function normalizeOpenAITextRequest(
+  body: Record<string, unknown>,
+  provider: 'openai' | 'sub2api',
+  action: 'responses' | 'chat.completions',
+): Record<string, unknown> {
+  const target = parseGpt63Astra(body.model)
+  if (!target) return provider === 'openai' ? normalizeTerraRequest(body) : body
+
+  const reasoning = body.reasoning && typeof body.reasoning === 'object' && !Array.isArray(body.reasoning)
+    ? body.reasoning as Record<string, unknown> : {}
+  const efforts = [target.effort, reasoning.effort, body.reasoning_effort].filter(value => value != null)
+  // Codex uses "disabled" for persistent reasoning. Do not add a default
+  // effort to Responses requests using reasoning.experimental.persistent.
+  if (efforts.some(value => typeof value !== 'string' || (!GPT63_EFFORTS.includes(value) && value !== 'disabled'))) {
+    throw new ProviderRequestError('unsupported_reasoning_effort', 'GPT-6.3 Astra requires low, medium, high, xhigh or max for fixed reasoning effort.')
+  }
+  const persistent = (reasoning.experimental as { persistent?: unknown } | undefined)?.persistent
+  if (persistent && efforts.length) {
+    throw new ProviderRequestError('conflicting_reasoning_effort', 'Omit reasoning effort when using persistent reasoning.')
+  }
+  if (new Set(efforts).size > 1) {
+    throw new ProviderRequestError('conflicting_reasoning_effort', 'Model alias and explicit reasoning efforts must agree.')
+  }
+  if (body.service_tier === 'ultrafast' || body.service_tier === 'flex') {
+    throw new ProviderRequestError('unsupported_service_tier', 'GPT-6.3 Astra does not support Ultrafast or Flex. Use priority for Fast mode.')
+  }
+  const out: Record<string, unknown> = { ...body, model: target.model }
+  if (efforts.length) {
+    if (action === 'chat.completions') out.reasoning_effort = efforts[0]
+    else {
+      out.reasoning = { ...reasoning, effort: efforts[0] }
+      delete out.reasoning_effort
+    }
+  }
+  for (const field of ['temperature', 'top_p', 'top_logprobs', 'logprobs']) delete out[field]
+  if (Array.isArray(out.include)) out.include = out.include.filter(value => value !== 'message.output_text.logprobs')
+  return out
+}
+
 /** GPT-6.1 Sol in either published (`gpt-6.1-sol`) or dashed spelling, with optional suffixes. */
 export function isGpt61SolModel(model: unknown): boolean {
   return typeof model === 'string' && /^gpt-6[.-]1-sol(?:$|-)/i.test(model.trim())
@@ -65,10 +118,10 @@ export function normalizeTerraRequest(body: Record<string, unknown>): Record<str
   const explicit = reasoning.effort ?? body.reasoning_effort
   const effort = explicit ?? alias?.[1]?.toLowerCase() ?? 'medium'
   if (typeof effort !== 'string' || !['none', 'low', 'medium', 'high', 'xhigh', 'max'].includes(effort)) {
-    throw Object.assign(new Error('Unsupported GPT-6.1 Terra reasoning effort'), { statusCode: 400, code: 'unsupported_reasoning_effort' })
+    throw new ProviderRequestError('unsupported_reasoning_effort', 'Unsupported GPT-6.1 Terra reasoning effort')
   }
   if (alias?.[1] && explicit !== undefined && explicit !== alias[1].toLowerCase()) {
-    throw Object.assign(new Error('Model alias and explicit reasoning effort disagree'), { statusCode: 400, code: 'conflicting_reasoning_effort' })
+    throw new ProviderRequestError('conflicting_reasoning_effort', 'Model alias and explicit reasoning effort disagree')
   }
   if (alias) out.model = 'gpt-6.1-terra'
   if (Array.isArray(body.messages)) out.reasoning_effort = effort

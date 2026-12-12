@@ -1328,6 +1328,30 @@ describe('Codex remote model catalog', () => {
   }
   const manifest = { models: [{ slug: 'gpt-6-sol', display_name: 'GPT-6 Sol', priority: 1 }, { slug: 'gpt-5.4', priority: 2 }, { name: 'no-slug' }], etag: 'v1' }
 
+  it('downloads a scoped Codex manifest without pinning a client version and supports fixed-effort aliases', async () => {
+    mocks.key.modelMappings = { coding: 'gpt-6.3-astra-max' }
+    mocks.key.allowedModels = ['coding']
+    mocks.fetch.mockResolvedValueOnce(Response.json({ models: [{ slug: 'gpt-6.3-astra', input_modalities: ['text', 'image'] }] }))
+    const response = await get('/v1/models?format=codex')
+    expect(mocks.fetch.mock.calls[0]![0]).toContain('client_version=0.177.3')
+    expect(response.json().models).toEqual([expect.objectContaining({ slug: 'coding', input_modalities: ['text', 'image'],
+      default_reasoning_level: 'max', supported_reasoning_levels: [{ effort: 'max', description: 'max' }] })])
+    mocks.key.allowedProviders = ['deepseek']
+    expect((await get('/v1/models?format=codex')).statusCode).toBe(403)
+  })
+
+  it('keeps Astra audio and reasoning in a scoped local fallback without advertising Ultrafast', async () => {
+    mocks.key.modelMappings = { coding: 'gpt-6.3-astra' }
+    mocks.key.groupAllowedModels = ['coding']
+    mocks.pickAccount.mockResolvedValueOnce(null)
+    const { models } = (await get('/v1/models?format=codex')).json()
+    expect(models).toHaveLength(1)
+    expect(models[0]).toMatchObject({ slug: 'coding', input_modalities: ['text', 'image', 'audio'],
+      default_reasoning_level: 'low', context_window: 272000, max_context_window: 872000,
+      service_tiers: [{ id: 'priority' }] })
+    expect(models[0].supported_reasoning_levels).toContainEqual(expect.objectContaining({ effort: 'max' }))
+  })
+
   it('serves a permitted public alias with the capabilities of its target and isolates policies on cached manifests', async () => {
     mocks.key.modelMappings = { 'my-codex': 'gpt-6-sol' }
     mocks.key.allowedModels = ['my-codex']
@@ -1421,6 +1445,68 @@ describe('Codex remote model catalog', () => {
       clock.mockRestore()
     }
   })
+})
+
+describe('GPT-6.3 Astra relay', () => {
+  it.each(['openai', 'sub2api'])('uses the pinned snapshot for scheduling, forwarding and logging on %s', provider => withRelay(async request => {
+    const snapshot = 'gpt-6.3-astra-2026-12-11'
+    mocks.key.allowedProviders = [provider]
+    mocks.accounts[0]!.proxyUrl = 'https://gateway.example.com'
+    mocks.key.modelMappings = { work: 'openai/' + snapshot + '-max' }
+    mocks.key.allowedModels = ['work']
+    const audio = { type: 'input_audio', audio_url: 'data:audio/mpeg;base64,QUJD' }
+    const input = [{ role: 'user', content: [audio] }]
+    const response = await request({ model: 'work', input, stream: true, temperature: 1, top_p: 0.1, logprobs: true,
+      top_logprobs: 2, include: ['message.output_text.logprobs', 'reasoning.encrypted_content'], service_tier: 'priority' })
+    expect(response.status).toBe(200)
+    expect(mocks.pickAccount.mock.calls[0]![4]).toBe(snapshot)
+    const sent = JSON.parse(mocks.fetch.mock.calls[0]![1].body)
+    expect(sent).toMatchObject({ model: snapshot, input, reasoning: { effort: 'max' }, service_tier: 'priority',
+      include: ['reasoning.encrypted_content'] })
+    for (const field of ['temperature', 'top_p', 'logprobs', 'top_logprobs']) expect(sent).not.toHaveProperty(field)
+    expect(mocks.logs[0]![5]).toBe(snapshot)
+    expect(mocks.logs[0]![6]).not.toContain('QUJD')
+    expect(mocks.logs[0]![33]).toBe('max')
+  }))
+
+  it.each([['mp3', 'audio/mpeg'], ['wav', 'audio/wav']])('converts Chat %s input in order and omits audio from logs', (format, mime) => withRelay(async request => {
+    const response = await request({ model: 'gpt-6-3-astra-high', messages: [{ role: 'user', content: [
+      { type: 'text', text: 'Transcribe' }, { type: 'input_audio', input_audio: { data: 'YWJj', format } },
+    ] }] }, '/v1/chat/completions')
+    expect(response.status).toBe(200)
+    expect(JSON.parse(mocks.fetch.mock.calls[0]![1].body)).toMatchObject({ model: 'gpt-6.3-astra', reasoning: { effort: 'high' },
+      input: [{ role: 'user', content: [{ type: 'input_text', text: 'Transcribe' }, { type: 'input_audio', audio_url: `data:${mime};base64,YWJj` }] }] })
+    expect(mocks.logs[0]![6]).not.toContain('YWJj')
+  }))
+
+  it('preserves persistent reasoning without injecting an effort', () => withRelay(async request => {
+    const reasoning = { summary: 'auto', experimental: { persistent: { deadline: '24h' } } }
+    const response = await request({ model: 'gpt-6.3-astra', reasoning, input: 'continue' })
+    expect(response.status).toBe(200)
+    expect(JSON.parse(mocks.fetch.mock.calls[0]![1].body).reasoning).toEqual(reasoning)
+  }))
+
+  it('rejects a fixed-effort alias with persistent reasoning', () => withRelay(async request => {
+    const reasoning = { experimental: { persistent: { deadline: '24h' } } }
+    const conflict = await request({ model: 'gpt-6.3-astra-high', reasoning, input: 'continue' })
+    expect(conflict.status).toBe(400)
+    expect(JSON.parse(conflict.body).error.code).toBe('conflicting_reasoning_effort')
+    expect(mocks.fetch).not.toHaveBeenCalled()
+  }))
+
+  it.each(['/v1/responses', '/v1/chat/completions', '/api/sub2api/v1/responses', '/api/sub2api/v1/chat/completions'])
+  ('rejects invalid options after mapping before using an account at %s', url => withRelay(async request => {
+    mocks.key.modelMappings = { work: 'gpt-6.3-astra' }
+    for (const option of [{ reasoning: { effort: 'none' } }, { reasoning_effort: 'minimal' },
+      { model: 'gpt-6.3-astra-none' }, { model: 'gpt-6.3-astra-high', reasoning_effort: 'low' },
+      { service_tier: 'ultrafast' }, { service_tier: 'flex' }]) {
+      const response = await request({ model: 'work', input: 'hi', messages: [{ role: 'user', content: 'hi' }], ...option }, url)
+      expect(response.status).toBe(400)
+      expect(JSON.parse(response.body).error.type).toBe('invalid_request_error')
+    }
+    expect(mocks.pickAccount).not.toHaveBeenCalled()
+    expect(mocks.fetch).not.toHaveBeenCalled()
+  }))
 })
 
 describe('GPT-5.5 subscription retirement', () => {
@@ -2153,14 +2239,20 @@ describe('upstream compatibility regressions', () => {
     expect(mocks.logs[0]?.slice(9, 11)).toEqual([100, 100])
   }))
 
-  it('tries another account for a model-not-found response and only cools the model', () => withRelay(async (request) => {
+  it.each([
+    ['gpt-5.4', 'gpt-5.4', 'gpt-5.4'],
+    ['public', 'gpt-6-1-terra-high', 'gpt-6.1-terra'],
+    ['public', 'gpt-6.3-astra-max', 'gpt-6.3-astra'],
+  ])('retries and cools only the actual upstream model for %s mapped to %s', (model, target, forwarded) => withRelay(async (request) => {
+    mocks.key.modelMappings = { [model]: target }
     mocks.accounts.push({ ...mocks.accounts[0]!, id: 'account-2' })
     mocks.fetch.mockResolvedValueOnce(new Response(JSON.stringify({ error: { code: 'model_not_found', message: 'Model unavailable' } }),
       { status: 400, headers: { 'content-type': 'application/json' } }))
-    const response = await request({ model: 'gpt-5.4', messages: [{ role: 'user', content: 'Hi' }], stream: false }, '/v1/chat/completions')
+    const response = await request({ model, messages: [{ role: 'user', content: 'Hi' }], stream: false }, '/v1/chat/completions')
     expect(response.status).toBe(200)
     expect(mocks.fetch).toHaveBeenCalledTimes(2)
-    expect(mocks.penalizeAccountModel).toHaveBeenCalledWith('account-1', 'gpt-5.4', 'error', undefined)
+    expect(mocks.pickAccount.mock.calls.map(call => call[4])).toEqual([forwarded, forwarded])
+    expect(mocks.penalizeAccountModel).toHaveBeenCalledWith('account-1', forwarded, 'error', undefined)
     expect(mocks.penalizeAccount).not.toHaveBeenCalled()
     expect(mocks.logs[0]?.[26]).toBe(2)
   }))
@@ -2409,6 +2501,35 @@ describe('client cancellation', () => {
   })
 })
 
+
+describe('Gemini model pagination', () => {
+  it.each(['/v1beta/models', '/api/gemini/v1beta/models', '/api/sub2api/v1beta/models', '/api/antigravity/v1beta/models'])
+  ('paginates after filtering and rejects stale or invalid cursors at %s', async url => {
+    const ids = ['gemini-a', 'gemini-private', 'gemini-b', 'gemini-c']
+    mocks.cachedAccountCatalogs.mockResolvedValue({ providerModels: { gemini: ids, sub2api: ids }, catalogModels: {} })
+    mocks.cachedAntigravityModels.mockResolvedValue(ids)
+    mocks.key.groupAllowedModels = ['gemini-a', 'gemini-b', 'gemini-c']
+    const app = Fastify()
+    registerRelayRoutes(app)
+    const get = (query: string) => app.inject({ method: 'GET', url: url + '?' + query, headers: { authorization: 'Bearer mb-test' } })
+    try {
+      const first = (await get('pageSize=2')).json()
+      expect(first.models.map((item: { name: string }) => item.name)).toEqual(['models/gemini-a', 'models/gemini-b'])
+      const cursor = 'pageSize=2&pageToken=' + first.nextPageToken
+      const last = (await get(cursor)).json()
+      expect(last.models).toEqual([expect.objectContaining({ name: 'models/gemini-c' })])
+      expect(last).not.toHaveProperty('nextPageToken')
+      for (const invalid of ['pageSize=-1', 'pageSize=2.2', 'pageToken=bad', 'pageSize=1&pageToken=' + first.nextPageToken]) {
+        expect((await get(invalid)).statusCode).toBe(400)
+      }
+      mocks.key.groupAllowedModels = ['gemini-a']
+      const stale = await get(cursor)
+      expect(stale.statusCode).toBe(400)
+      expect(stale.json().error.status).toBe('INVALID_ARGUMENT')
+      expect(mocks.fetch).not.toHaveBeenCalled()
+    } finally { await app.close() }
+  })
+})
 
 describe('Antigravity through Sub2API', () => {
   it('serves group-filtered Gemini discovery through the same gateway scope', async () => {

@@ -59,12 +59,11 @@ const KIMI_MESSAGES_URL = 'https://api.moonshot.cn/anthropic/v1/messages'
 // ChatGPT sign-in only serves the models the account's plan carries, and OpenAI
 // retires them on its own schedule (gpt-5.4 / gpt-5.4-mini left Codex on
 // 2026-08-31), so a hard-coded probe model eventually fails every healthy
-// account. The probe defaults to the newest model and only steps down this
-// newest-first list when the account's live Codex catalog does not offer it
-// (gpt-6.1-sol is not on Free / Go plans); the head of the list is also the
+// account. Prefer Sol for this small health check and keep it as the
 // fallback when the catalog cannot be read.
 const OPENAI_PROBE_MODELS = [
   'gpt-6.2-sol',
+  'gpt-6.3-astra',
   'gpt-6.2-astra',
   'gpt-6.1-sol',
   'gpt-6.1-terra',

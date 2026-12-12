@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isProviderAllowed, listGeminiModels, listModelIdsForKey, listOpenAIStyleModels, type ModelDiscoveryKey } from './modelDiscovery'
+import { isProviderAllowed, listGeminiModels, listModelIdsForKey, listOpenAIStyleModels, paginateGeminiModels, type ModelDiscoveryKey } from './modelDiscovery'
 const nativeImageModels = [
   'gpt-image-2.5-flare',
   'gpt-image-2.5-sunburst',
@@ -10,6 +10,24 @@ const nativeImageModels = [
 ]
 
 describe('model discovery', () => {
+  it('defaults Gemini pages to 50 and caps requested page sizes at 1000', () => {
+    const models = listGeminiModels({ allowedProviders: ['gemini'], allowedModels: null,
+      providerModels: { gemini: Array.from({ length: 1001 }, (_, i) => 'gemini-' + i) } })
+    expect(paginateGeminiModels(models, {})).toMatchObject({ models: models.slice(0, 50) })
+    expect(paginateGeminiModels(models, { pageSize: '2000' })).toMatchObject({ models: models.slice(0, 1000) })
+  })
+
+  it('uses native Astra capabilities only as a fallback and preserves explicit upstream limits', () => {
+    const model = 'gpt-6.3-astra'
+    const key = { allowedProviders: ['openai'], allowedModels: [model] }
+    const [item] = listOpenAIStyleModels(key)
+    expect(item).toMatchObject({ id: model, display_name: 'GPT-6.3 Astra', input_modalities: ['text', 'image', 'audio'] })
+    expect(item!.supported_reasoning_levels?.map(level => level.effort)).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
+    expect(listOpenAIStyleModels({ ...key, allowedProviders: ['sub2api'] })[0]).not.toHaveProperty('input_modalities')
+    const catalogModels = { openai: { [model]: { id: model, input_modalities: ['text'] } } }
+    expect(listOpenAIStyleModels({ ...key, catalogModels })[0]!.input_modalities).toEqual(['text'])
+  })
+
   it('advertises Fable 5.2 and leaves Mythos 5.2 to account catalogs', () => {
     const key = { allowedProviders: ['claude'], allowedModels: null }
     expect(listModelIdsForKey(key, 'claude')).toContain('claude-fable-5-2')
@@ -185,6 +203,7 @@ describe('model discovery', () => {
     })
     expect(models).toEqual(
       expect.arrayContaining([
+        'gpt-6.3-astra',
         'gpt-6.2-astra',
         'gpt-6.2-sol',
         'gpt-6.1-terra',
@@ -231,6 +250,7 @@ describe('model discovery', () => {
     expect(isProviderAllowed('openai', key)).toBe(true)
     expect(isProviderAllowed('deepseek', key)).toBe(false)
     expect(listModelIdsForKey(key)).toEqual([
+      'gpt-6.3-astra',
       'gpt-6.2-astra',
       'gpt-6.2-sol',
       'gpt-6.1-terra',
@@ -252,6 +272,7 @@ describe('model discovery', () => {
       allowedModels: ['gpt-*', 'deepseek-v4-pro']
     }
     expect(listModelIdsForKey(key)).toEqual([
+      'gpt-6.3-astra',
       'gpt-6.2-astra',
       'gpt-6.2-sol',
       'gpt-6.1-terra',
@@ -291,6 +312,7 @@ describe('model discovery', () => {
       modelMappings: { 'gpt-public': 'gpt-5.4' }
     }
     expect(listModelIdsForKey(key)).toEqual([
+      'gpt-6.3-astra',
       'gpt-6.2-astra',
       'gpt-6.2-sol',
       'gpt-6.1-terra',

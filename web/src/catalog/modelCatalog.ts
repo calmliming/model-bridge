@@ -26,6 +26,7 @@ export interface CategoryMeta {
 }
 
 export interface PlazaModel {
+  audioInput?: boolean
   video?: boolean
   imageRequestPrice?: number
   videoSecond480Price?: number
@@ -387,17 +388,30 @@ export const MODEL_CATALOG: PlazaModel[] = ([
 
   // --- OpenAI --------------------------------------------------------------
   {
-    id: 'gpt-6.2-astra',
-    name: 'GPT-6.2 Astra',
+    id: 'gpt-6.3-astra',
+    name: 'GPT-6.3 Astra',
     provider: 'openai',
     categories: ['chat', 'reasoning', 'code', 'multimodal'],
-    tags: ['最新旗舰', '深度推理', 'Agent'],
-    description: 'OpenAI 最新旗舰推理模型，面向高难度工程、科研与多步 Agent 任务；输入输出较上一代 Astra 降价 20%，支持 Ultrafast 极速档。',
+    tags: ['视觉', '音频输入', 'Fast'],
+    description: '适合复杂编程、设计评审和研究。可以结合录音、图片与文字回答问题，推理强度从 low 到 max。',
     context: '1.05M',
+    audioInput: true,
     inputPrice: 8,
     outputPrice: 40,
     cacheReadPrice: 0.4,
     badge: 'new'
+  },
+  {
+    id: 'gpt-6.2-astra',
+    name: 'GPT-6.2 Astra',
+    provider: 'openai',
+    categories: ['chat', 'reasoning', 'code', 'multimodal'],
+    tags: ['深度推理', 'Agent', 'Ultrafast'],
+    description: '面向高难度工程、科研与多步 Agent 任务，支持 Ultrafast 极速档。',
+    context: '1.05M',
+    inputPrice: 8,
+    outputPrice: 40,
+    cacheReadPrice: 0.4
   },
   {
     id: 'gpt-6.2-sol',

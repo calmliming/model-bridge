@@ -5,7 +5,8 @@ import { normalizeUpstreamError, type UpstreamErrorDetails } from '../../http/up
 import { emptyUsage, parseCacheWrite1hTokens, usageWithCachedInput, type EphemeralCacheCreation, type UsageData } from '../types'
 import { createFunctionCallTracker } from './toolCalls'
 import { withResponsesFrameType } from './responseFields'
-import { acceptsOpenAISamplingParams } from './models'
+import { acceptsOpenAISamplingParams, parseGpt63Astra } from './models'
+import { ProviderRequestError } from '../requestError'
 import type { PeekVerdict } from '../streamPeek'
 import { upgradeLegacyFunctionCalling } from '../legacyFunctions'
 import { applyCacheWriteDetails, reportedCacheWrites, type CacheWriteDetails, type CacheWriteUsage } from './usage'
@@ -138,7 +139,7 @@ function contentToText(content: unknown): string {
 function contentToResponsesParts(
   content: unknown,
   contentType: 'input_text' | 'output_text',
-  includeImages: boolean,
+  allowAudio: boolean,
 ): Array<Record<string, unknown>> {
   if (typeof content === 'string') return [{ type: contentType, text: content }]
   if (!Array.isArray(content)) return []
@@ -154,7 +155,17 @@ function contentToResponsesParts(
       continue
     }
 
-    if (!includeImages) continue
+    if (contentType !== 'input_text') continue
+
+    if (allowAudio && type === 'input_audio') {
+      const audio = part.input_audio as { data?: unknown; format?: unknown } | undefined
+      const mime = audio?.format === 'mp3' ? 'audio/mpeg' : audio?.format === 'wav' ? 'audio/wav' : null
+      if (!mime || typeof audio?.data !== 'string' || !audio.data.length) {
+        throw new ProviderRequestError('invalid_audio', 'Chat input_audio requires base64 data and format mp3 or wav.')
+      }
+      parts.push({ type: 'input_audio', audio_url: `data:${mime};base64,${audio.data}` })
+      continue
+    }
 
     if (type === 'image_url') {
       const image = part.image_url
@@ -235,6 +246,7 @@ function convertTool(tool: ChatTool): Record<string, unknown> | null {
 export function chatCompletionsToResponses(request: Record<string, unknown>): Record<string, unknown> {
   const body = upgradeLegacyFunctionCalling(request)
   const messages = Array.isArray(body.messages) ? (body.messages as ChatMessage[]) : []
+  const allowAudio = !!parseGpt63Astra(body.model)
   const instructions: string[] = []
   const input: Array<Record<string, unknown>> = []
 
@@ -276,7 +288,7 @@ export function chatCompletionsToResponses(request: Record<string, unknown>): Re
 
     const responseRole = role === 'assistant' ? 'assistant' : 'user'
     const contentType = responseRole === 'assistant' ? 'output_text' : 'input_text'
-    const contentParts = contentToResponsesParts(message.content, contentType, responseRole === 'user')
+    const contentParts = contentToResponsesParts(message.content, contentType, allowAudio)
     if (contentParts.length) {
       // Strict Responses upstreams require the explicit item type on role messages.
       input.push({

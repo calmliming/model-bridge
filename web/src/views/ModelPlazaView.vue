@@ -22,6 +22,16 @@ const search = ref('')
 const activeCategory = ref<string>('all')
 const activeProvider = ref<'all' | ProviderId>('all')
 const selected = ref<PlazaModel | null>(null)
+const exampleMode = ref<'chat' | 'responses' | 'audio'>('chat')
+const exampleOptions = computed(() => {
+  const model = selected.value
+  if (model?.provider !== 'openai' || model.image || model.video) return []
+  return [
+    { id: 'chat', label: 'Chat' },
+    { id: 'responses', label: 'Responses' },
+    ...(model.audioInput ? [{ id: 'audio' as const, label: '音频' }] : []),
+  ] as const
+})
 const copiedModelId = ref<string | null>(null)
 let copiedTimer: ReturnType<typeof setTimeout> | null = null
 const priceClock = ref(Date.now())
@@ -127,6 +137,21 @@ function mediaBillingLabel(model: PlazaModel): string {
 
 function callExample(model: PlazaModel): string {
   const base = window.location.origin
+  if (exampleMode.value !== 'chat') {
+    const audio = exampleMode.value === 'audio'
+    // Read the audio via stdin to avoid the shell's command-line size limit.
+    const input = audio ? [{ role: 'user', content: [
+      { type: 'input_text', text: '请总结这段录音的主要内容。' },
+      { type: 'input_audio', audio_url: "data:audio/mpeg;base64,$(base64 < clip.mp3 | tr -d '\\r\\n')" },
+    ] }] : '你好'
+    const body = JSON.stringify({ model: model.id, input, stream: true }, null, 2)
+    return [
+      `curl -N ${base}/v1/responses \\`,
+      '  -H "Authorization: Bearer mb-xxxxxxxx" \\',
+      '  -H "Content-Type: application/json" \\',
+      audio ? `  --data-binary @- <<JSON\n${body}\nJSON` : `  -d '${body}'`,
+    ].join('\n')
+  }
   if ((model.imageRequestPrice != null || model.video)) {
     const body = model.video ? { model: model.id, prompt: '电影镜头：橘猫走过雨后的花园，镜头缓慢推进', aspectRatio: 'landscape', resolution: '480p', duration: 5 }
       : { model: model.id, prompt: '一只在窗边看雨的橘猫', size: '1024x1024', response_format: 'url' }
@@ -189,6 +214,7 @@ async function copyModelId(id: string) {
 }
 
 function openDetail(model: PlazaModel) {
+  exampleMode.value = 'chat'
   selected.value = model
 }
 </script>
@@ -484,7 +510,20 @@ function openDetail(model: PlazaModel) {
             <span class="text-sm font-semibold text-gray-700 dark:text-dark-200">调用示例</span>
             <UiButton size="small" secondary @click="copy(callExample(selected))">复制</UiButton>
           </div>
-          <pre class="overflow-x-auto rounded-xl bg-gray-900 p-3.5 text-xs leading-relaxed text-gray-100 dark:bg-black/40"><code>{{ callExample(selected) }}</code></pre>
+          <div v-if="exampleOptions.length" class="mb-3 flex flex-wrap gap-1" role="group" aria-label="调用示例类型">
+            <button v-for="option in exampleOptions" :key="option.id" type="button"
+              :aria-pressed="exampleMode === option.id" @click="exampleMode = option.id"
+              class="rounded-lg px-3 py-1.5 text-xs font-medium transition-colors"
+              :class="exampleMode === option.id
+                ? 'bg-primary-50 text-primary-700 dark:bg-primary-500/15 dark:text-primary-300'
+                : 'text-gray-500 hover:bg-gray-100 dark:text-dark-300 dark:hover:bg-dark-700'">
+              {{ option.label }}
+            </button>
+          </div>
+          <p v-if="exampleMode === 'audio'" class="mb-2 text-xs leading-relaxed text-gray-500 dark:text-dark-300">
+            将 MP3 文件命名为 <code>clip.mp3</code>，替换示例中的 Key，在文件所在目录执行。音频将随请求上传并按输入用量计费。
+          </p>
+          <pre class="overflow-x-auto whitespace-pre-wrap rounded-xl bg-gray-900 p-3.5 text-xs leading-relaxed text-gray-100 [overflow-wrap:anywhere] dark:bg-black/40"><code>{{ callExample(selected) }}</code></pre>
         </div>
       </div>
       <template #footer>

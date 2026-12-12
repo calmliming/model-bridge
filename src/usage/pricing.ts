@@ -2,7 +2,7 @@ import type { UsageData } from '../providers/types'
 import { pool } from '../db/index'
 import { resolvePricingOverride } from './pricingOverrides'
 import { NATIVE_IMAGE_MODELS, isNativeImageModel } from '../providers/openai/imageModels'
-import { isGpt61SolModel, isGpt61TerraModel, isGpt62AstraModel, isGpt62SolModel } from '../providers/openai/models'
+import { GPT63_ASTRA, isGpt61SolModel, isGpt61TerraModel, isGpt62AstraModel, isGpt62SolModel, parseGpt63Astra } from '../providers/openai/models'
 import { CLAUDE_FABLE_52, CLAUDE_FABLE_MYTHOS_52 } from '../providers/claude/models'
 import { canonicalKimiK31Model, isKimiK31Model, KIMI_K31_PRO, KIMI_K31_PRO_HIGHSPEED } from '../providers/kimi/models'
 import {
@@ -275,6 +275,11 @@ const OPENAI_ASTRA: TierPrice = {
   cacheWrite12h: 25,
   cacheRead: 1
 }
+// https://developers.openai.com/api/docs/models/gpt-6.3-astra
+// Responses usage separates image inputs from the other input tokens.
+const OPENAI_GPT63_ASTRA: TierPrice = {
+  input: 8, imageInput: 8, output: 40, cacheWrite: 10, cacheWrite12h: 20, cacheRead: 0.4
+}
 // GPT-6.2 Astra & Sol (released 2026-11-17). Astra cuts input/output 20% to
 // 8 / 40 with 0.40 cache read; Sol keeps 2 / 10 / 0.10. Ultrafast is 3x
 // through 2027-02-28 and 6x from 2027-03-01 (Pacific time).
@@ -344,6 +349,7 @@ const OPENAI_IMAGE_MINI: TierPrice = {
 }
 
 function openaiPrice(model: string): TierPrice {
+  if (parseGpt63Astra(model)) return OPENAI_GPT63_ASTRA
   if (isGpt62AstraModel(model)) return OPENAI_GPT62_ASTRA
   if (isGpt62SolModel(model) || /^gpt-6[.-]2(?:$|-)/i.test(model.trim())) return OPENAI_GPT62_SOL
   if (/^gpt-6-astra(?:$|-)/i.test(model)) return OPENAI_ASTRA
@@ -790,7 +796,7 @@ function minimaxPrice(model: string): TierPrice {
 function sub2apiPrice(model: string, atMs: number): TierPrice {
   const m = model.toLowerCase()
   if (m.startsWith('claude-')) return claudePrice(model)
-  if (m.startsWith('gpt-') || m.startsWith('o1') || m.startsWith('o3')) return openaiPrice(model)
+  if (m.startsWith('gpt-') || m.startsWith('o1') || m.startsWith('o3') || parseGpt63Astra(m)) return openaiPrice(model)
   if (m.startsWith('gemini-')) return geminiPrice(model, atMs)
   if (m.startsWith('deepseek-')) return deepseekPrice(model, atMs)
   if (m.startsWith('mimo-')) return XIAOMI_TIERS[xiaomiTier(model)]
@@ -866,6 +872,7 @@ const SEED_ROWS: SeedRow[] = [
   { provider: 'claude', model: 'claude-fable-5-1', price: CLAUDE_FABLE_51 },
   { provider: 'claude', model: CLAUDE_FABLE_52, price: CLAUDE_FABLE_52_PRICE },
   // OpenAI — exact rows for the discoverable models + generic fallbacks.
+  { provider: 'openai', model: GPT63_ASTRA, price: OPENAI_GPT63_ASTRA },
   { provider: 'openai', model: 'gpt-6.2-astra', price: OPENAI_GPT62_ASTRA },
   { provider: 'openai', model: 'gpt-6.2-sol', price: OPENAI_GPT62_SOL },
   { provider: 'openai', model: 'gpt-6-astra', price: OPENAI_ASTRA },
@@ -995,6 +1002,7 @@ const SEED_ROWS: SeedRow[] = [
   { provider: 'qwen', model: 'qwen-max', price: QWEN_TIERS.legacyMax },
   { provider: 'qwen', model: 'qwen-plus', price: QWEN_TIERS.legacyPlus },
   { provider: 'minimax', model: MINIMAX_M4_MODEL, price: MINIMAX_M4_PRICE },
+  { provider: 'sub2api', model: GPT63_ASTRA, price: OPENAI_GPT63_ASTRA },
   { provider: 'sub2api', model: MINIMAX_M4_MODEL, price: MINIMAX_M4_PRICE },
   ...['MiniMax-M3', 'MiniMax-M2.7', 'MiniMax-M2.7-highspeed', 'MiniMax-M2.5', MINIMAX_IMAGE_MODEL, MINIMAX_IMAGE_HIGHSPEED_MODEL].map((model) => ({
     provider: 'minimax',
@@ -1152,8 +1160,10 @@ const priceCache = new Map<string, TierPrice>()
 let loaded = false
 
 function cacheKey(provider: string, model: string): string {
-  const isM4 = (provider === 'minimax' || provider === 'sub2api') && model.toLowerCase() === MINIMAX_M4_MODEL
-  return `${provider}:${isM4 ? MINIMAX_M4_MODEL : model}`
+  const lower = model.toLowerCase()
+  const canonical = ((provider === 'minimax' || provider === 'sub2api') && lower === MINIMAX_M4_MODEL)
+    || ((provider === 'openai' || provider === 'sub2api') && lower === GPT63_ASTRA)
+  return `${provider}:${canonical ? lower : model}`
 }
 
 function sameTokenPrice(a: TierPrice, b: TierPrice): boolean {
@@ -1277,7 +1287,7 @@ export async function reloadPricing(): Promise<void> {
  */
 export async function initPricing(): Promise<void> {
   for (const row of SEED_ROWS) {
-    const matchModel = row.model === MINIMAX_M4_MODEL ? 'lower(model) = $3' : 'model = $3'
+    const matchModel = row.model === MINIMAX_M4_MODEL || row.model === GPT63_ASTRA ? 'lower(model) = $3' : 'model = $3'
     await pool.query(
       `INSERT INTO model_pricing
          (id, provider, model, input_price, output_price, cache_write_price, cache_read_price,
@@ -1380,6 +1390,10 @@ export function resolvePrice(provider: string, model: string, atMs = Date.now())
   if ((provider === 'qwen' || provider === 'sub2api') && /^qwen4[.-]max(?:$|-)/i.test(normalizedModel)) {
     return priceCache.get(cacheKey(provider, 'qwen4-max')) ?? QWEN_TIERS.max4
   }
+  const astra = (provider === 'openai' || provider === 'sub2api') && parseGpt63Astra(normalizedModel)
+  if (astra) {
+    return priceCache.get(cacheKey(provider, astra.model)) ?? priceCache.get(cacheKey(provider, GPT63_ASTRA)) ?? OPENAI_GPT63_ASTRA
+  }
   if ((provider === 'openai' || provider === 'sub2api') && (isGpt62AstraModel(normalizedModel) || isGpt62SolModel(normalizedModel))) {
     const canonical = isGpt62AstraModel(normalizedModel) ? 'gpt-6.2-astra' : 'gpt-6.2-sol'
     return priceCache.get(cacheKey(provider, canonical)) ?? builtinPrice(provider, model, atMs)
@@ -1422,6 +1436,7 @@ export function resolvePrice(provider: string, model: string, atMs = Date.now())
   for (const [key, price] of priceCache) {
     const [p, dbModel] = key.split(':', 2)
     if (p !== provider) continue
+    if ((provider === 'openai' || provider === 'sub2api') && dbModel === GPT63_ASTRA) continue
     if ((provider === 'kimi' || provider === 'sub2api') && isKimiK31Model(dbModel)) continue
     if ((provider === 'minimax' || provider === 'sub2api') && (isMiniMaxImageModel(dbModel) || isMiniMaxM4(dbModel))) continue
     if (CLAUDE_PRICE_PROVIDERS.has(provider) && CLAUDE_FABLE_MYTHOS_52.test(dbModel)) continue
@@ -1444,12 +1459,13 @@ export function resolveUsagePrice(provider: string, model: string, usage: UsageD
   const effortPrices = override?.effortPrices as Record<string, TierPrice> | undefined
   const base = (usage.reasoningEffort && effortPrices?.[usage.reasoningEffort]) || resolvePrice(provider, model, atMs)
   if (!base) return null
-  // Native OpenAI accounts use subscription OAuth. The default Sol, Terra and
-  // GPT-6.2 long-context steps apply only on the aggregator/API-key route.
-  const gpt6 = (provider === 'openai' || provider === 'sub2api') && /^gpt-6(?:$|[.-])/i.test(model)
+  // Native OpenAI accounts use subscription OAuth. Newer GPT-6 models
+  // only incur the long-context surcharge on the aggregator/API-key route.
+  const gpt63 = (provider === 'openai' || provider === 'sub2api') && !!parseGpt63Astra(model)
+  const gpt6 = gpt63 || ((provider === 'openai' || provider === 'sub2api') && /^gpt-6(?:$|[.-])/i.test(model))
   const gpt62 = (provider === 'openai' || provider === 'sub2api') && (isGpt62AstraModel(model) || isGpt62SolModel(model) || /^gpt-6[.-]2(?:$|-)/i.test(model.trim()))
   const subscriptionLongContextExempt = provider === 'openai' && (
-    isGpt61SolModel(model) || isGpt61TerraModel(model) || isGpt62SolModel(model) || isGpt62AstraModel(model)
+    isGpt61SolModel(model) || isGpt61TerraModel(model) || isGpt62SolModel(model) || isGpt62AstraModel(model) || gpt63
   )
   const haiku55 = CLAUDE_PRICE_PROVIDERS.has(provider) && HAIKU_55_MODEL.test(model)
   const claude52 = CLAUDE_PRICE_PROVIDERS.has(provider) && CLAUDE_FABLE_MYTHOS_52.test(model)
@@ -1500,7 +1516,7 @@ export function resolveUsagePrice(provider: string, model: string, usage: UsageD
   // an explicit operator rule.
   const tierMultiplier =
     configuredMultiplier ??
-    (useGpt62AstraFlex ? 1 : ultrafastMultiplier ?? priorityMultiplier ?? (doublePrice ? 2 : gpt6 && tier === 'flex' ? 0.5 : 1))
+    (useGpt62AstraFlex ? 1 : ultrafastMultiplier ?? priorityMultiplier ?? (doublePrice ? 2 : gpt6 && !gpt63 && tier === 'flex' ? 0.5 : 1))
   const inputMultiplier = (long?.inputMultiplier ?? 1) * tierMultiplier
   const outputMultiplier = (long?.outputMultiplier ?? 1) * tierMultiplier
   return {

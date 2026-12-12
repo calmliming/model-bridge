@@ -31,6 +31,12 @@ describe('one-time seed corrections', () => {
     expect(seeded('glm-5.3-flashx')?.slice(3, 7)).toEqual([0.28, 0.98, 0, 0.0798])
     expect(seeded('kimi-k2.7-code-highspeed')?.slice(3, 7)).toEqual([1.82, 7.56, 0, 0.364])
     expect(seeded('gpt-6.2-astra')?.slice(3, 7)).toEqual([8, 40, 10, 0.4])
+    for (const provider of ['openai', 'sub2api']) {
+      const [sql, row] = calls.find(([statement, values]) => statement.includes('INSERT INTO model_pricing') &&
+        values?.[1] === provider && values?.[2] === 'gpt-6.3-astra') ?? []
+      expect(sql).toContain('lower(model) = $3')
+      expect(row?.slice(3, 8)).toEqual([8, 40, 10, 0.4, 8])
+    }
     expect(seeded('gpt-6.2-sol')?.slice(3, 7)).toEqual([2, 10, 2.5, 0.1])
     expect(seeded('qwen4-max')?.slice(3, 7)).toEqual([1.4, 4.2, 1.75, 0.07])
     for (const provider of ['minimax', 'sub2api']) {
@@ -58,6 +64,20 @@ function priceRow(model: string, input: number, output: number, cacheRead: numbe
 }
 
 describe('scheduled database price overrides', () => {
+  it.each(['openai', 'sub2api'])('respects GPT-6.3 Astra snapshot and custom rates before broader rows on %s', async provider => {
+    const broad = priceRow('gpt', 1.25, 10, 0.125, provider)
+    const model = 'gpt-6.3-astra'
+    mocks.query.mockResolvedValue({ rows: [broad, priceRow('gpt-6.2-astra', 7, 35, 0.2, provider)] })
+    await loadPricing()
+    expect(resolvePrice(provider, model)).toMatchObject({ input: 8, output: 40, cacheWrite12h: 20 })
+    mocks.query.mockResolvedValue({ rows: [broad, priceRow('GPT-6.3-ASTRA', 6, 30, 0.3, provider),
+      priceRow(model + '-2026-12-11', 5, 25, 0.25, provider)] })
+    await loadPricing()
+    expect(resolvePrice(provider, model + '-high')).toMatchObject({ input: 6, output: 30 })
+    expect(resolvePrice(provider, model + '-2026-12-11-max')).toMatchObject({ input: 5, output: 25 })
+    expect(resolvePrice(provider, model)).not.toHaveProperty('cacheWrite12h')
+  })
+
   it.each(['minimax', 'sub2api'])('resolves the M4 price before a broad row and honors exact overrides on %s', async provider => {
     const broad = priceRow('minimax', 0.3, 1.2, 0.03, provider)
     mocks.query.mockResolvedValue({ rows: [broad] })

@@ -1,4 +1,3 @@
-import { normalizeTerraRequest } from '../providers/openai/models'
 import { normalizeCodexPageContext } from '../providers/openai/pageContext'
 import { registerResponsesUtf8Validation } from '../http/utf8'
 import {
@@ -64,7 +63,8 @@ import {
   createClaudeChatCompletionsStreamTransform,
 } from '../providers/claude/chat'
 import { relayOpenaiChatCompletions, relayOpenaiResponses } from '../providers/openai/relay'
-import { isRetiredOpenAISubscriptionModel, validateOpenAISubscriptionModel } from '../providers/openai/models'
+import { isRetiredOpenAISubscriptionModel, normalizeOpenAITextRequest, validateOpenAISubscriptionModel } from '../providers/openai/models'
+import { CODEX_CLIENT_VERSION } from '../providers/openai/constants'
 import { createResponsesFieldNormalizer, publicResponsesPayload, withResponsesFrameType } from '../providers/openai/responseFields'
 import { buildLocalCodexManifest, codexClientVersion, fetchCodexManifest, lastGoodCodexManifest, projectCodexManifest } from '../providers/openai/codexCatalog'
 import { openAIAccountIdFromMetadata } from '../providers/openai/quota'
@@ -166,6 +166,7 @@ import {
   isProviderAllowed,
   listGeminiModels,
   listOpenAIStyleModels,
+  paginateGeminiModels,
 } from '../providers/modelDiscovery'
 import { isGoogleLocationUnsupported, googleErrorMessage } from '../providers/google/errors'
 import type { ProviderId } from '../providers/types'
@@ -2290,7 +2291,8 @@ async function sendOpenAIStyleModelList(
     return
   }
   // Codex's model_catalog_url asks for its own manifest format.
-  const clientVersion = codexClientVersion((request.query as Record<string, unknown> | undefined)?.client_version)
+  const query = request.query as Record<string, unknown> | undefined
+  const clientVersion = codexClientVersion(query?.client_version) ?? (query?.format === 'codex' ? CODEX_CLIENT_VERSION : null)
   const modelId = (request.params as { model?: string })?.model
   if (clientVersion && !modelId && (!provider || provider === 'openai')) {
     await sendCodexModelsManifest(request, reply, clientVersion)
@@ -2343,7 +2345,7 @@ async function sendCodexModelsManifest(request: FastifyRequest, reply: FastifyRe
     if (!allowed(model.id, target) || /^(?:gpt-image-|dall-e-)/i.test(target)) return []
     return [target === model.id ? model : { ...model, display_name: model.id }]
   })
-  void reply.header('cache-control', 'no-store').send(buildLocalCodexManifest(local))
+  void reply.header('cache-control', 'no-store').send(buildLocalCodexManifest(local, apiKey.modelMappings))
 }
 
 async function sendGeminiModelList(request: FastifyRequest, reply: FastifyReply): Promise<void> {
@@ -2353,7 +2355,13 @@ async function sendGeminiModelList(request: FastifyRequest, reply: FastifyReply)
     void reply.code(403).send({ error: `this API key may not use ${publicModelProvider(provider)}` })
     return
   }
-  void reply.send({ models: listGeminiModels(await modelDiscoveryKey(request, provider), provider) })
+  const models = listGeminiModels(await modelDiscoveryKey(request, provider), provider)
+  const page = paginateGeminiModels(models, request.query as Record<string, unknown>)
+  if (page.error) {
+    void reply.code(400).send({ error: { code: 400, status: 'INVALID_ARGUMENT', message: page.error } })
+    return
+  }
+  void reply.send(page)
 }
 
 async function sendGeminiModel(request: FastifyRequest, reply: FastifyReply): Promise<void> {
@@ -2460,7 +2468,7 @@ async function executeRelay(
   }
   const originalBody = bodyOverride ?? (request.body ?? {}) as Record<string, unknown>
   const route = provider.parseRoute(request, originalBody)
-  const body = route.action === 'responses' ? normalizeCodexPageContext(originalBody) : originalBody
+  let body = route.action === 'responses' ? normalizeCodexPageContext(originalBody) : originalBody
   if (!enforceGroupModel(route.model, request, reply)) return
   const mappedModel = mapRequestedModel(route.model, apiKey.modelMappings)
   // normalizeModel can reject a model outright (a provider whitelist, an
@@ -2510,6 +2518,20 @@ async function executeRelay(
     return
   }
 
+  // Check access on the requested/mapped IDs first. Scheduling, admission
+  // and usage must then agree on the same upstream snapshot and effort.
+  if ((provider.id === 'openai' || provider.id === 'sub2api') &&
+      (route.action === 'responses' || route.action === 'chat.completions')) {
+    try {
+      body = normalizeOpenAITextRequest(bodyWithMappedModel(body, parsed.model), provider.id, route.action)
+      if (typeof body.model === 'string') parsed.model = body.model
+    } catch (err) {
+      if (!(err instanceof ProviderRequestError)) throw err
+      await reply.code(err.statusCode).send({ error: { type: 'invalid_request_error', code: err.code, message: err.message } })
+      return
+    }
+  }
+
   // Per-key request-rate limit (requests / minute).
   if (apiKey.rateLimit != null && !(await checkRateLimit(apiKey.id, apiKey.rateLimit))) {
     await reply.code(429).send({ error: 'rate limit exceeded for this API key' })
@@ -2555,7 +2577,7 @@ async function executeRelay(
     try {
       const mapped = bodyWithMappedModel(body, parsed.model)
       const mappedBody = provider.relayToRelay ? mapped : sanitizeToolSchemas(mapped)
-      let preparedBody = provider.prepareBody
+      const preparedBody = provider.prepareBody
         ? provider.prepareBody(mappedBody, {
             apiKeyId: apiKey.id,
             userId: apiKey.userId,
@@ -2563,7 +2585,6 @@ async function executeRelay(
             model: parsed.model,
           })
         : mappedBody
-      if (provider.id === 'openai') preparedBody = normalizeTerraRequest(preparedBody as Record<string, unknown>)
       const controller = new AbortController()
       let drainTimer: ReturnType<typeof setTimeout> | undefined
       const onClose = () => {
@@ -4182,6 +4203,7 @@ function summarizeRequestInput(body: Record<string, unknown>): string | null {
 function sanitizeRequestValue(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(sanitizeRequestValue)
   if (!value || typeof value !== 'object') return value
+  if ((value as { type?: unknown }).type === 'input_audio') return { type: 'input_audio', data: '[redacted]' }
 
   const out: Record<string, unknown> = {}
   for (const [key, child] of Object.entries(value as Record<string, unknown>)) {

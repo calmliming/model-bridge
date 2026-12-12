@@ -91,9 +91,9 @@ describe('current provider model catalog', () => {
     expect(media.filter(model => model.image).every(model => model.provider === 'openai')).toBe(true)
     expect(model('gpt-image-2.6')).toMatchObject({ channel: 'modelbridge', context: '1K', imageRequestPrice: 0.0042, tags: expect.arrayContaining(['GIF']) })
     expect(model('minimax-h3').provider).toBe('minimax')
-    expect(MODEL_CATALOG.filter(model => model.provider === 'openai')).toHaveLength(19)
+    expect(MODEL_CATALOG.filter(model => model.provider === 'openai')).toHaveLength(20)
     expect(MODEL_CATALOG.filter(model => model.provider === 'minimax')).toHaveLength(7)
-    expect(MODEL_CATALOG).toHaveLength(78)
+    expect(MODEL_CATALOG).toHaveLength(79)
     const nativeImages = MODEL_CATALOG.filter(model => model.image && model.provider === 'openai' && !model.channel)
     expect(nativeImages.map(model => model.id)).toEqual(['gpt-image-2.6-flare', 'gpt-image-2.6-sunburst'])
     expect(nativeImages.every(model => model.imageRequestPrice == null && model.imageOutputPrice === 30 && model.imageCacheReadPrice === 2)).toBe(true)
@@ -127,8 +127,9 @@ describe('current provider model catalog', () => {
     expect(JSON.stringify({ models: MODEL_CATALOG, providers: PROVIDERS })).not.toMatch(/grsai|第三方供应商/i)
     expect(new Set(MODEL_CATALOG.map(model => model.id)).size).toBe(MODEL_CATALOG.length)
   })
-  it('exposes Astra and GPT-6.2 with verified base prices and image input capability', () => {
-    expect(model('gpt-6.2-astra')).toMatchObject({
+  it('shows audio input for GPT-6.3 Astra and keeps earlier Astra and Sol prices', () => {
+    expect(model('gpt-6.3-astra')).toMatchObject({
+      audioInput: true,
       context: '1.05M',
       inputPrice: 8,
       outputPrice: 40,
@@ -136,6 +137,11 @@ describe('current provider model catalog', () => {
       categories: expect.arrayContaining(['multimodal']),
       badge: 'new',
     })
+    expect(model('gpt-6.2-astra')).toMatchObject({
+      context: '1.05M', inputPrice: 8, outputPrice: 40, cacheReadPrice: 0.4,
+      categories: expect.arrayContaining(['multimodal']),
+    })
+    expect(model('gpt-6.2-astra').audioInput).toBeUndefined()
     expect(model('gpt-6.2-sol')).toMatchObject({
       context: '1.05M',
       inputPrice: 2,

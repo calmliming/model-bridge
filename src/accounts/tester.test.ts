@@ -203,7 +203,7 @@ describe('testAccountConnectivity (OpenAI probe model)', () => {
 
     const [catalogUrl, catalogInit] = upstream.fetchWithConnectTimeout.mock.calls[0]!
     expect(String(catalogUrl)).toContain('/backend-api/codex/models?client_version=')
-    expect(new URL(String(catalogUrl)).searchParams.get('client_version')).toBe('0.172.0')
+    expect(new URL(String(catalogUrl)).searchParams.get('client_version')).toBe('0.177.3')
     expect(catalogInit.headers).toMatchObject({ 'ChatGPT-Account-ID': 'chatgpt-1' })
     expect(probeModel()).toBe('gpt-6.2-sol')
     expect(result.message).toContain('gpt-6.2-sol')

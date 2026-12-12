@@ -112,6 +112,21 @@ describe.runIf(database)('durable usage settlement in PostgreSQL', () => {
     expect(await queue.pending()).toEqual([])
   })
 
+  it('settles Astra Fast text, images and cache writes at the seeded rates on a dated snapshot', async () => {
+    await initPricing()
+    const { record, state } = await fixture()
+    const model = 'gpt-6.3-astra-2026-12-11'
+    const usage = parseJsonUsage({ service_tier: 'priority', usage: { input_tokens: 10_000, output_tokens: 1_000,
+      input_tokens_details: { image_tokens: 1_000, cached_tokens: 2_000, cache_write_tokens: 3_000,
+        cache_write_tokens_details: { ttl_30m_tokens: 1_000, ttl_12h_tokens: 2_000 } } } })
+    expect(await recordStreamUsage({ ...record, model, reasoningEffort: 'max', priceSnapshot: undefined, usage })).toBe(true)
+    // $0.08 input including images + $0.0016 reads + $0.10 writes + $0.08 output, then 1.5x group rate.
+    expect(await state()).toMatchObject({ balance_micros: 4_607_600, quota_used: 0.3924, logs: 1, debits: 1 })
+    const { logs } = await dashboardRecentLogs(1, 10, { model })
+    expect(logs[0]).toMatchObject({ serviceTier: 'priority', reasoningEffort: 'max', imageInputCost: 0.016,
+      cacheCreatePrice: 20, cacheCreate12hPrice: 40, baseCost: 0.2616, cost: 0.3924 })
+  })
+
   it('settles mixed cache lifetimes on the Terra subscription route and keeps the historical breakdown', async () => {
     await initPricing()
     const { record, state } = await fixture()
