@@ -11,7 +11,7 @@ import {
   resolveAutopausePercent,
   type AccountQuotaSnapshot,
 } from './quota'
-import { clearAccountCooldown, penalizeAccount } from './scheduler'
+import { clearAccountCooldown, disableAccount, penalizeAccount } from './scheduler'
 import { decrypt } from '../crypto'
 import { getQuotaAutopausePercent } from '../db/settings'
 import {
@@ -93,7 +93,23 @@ async function persistQuota(id: string, snapshot: AccountQuotaSnapshot): Promise
 export async function queryOpenAIAccountQuota(id: string): Promise<OpenAIQuotaResult> {
   const { account, chatgptAccountId } = await loadOpenAIAccount(id)
   const accessToken = await ensureFreshToken(account)
-  const quota = await fetchOpenAIQuota(accessToken, chatgptAccountId)
+  let quota: AccountQuotaSnapshot
+  try {
+    quota = await fetchOpenAIQuota(accessToken, chatgptAccountId)
+  } catch (err) {
+    if (err instanceof OpenAIQuotaError && err.tokenRevoked) {
+      // Only disable if credentials have not been concurrently rotated/reauthorized.
+      const latest = await getAccount(id)
+      const latestToken = latest?.oauthAccessToken ? (() => { try { return decrypt(latest.oauthAccessToken) } catch { return null } })() : null
+      if (latest && latest.provider === 'openai' && latest.status === 'active' && latestToken === accessToken) {
+        await disableAccount(id)
+        await updateAccountMetadata(id, {
+          reauth: { required: true, reason: 'token_revoked', at: Date.now() },
+        })
+      }
+    }
+    throw err
+  }
   await persistQuota(id, quota)
   return { quota, resetCredits: quota.resetCredits ?? null }
 }

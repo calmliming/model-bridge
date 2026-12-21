@@ -16,6 +16,7 @@ const openaiProvider = vi.hoisted(() => ({
 
 const scheduler = vi.hoisted(() => ({
   clearAccountCooldown: vi.fn(),
+  disableAccount: vi.fn(),
   penalizeAccount: vi.fn(),
 }))
 
@@ -92,6 +93,7 @@ describe('queryOpenAIAccountQuota', () => {
     manager.updateAccountQuota.mockResolvedValue(undefined)
     openaiProvider.fetchOpenAIQuota.mockResolvedValue(quota)
     scheduler.clearAccountCooldown.mockResolvedValue(undefined)
+    scheduler.disableAccount.mockResolvedValue(undefined)
     scheduler.penalizeAccount.mockResolvedValue(undefined)
     settings.getQuotaAutopausePercent.mockResolvedValue(100)
   })
@@ -128,6 +130,52 @@ describe('queryOpenAIAccountQuota', () => {
     expect(manager.refreshAccountToken).toHaveBeenCalledWith('acct-1')
     expect(manager.ensureFreshToken).not.toHaveBeenCalled()
     expect(openaiProvider.fetchOpenAIQuota).not.toHaveBeenCalled()
+  })
+
+  it('disables the account and records reauth when quota probe reports token_revoked with unchanged token', async () => {
+    const account = {
+      ...openAIAccount({ openai: { chatgptAccountId: 'chatgpt-account-1' } }),
+      oauthAccessToken: encrypt('revoked-token'),
+    }
+    manager.getAccount.mockResolvedValue(account)
+    manager.ensureFreshToken.mockResolvedValue('revoked-token')
+    openaiProvider.fetchOpenAIQuota.mockRejectedValueOnce(
+      new OpenAIQuotaError('OpenAI 配额查询认证失败，请重新授权', 401, true),
+    )
+
+    await expect(queryOpenAIAccountQuota('acct-1')).rejects.toMatchObject({ statusCode: 401, tokenRevoked: true })
+    expect(scheduler.disableAccount).toHaveBeenCalledWith('acct-1')
+    expect(manager.updateAccountMetadata).toHaveBeenCalledWith(
+      'acct-1',
+      expect.objectContaining({ reauth: expect.objectContaining({ required: true, reason: 'token_revoked' }) }),
+    )
+  })
+
+  it('does not disable the account on token_revoked if credentials were concurrently rotated, nor on read-only probes', async () => {
+    const staleAccount = {
+      ...openAIAccount({ openai: { chatgptAccountId: 'chatgpt-account-1' } }),
+      oauthAccessToken: encrypt('stale-token'),
+    }
+    const rotatedAccount = {
+      ...openAIAccount({ openai: { chatgptAccountId: 'chatgpt-account-1' } }),
+      oauthAccessToken: encrypt('rotated-token'),
+    }
+    manager.getAccount.mockResolvedValueOnce(staleAccount).mockResolvedValueOnce(rotatedAccount)
+    manager.ensureFreshToken.mockResolvedValue('stale-token')
+    openaiProvider.fetchOpenAIQuota.mockRejectedValueOnce(
+      new OpenAIQuotaError('revoked', 401, true),
+    )
+
+    await expect(queryOpenAIAccountQuota('acct-1')).rejects.toMatchObject({ statusCode: 401, tokenRevoked: true })
+    expect(scheduler.disableAccount).not.toHaveBeenCalled()
+
+    // Read-only machine probe must never mutate account status.
+    manager.getAccount.mockResolvedValueOnce(staleAccount)
+    openaiProvider.fetchOpenAIQuota.mockRejectedValueOnce(
+      new OpenAIQuotaError('revoked', 401, true),
+    )
+    await expect(queryOpenAIAccountQuotaReadOnly('acct-1')).rejects.toMatchObject({ statusCode: 401, tokenRevoked: true })
+    expect(scheduler.disableAccount).not.toHaveBeenCalled()
   })
 })
 

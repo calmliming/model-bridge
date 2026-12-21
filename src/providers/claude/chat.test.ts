@@ -99,6 +99,33 @@ describe('chatCompletionsToClaudeMessages', () => {
     })
     expect(out.metadata).toEqual({ user_id: 'user_abc_session_123' })
   })
+
+  it('keeps mid-conversation system/developer messages in place as <system-reminder> user blocks', () => {
+    const out = chatCompletionsToClaudeMessages({
+      model: 'claude-sonnet-5',
+      messages: [
+        { role: 'system', content: 'Top system prompt' },
+        { role: 'user', content: 'Step 1' },
+        { role: 'assistant', content: 'Done step 1' },
+        { role: 'system', content: 'Runtime reminder: check lint' },
+        { role: 'developer', content: 'Second reminder' },
+        { role: 'user', content: 'Step 2' },
+      ],
+    })
+    expect(out.system).toBe('Top system prompt')
+    expect(out.messages).toEqual([
+      { role: 'user', content: [{ type: 'text', text: 'Step 1' }] },
+      { role: 'assistant', content: [{ type: 'text', text: 'Done step 1' }] },
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: '<system-reminder>\nRuntime reminder: check lint\n</system-reminder>' },
+          { type: 'text', text: '<system-reminder>\nSecond reminder\n</system-reminder>' },
+          { type: 'text', text: 'Step 2' },
+        ],
+      },
+    ])
+  })
 })
 
 describe('mapStopReason', () => {

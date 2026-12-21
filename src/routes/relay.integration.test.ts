@@ -1202,8 +1202,9 @@ describe('Claude Chat Completions response format', () => {
     try {
       const pending = request({ model: 'claude-sonnet-5', stream: true,
         messages: [{ role: 'user', content: 'Hi' }] }, '/api/claude/v1/chat/completions')
-      await vi.waitFor(() => expect(heartbeat).toBeDefined())
+      // message_start passes pre-output error peeking while producing no Chat Completions chunk yet.
       send({ type: 'message_start', message: { id: 'msg_ping', model: 'claude-sonnet-5', usage: { input_tokens: 10 } } })
+      await vi.waitFor(() => expect(heartbeat).toBeDefined())
       offset += 20_000
       // Upstream traffic right before the tick used to suppress the keepalive.
       send({ type: 'ping' })
@@ -1461,8 +1462,11 @@ describe('GPT-6.3 Astra relay', () => {
     expect(response.status).toBe(200)
     expect(mocks.pickAccount.mock.calls[0]![4]).toBe(snapshot)
     const sent = JSON.parse(mocks.fetch.mock.calls[0]![1].body)
-    expect(sent).toMatchObject({ model: snapshot, input, reasoning: { effort: 'max' }, service_tier: 'priority',
-      include: ['reasoning.encrypted_content'] })
+    const expectedInput = provider === 'openai'
+      ? [{ type: 'message', role: 'developer', content: [{ type: 'input_text', text: 'You are Codex, a helpful AI coding assistant.' }] }, ...input]
+      : input
+    expect(sent).toMatchObject({ model: snapshot, input: expectedInput, reasoning: { effort: 'max' }, service_tier: 'priority',
+      include: ['reasoning.encrypted_content'], ...(provider === 'openai' ? { instructions: '' } : {}) })
     for (const field of ['temperature', 'top_p', 'logprobs', 'top_logprobs']) expect(sent).not.toHaveProperty(field)
     expect(mocks.logs[0]![5]).toBe(snapshot)
     expect(mocks.logs[0]![6]).not.toContain('QUJD')
@@ -1474,8 +1478,11 @@ describe('GPT-6.3 Astra relay', () => {
       { type: 'text', text: 'Transcribe' }, { type: 'input_audio', input_audio: { data: 'YWJj', format } },
     ] }] }, '/v1/chat/completions')
     expect(response.status).toBe(200)
-    expect(JSON.parse(mocks.fetch.mock.calls[0]![1].body)).toMatchObject({ model: 'gpt-6.3-astra', reasoning: { effort: 'high' },
-      input: [{ role: 'user', content: [{ type: 'input_text', text: 'Transcribe' }, { type: 'input_audio', audio_url: `data:${mime};base64,YWJj` }] }] })
+    expect(JSON.parse(mocks.fetch.mock.calls[0]![1].body)).toMatchObject({ model: 'gpt-6.3-astra', reasoning: { effort: 'high' }, instructions: '',
+      input: [
+        { type: 'message', role: 'developer', content: [{ type: 'input_text', text: 'You are Codex, a helpful AI coding assistant.' }] },
+        { role: 'user', content: [{ type: 'input_text', text: 'Transcribe' }, { type: 'input_audio', audio_url: `data:${mime};base64,YWJj` }] },
+      ] })
     expect(mocks.logs[0]![6]).not.toContain('YWJj')
   }))
 
@@ -3481,5 +3488,179 @@ describe('Sub2API v0.2.22-v0.2.24 security and failover regressions', () => {
     expect(response.status).toBe(200)
     expect(mocks.logs).toHaveLength(1)
     expect(mocks.logs[0]?.[33]).toBe('xhigh')
+  }))
+})
+
+describe('Sub2API v0.2.30-v0.2.31 relay regressions', () => {
+  it('fails over to the next account when Anthropic emits a pre-first-byte SSE error after ping', () => withRelay(async request => {
+    mocks.accounts = [
+      { id: 'cl-1', concurrencyLimit: null, metadata: null },
+      { id: 'cl-2', concurrencyLimit: null, metadata: null },
+    ]
+    mocks.fetch
+      .mockResolvedValueOnce(new Response(
+        'event: ping\ndata: {"type":"ping"}\n\nevent: error\ndata: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}\n\n',
+        { status: 200, headers: { 'content-type': 'text/event-stream' } },
+      ))
+      .mockResolvedValueOnce(claudeResponse())
+
+    const response = await request({
+      model: 'claude-sonnet-5',
+      messages: [{ role: 'user', content: 'hi' }],
+      stream: true,
+    }, '/api/claude/v1/messages')
+    expect(response.status).toBe(200)
+    expect(response.body).toContain('Hello')
+    expect(response.body).not.toContain('overloaded_error')
+    expect(mocks.ensureFreshToken.mock.calls.map(([account]) => account.id)).toEqual(['cl-1', 'cl-2'])
+    expect(mocks.penalizeAccount).toHaveBeenCalledWith('cl-1', 'rate_limited', null)
+  }))
+
+  it('filters empty Responses SSE heartbeat frames from streaming passthrough output', () => withRelay(async request => {
+    const rawSse = [
+      'data:',
+      '',
+      'event: keepalive',
+      'data:   ',
+      '',
+      `data: ${JSON.stringify({ type: 'response.created', response: { id: 'resp_hb', model: 'gpt-5.4' } })}`,
+      '',
+      'data:',
+      '',
+      `data: ${JSON.stringify({ type: 'response.output_text.delta', delta: 'Clean text' })}`,
+      '',
+      `data: ${JSON.stringify({ type: 'response.completed', response: { id: 'resp_hb', model: 'gpt-5.4', status: 'completed', output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Clean text' }] }], usage: { input_tokens: 10, output_tokens: 4 } } })}`,
+      '',
+    ].join('\n')
+    mocks.fetch.mockResolvedValueOnce(new Response(rawSse, { headers: { 'content-type': 'text/event-stream' } }))
+
+    const response = await request({ model: 'gpt-5.4', input: 'hi', stream: true }, '/v1/responses')
+    expect(response.status).toBe(200)
+    expect(response.body).toContain('Clean text')
+    expect(response.body).not.toContain('event: keepalive')
+    expect(response.body).not.toMatch(/(?:^|\n)data:\s*(?:\n\n|$)/)
+  }))
+
+  it('returns HTTP 400 invalid_request_error without failover on deterministic OpenAI non-stream SSE client errors', () => withRelay(async request => {
+    mocks.accounts = [
+      { id: 'oa-1', concurrencyLimit: null, metadata: null },
+      { id: 'oa-2', concurrencyLimit: null, metadata: null },
+    ]
+    mocks.fetch.mockResolvedValueOnce(sse([{
+      type: 'response.failed',
+      response: {
+        error: {
+          code: 'invalid_image_format',
+          message: 'You uploaded an unsupported image. Please make sure your image is valid.',
+        },
+      },
+    }]))
+
+    const response = await request({
+      model: 'gpt-6.2-sol',
+      stream: false,
+      messages: [{ role: 'user', content: 'describe image' }],
+    }, '/v1/chat/completions')
+    expect(response.status).toBe(400)
+    expect(JSON.parse(response.body)).toMatchObject({
+      error: { type: 'invalid_request_error', code: 'invalid_image_format' },
+    })
+    expect(mocks.fetch).toHaveBeenCalledTimes(1)
+    expect(mocks.penalizeAccount).not.toHaveBeenCalled()
+    expect(mocks.penalizeAccountModel).not.toHaveBeenCalled()
+  }))
+
+  it('relays Gemini Interactions API through Sub2API and rejects Code Assist OAuth-only keys cleanly', () => withRelay(async request => {
+    mocks.balance = 100_000
+    mocks.key.allowedProviders = ['sub2api']
+    mocks.accounts[0]!.proxyUrl = 'https://gateway.example.com'
+    mocks.fetch.mockResolvedValueOnce(Response.json({
+      interaction: {
+        id: 'int_1',
+        usage: {
+          total_input_tokens: 120,
+          total_output_tokens: 300,
+          total_cached_tokens: 20,
+          total_thought_tokens: 10,
+          output_tokens_by_modality: [{ modality: 'IMAGE', tokens: 250 }],
+        },
+        outputs: [{ type: 'image', mime_type: 'image/png', data: 'IMG' }],
+      },
+    }))
+
+    const ok = await request({
+      model: 'gemini-nano-banana-3',
+      input: 'draw a banana',
+      previous_interaction_id: 'int_0',
+    }, '/api/sub2api/v1beta/interactions')
+    expect(ok.status).toBe(200)
+    expect(mocks.fetch.mock.calls[0]![0]).toBe('https://gateway.example.com/v1beta/interactions')
+    expect(mocks.logs).toHaveLength(1)
+    expect(mocks.logs[0]?.[9]).toBe(100) // inputTokens: 120 - 20 cached
+    expect(mocks.logs[0]?.[10]).toBe(60) // outputTokens: (300 - 250 image) + 10 thought
+
+    mocks.key.allowedProviders = ['gemini']
+    const unsupported = await request({ model: 'gemini-nano-banana-3', input: 'draw' }, '/v1beta/interactions')
+    expect(unsupported.status).toBe(400)
+    expect(JSON.parse(unsupported.body)).toMatchObject({
+      error: { code: 400, status: 'INVALID_ARGUMENT', message: expect.stringContaining('Interactions API') },
+    })
+  }))
+
+  it('derives missing prompt_cache_key from explicit session headers and strips claude-*-3p OAuth markers', () => withRelay(async request => {
+    mocks.balance = 100_000
+    const resp = await request(
+      { model: 'gpt-5.4', input: 'hello', stream: true },
+      '/v1/responses',
+      { 'x-session-id': 'hdr-sess-42' },
+    )
+    expect(resp.status).toBe(200)
+    const sentOpenaiBody = JSON.parse(mocks.fetch.mock.calls[0]![1].body)
+    const sentOpenaiHeaders = new Headers(mocks.fetch.mock.calls[0]![1].headers)
+    expect(sentOpenaiBody.prompt_cache_key).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+    expect(sentOpenaiHeaders.get('session_id')).toBe(sentOpenaiBody.prompt_cache_key)
+
+    mocks.fetch.mockResolvedValueOnce(claudeResponse())
+    const claude = await request({
+      model: 'claude-sonnet-5',
+      system: [
+        { type: 'text', text: `x-anthropic-billing-header: cc_version=${config.CLAUDE_CLI_VERSION}.a1b; cc_entrypoint=claude-desktop-3p; cch=3f09a;` },
+        { type: 'text', text: "You are Claude Code, Anthropic's official CLI for Claude." },
+      ],
+      messages: [{ role: 'user', content: 'hi' }],
+      stream: true,
+    }, '/api/claude/v1/messages', {
+      'user-agent': 'claude-cli/2.1.70 (external, claude-desktop-3p)',
+    })
+    expect(claude.status).toBe(200)
+    const sentClaudeHeaders = new Headers(mocks.fetch.mock.calls[1]![1].headers)
+    const sentClaudeBody = JSON.parse(mocks.fetch.mock.calls[1]![1].body)
+    expect(sentClaudeHeaders.get('user-agent')).toBe('claude-cli/2.1.70 (external, cli)')
+    expect(sentClaudeBody.system[0].text).toContain('cc_entrypoint=cli;')
+    expect(sentClaudeBody.system[0].text).not.toContain('claude-desktop-3p')
+  }))
+
+  it('rolls back a tentative sticky session binding when a committed stream fails with zero output', () => withRelay(async request => {
+    mocks.accounts = [
+      { id: 'oa-prior', concurrencyLimit: null, metadata: null },
+      { id: 'oa-bad', concurrencyLimit: null, metadata: null },
+    ]
+    const body = { model: 'gpt-5.4', input: 'sticky rollback test', stream: true }
+    const sessionKey = computeSessionKey('openai', 'key-1', { session_id: 'rb-sess' }, body)!
+    await bindStickyAccount(sessionKey, 'oa-prior', null)
+
+    // Pick oa-bad on this attempt (e.g. oa-prior was temporarily skipped), then fail with zero output after response.created.
+    mocks.pickAccount.mockImplementationOnce(async () => ({ id: 'oa-bad', concurrencyLimit: null, metadata: null }))
+    mocks.fetch.mockResolvedValueOnce(new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ type: 'response.created', response: { id: 'resp_0', model: 'gpt-5.4' } })}\n\n`))
+        controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ type: 'response.failed', response: { error: { code: 'cyber_policy', message: 'blocked' } } })}\n\n`))
+        controller.close()
+      },
+    }), { headers: { 'content-type': 'text/event-stream' } }))
+
+    const response = await request(body, '/v1/responses', { session_id: 'rb-sess' })
+    expect(response.status).toBe(200)
+    expect(await getStickyAccountId(sessionKey)).toBe('oa-prior')
   }))
 })

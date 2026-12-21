@@ -108,4 +108,10 @@ describe('normalizeDeepseekResponsesBody', () => {
       },
     ])
   })
+
+  it('clamps out-of-range temperature on Responses requests to [0, 1.99]', () => {
+    expect(normalizeDeepseekResponsesBody({ model: 'deepseek-v4-pro', input: 'hi', temperature: 2 }).temperature).toBe(1.99)
+    expect(normalizeDeepseekResponsesBody({ model: 'deepseek-v4-pro', input: 'hi', temperature: -1 }).temperature).toBe(0)
+    expect(normalizeDeepseekResponsesBody({ model: 'deepseek-v4-pro', input: 'hi', temperature: 0.7 }).temperature).toBe(0.7)
+  })
 })

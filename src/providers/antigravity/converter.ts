@@ -26,11 +26,17 @@ function media(block: Record<string, unknown>): Record<string, unknown> {
   return { inlineData: { mimeType: source.media_type, data: source.data } }
 }
 
-function systemText(value: unknown): string[] {
+const CLAUDE_BILLING_HEADER_LINE = /^x-anthropic-billing-header:\s*[^\r\n]*(?:\r?\n)?/
+
+function stripClaudeBillingHeaderLine(text: string): string {
+  return text.replace(CLAUDE_BILLING_HEADER_LINE, '')
+}
+
+function systemText(value: unknown, stripBillingHeader = false): string[] {
   return blocks(value).map(block => {
     if (block.type !== 'text' || typeof block.text !== 'string') throw new AntigravityRequestError('System instructions must be text')
-    return block.text
-  })
+    return stripBillingHeader ? stripClaudeBillingHeaderLine(block.text) : block.text
+  }).filter(text => text.trim().length > 0)
 }
 
 /** Translate Messages to Gemini without altering tool arguments or signed history. */
@@ -38,14 +44,15 @@ export function messagesToGemini(body: Record<string, unknown>, model: string): 
   if (!Array.isArray(body.messages)) throw new AntigravityRequestError('messages must be an array')
   const names = new Map<string, string>()
   const contents: Array<{ role: 'user' | 'model'; parts: Record<string, unknown>[] }> = []
-  const system = body.system == null ? [] : systemText(body.system)
+  const stripBillingHeader = model.trim().toLowerCase().startsWith('gemini-')
+  const system = body.system == null ? [] : systemText(body.system, stripBillingHeader)
   let seenModel = false
   let pendingNotices: Array<{ text: string }> = []
   for (let msgIdx = 0; msgIdx < body.messages.length; msgIdx++) {
     const raw = body.messages[msgIdx]
     const message = object(raw)
     if (message?.role === 'system') {
-      const texts = systemText(message.content).map(text => text.trim()).filter(Boolean)
+      const texts = systemText(message.content, stripBillingHeader).map(text => text.trim()).filter(Boolean)
       if (!seenModel) system.push(...texts)
       else {
         const notices = texts.map(text => ({ text: `<system-reminder>\n${text}\n</system-reminder>` }))

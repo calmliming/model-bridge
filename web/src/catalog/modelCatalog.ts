@@ -527,23 +527,50 @@ export const MODEL_CATALOG: PlazaModel[] = ([
   },
 
   ...[
+    { id: 'gemini-nano-banana-3', name: 'Gemini Nano Banana 3', inputPrice: 1.5, outputPrice: 7.5, imageOutputPrice: 30, context: '1K/2K/4K/8K', badge: 'new' as const },
     { id: 'gemini-3.1-flash-lite-image', name: 'Gemini 3.1 Flash Lite Image', inputPrice: 0.25, outputPrice: 1.5, imageOutputPrice: 30 },
     { id: 'gemini-3.1-flash-image-preview', name: 'Gemini 3.1 Flash Image', inputPrice: 0.5, outputPrice: 3, imageOutputPrice: 60 },
     { id: 'gemini-3-pro-image-preview', name: 'Gemini 3 Pro Image', inputPrice: 2, outputPrice: 12, imageOutputPrice: 120 },
-  ].map(model => ({ ...model, provider: 'gemini' as const, image: true, imageInputPrice: model.inputPrice, categories: ['multimodal'], tags: ['图片生成', '图片编辑'], description: '通过 Gemini 原生接口生成和编辑图片，图片与文本 Token 分别计费。', context: model.id.includes('lite-image') ? '1K' : '1K/2K/4K' })),
+  ].map(model => ({ ...model, provider: 'gemini' as const, image: true, imageInputPrice: model.inputPrice, categories: ['multimodal'], tags: ['图片生成', '图片编辑'], description: model.id === 'gemini-nano-banana-3' ? '支持最高 8K、SVG 与分层输出的 Gemini 原生生图模型，图片与文本 Token 分别计费。' : '通过 Gemini 原生接口生成和编辑图片，图片与文本 Token 分别计费。', context: model.context ?? (model.id.includes('lite-image') ? '1K' : '1K/2K/4K') })),
   // --- Google / Gemini -----------------------------------------------------
   {
     id: 'gemini-4-carbon',
     name: 'Gemini 4 Carbon',
     provider: 'gemini',
     categories: ['chat', 'reasoning', 'code', 'multimodal'],
-    tags: ['最新旗舰', '深度推理', '长程 Agent'],
-    description: 'Google 最新旗舰推理与 Agent 模型，面向长程软件工程、深度调试、科研与安全分析，支持 low / medium / high 思考强度和隐式缓存。当前为截至 2026-11-30 的优惠价；实际可用性取决于上游账号。',
+    tags: ['旗舰', '深度推理', '长程 Agent'],
+    description: 'Google 旗舰长程推理与 Agent 模型，面向软件工程、深度调试、科研与安全分析，支持 low / medium / high 思考强度和隐式缓存。',
     context: '1M',
     inputPrice: 2,
     outputPrice: 10,
     cacheReadPrice: 0.1,
     priceChange: { effectiveAt: Date.parse('2026-12-01T00:00:00Z'), price: { inputPrice: 4, outputPrice: 20, cacheReadPrice: 0.2 } },
+    badge: 'new'
+  },
+  {
+    id: 'gemini-4-neon',
+    name: 'Gemini 4 Neon',
+    provider: 'gemini',
+    categories: ['chat', 'reasoning', 'code', 'multimodal'],
+    tags: ['最新旗舰', '深度编码', 'xhigh 思考'],
+    description: 'Google 前沿工程与分析推理模型，定位介于 Helium 与 Carbon 之间，支持统一 1M 上下文、low / medium / high / xhigh 四档思考强度和 95% 隐式缓存折扣。',
+    context: '1M',
+    inputPrice: 3,
+    outputPrice: 15,
+    cacheReadPrice: 0.15,
+    badge: 'new'
+  },
+  {
+    id: 'gemini-helium',
+    name: 'Gemini Helium',
+    provider: 'gemini',
+    categories: ['chat', 'reasoning', 'code', 'multimodal', 'lightweight'],
+    tags: ['最新高速', '5 档思考', '高吞吐'],
+    description: 'Gemini 4 Hydrogen 的继任者，面向并行子 Agent、快速编码迭代与高吞吐日常任务；支持统一 1M 上下文、minimal 至 xhigh 五档思考强度与 95% 隐式缓存折扣。',
+    context: '1M',
+    inputPrice: 1.5,
+    outputPrice: 7.5,
+    cacheReadPrice: 0.075,
     badge: 'new'
   },
   {
@@ -552,26 +579,24 @@ export const MODEL_CATALOG: PlazaModel[] = ([
     provider: 'gemini',
     categories: ['chat', 'reasoning', 'code', 'multimodal'],
     tags: ['高速旗舰', '统一 1M', 'xhigh 思考'],
-    description: 'Google 统一上下文高速推理与全模态模型，面向高吞吐代码生成、交互式 Agent 与长上下文多模态理解，支持 low / medium / high / xhigh 四档思考强度和 95% 隐式缓存折扣。',
+    description: 'Google 统一上下文高速推理与全模态模型，支持 low / medium / high / xhigh 四档思考强度和 95% 隐式缓存折扣；新项目推荐优先使用 Gemini Helium。',
     context: '1M',
     inputPrice: 1.5,
     outputPrice: 7.5,
     cacheReadPrice: 0.075,
-    badge: 'new'
   },
   {
     id: 'gemini-4-argon',
     name: 'Gemini 4 Argon',
     provider: 'gemini',
     categories: ['chat', 'reasoning', 'code', 'multimodal'],
-    tags: ['旗舰', '复杂推理', 'Agent'],
-    description: '面向复杂编码、推理与多模态任务，支持 low / medium / high 思考强度和隐式缓存。当前为截至 2026-11-30 的优惠价；实际可用性取决于上游账号。',
+    tags: ['已自动路由至 Carbon', '复杂推理'],
+    description: '上一代 Gemini 4 旗舰，已于 2026-12-15 起在 Google 侧自动路由至 Gemini 4 Carbon 并按标准价计费；建议新接入直接选用 Carbon 或 Neon。',
     context: '1M',
     inputPrice: 2,
     outputPrice: 10,
     cacheReadPrice: 0.1,
     priceChange: { effectiveAt: Date.parse('2026-12-01T00:00:00Z'), price: { inputPrice: 4, outputPrice: 20, cacheReadPrice: 0.2 } },
-    badge: 'new'
   },
   {
     id: 'gemini-3.8-flash',
@@ -739,6 +764,19 @@ export const MODEL_CATALOG: PlazaModel[] = ([
 
   // --- 智谱 GLM ------------------------------------------------------------
   {
+    id: 'glm-5.4',
+    name: 'GLM-5.4',
+    provider: 'zhipu',
+    categories: ['chat', 'reasoning', 'code', 'multimodal'],
+    tags: ['最新旗舰', '原生多模态', 'Loop Transformer'],
+    description: '智谱首代 Loop Transformer 架构旗舰模型，原生支持文本、图片、视频与文件输入，具备 1M 上下文与深度推理档位控制，与 GLM-5.3 同档定价。',
+    context: '1M',
+    inputPrice: 1.12,
+    outputPrice: 3.92,
+    cacheReadPrice: 0.28,
+    badge: 'new'
+  },
+  {
     id: 'glm-5.3',
     name: 'GLM-5.3',
     provider: 'zhipu',
@@ -881,6 +919,45 @@ export const MODEL_CATALOG: PlazaModel[] = ([
     outputPrice: 0,
     imageInputPrice: 3,
     imageOutputPrice: 7.6,
+    badge: 'new'
+  },
+  {
+    id: 'MiniMax-M4',
+    name: 'MiniMax M4',
+    provider: 'minimax',
+    categories: ['chat', 'reasoning', 'code', 'multimodal'],
+    tags: ['最新旗舰', '1M 统一计价', '自适应思考'],
+    description: 'MiniMax 新一代 2.74T MoE 多模态旗舰，原生支持图像与视频理解、自适应思考与可调推理强度；1M 上下文全程统一单价，不收长上下文附加费。',
+    context: '1M',
+    inputPrice: 0.8,
+    outputPrice: 3.1,
+    cacheReadPrice: 0.05,
+    badge: 'new'
+  },
+  {
+    id: 'MiniMax-M4-Highspeed',
+    name: 'MiniMax M4 Highspeed',
+    provider: 'minimax',
+    categories: ['chat', 'reasoning', 'code', 'multimodal'],
+    tags: ['极速旗舰', '2–3× 吐字', '1M 上下文'],
+    description: 'MiniMax M4 的高速推理版，输出速度提升约 2–3 倍，适合低延迟交互式编程与长链路 Agent；按量计费为标准版 2 倍。',
+    context: '1M',
+    inputPrice: 1.6,
+    outputPrice: 6.2,
+    cacheReadPrice: 0.1,
+    badge: 'new'
+  },
+  {
+    id: 'MiniMax-M3.1-Flash',
+    name: 'MiniMax M3.1 Flash',
+    provider: 'minimax',
+    categories: ['chat', 'reasoning', 'code', 'multimodal', 'lightweight'],
+    tags: ['轻量高速', '低成本', '1M 上下文'],
+    description: '面向高频 Agent、结构化抽取与成本敏感场景的高吞吐多模态 Flash 模型，支持 1M 上下文与可调思考深度。',
+    context: '1M',
+    inputPrice: 0.15,
+    outputPrice: 0.6,
+    cacheReadPrice: 0.015,
     badge: 'new'
   },
   {

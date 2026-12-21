@@ -70,6 +70,8 @@ const NATIVE_MODELS: Record<Exclude<ProviderId, 'sub2api' | 'antigravity' | 'grs
   ],
   gemini: [
     'gemini-4-carbon',
+    'gemini-4-neon',
+    'gemini-helium',
     'gemini-4-hydrogen',
     'gemini-4-argon',
     'gemini-3.8-flash',
@@ -82,12 +84,13 @@ const NATIVE_MODELS: Record<Exclude<ProviderId, 'sub2api' | 'antigravity' | 'grs
     'gemini-3.1-pro-preview-customtools',
     'gemini-3.1-flash-lite-image',
     'gemini-3.1-flash-image-preview',
-    'gemini-3-pro-image-preview'
+    'gemini-3-pro-image-preview',
+    'gemini-nano-banana-3'
   ],
   deepseek: ['deepseek-flash', 'deepseek-v4-pro'],
   // MiMo V2.5 is retired (see isRetiredXiaomiModel); V2.6 replaces it.
   xiaomi: ['mimo-v2.6-pro', 'mimo-v2.6-flash', 'mimo-v2.6-pro-ultraspeed'],
-  zhipu: ['glm-5.3', 'glm-5.3-flash', 'glm-5.3-flashx', 'glm-5.2'],
+  zhipu: ['glm-5.4', 'glm-5.3', 'glm-5.3-flash', 'glm-5.3-flashx', 'glm-5.2'],
   qwen: ['qwen4-max', 'qwen3.8-max', 'qwen3.8-flash', 'qwen3.7-plus', 'qwen3.7-flash'],
   // Kimi Code exposes the K3 model under short aliases as well as the
   // provider-qualified name. Keep them discoverable so a Composite-style key
@@ -105,7 +108,16 @@ const NATIVE_MODELS: Record<Exclude<ProviderId, 'sub2api' | 'antigravity' | 'grs
     'k3-256k',
     'kimi-code/k3',
   ],
-  minimax: ['MiniMax-M3', 'MiniMax-M2.7', 'MiniMax-M2.7-highspeed', 'MiniMax-M2.5', ...MINIMAX_IMAGE_MODELS],
+  minimax: [
+    'MiniMax-M4',
+    'MiniMax-M4-Highspeed',
+    'MiniMax-M3.1-Flash',
+    'MiniMax-M3',
+    'MiniMax-M2.7',
+    'MiniMax-M2.7-highspeed',
+    'MiniMax-M2.5',
+    ...MINIMAX_IMAGE_MODELS,
+  ],
   grok: ['grok-4.7', 'grok-4.6', 'grok-4.5', 'grok-4.3', 'grok-build-0.1']
 }
 

@@ -5,7 +5,15 @@ vi.mock('../../config', () => ({ config: { ANTIGRAVITY_OAUTH_CLIENT_ID: 'antigra
   ANTIGRAVITY_USER_AGENT_VERSION: '2.9.1', ANTIGRAVITY_PROXY_URL: 'http://127.0.0.1:7890' } }))
 vi.mock('../../http/upstream', () => ({ fetchWithConnectTimeout: mocks.fetch }))
 vi.mock('undici', () => ({ ProxyAgent: class { constructor(url: string) { mocks.proxy(url) } close() { return mocks.close() } } }))
-import { buildAuthorizeUrl, generatePkce, exchangeCode, refreshToken, fetchAccountMetadata } from './oauth'
+import {
+  antigravityTierToPlanType,
+  buildAuthorizeUrl,
+  exchangeCode,
+  fetchAccountMetadata,
+  generatePkce,
+  isAntigravityPaidPlanType,
+  refreshToken,
+} from './oauth'
 import { closeAntigravityDispatcher, fetchAntigravity } from './client'
 
 beforeEach(async () => { await closeAntigravityDispatcher(); vi.clearAllMocks() })
@@ -46,5 +54,20 @@ describe('native Antigravity OAuth', () => {
     await expect(fetchAccountMetadata('token')).rejects.toThrow('google_location_unsupported')
     expect(mocks.fetch).toHaveBeenCalledOnce()
     expect(() => fetchAntigravity('https://untrusted.example/token', {})).toThrow('Unsupported')
+  })
+
+  it('recognizes g1-plus-tier as paid Plus alongside Pro, Ultra, and Free tiers', () => {
+    expect(antigravityTierToPlanType('g1-plus-tier')).toBe('Plus')
+    expect(antigravityTierToPlanType('g1-plus-2tb-tier')).toBe('Plus')
+    expect(antigravityTierToPlanType('g1-pro-tier')).toBe('Pro')
+    expect(antigravityTierToPlanType('g1-ultra-tier')).toBe('Ultra')
+    expect(antigravityTierToPlanType('free-tier')).toBe('Free')
+    expect(antigravityTierToPlanType('unknown-tier')).toBe('unknown-tier')
+    expect(antigravityTierToPlanType('')).toBeNull()
+    expect(isAntigravityPaidPlanType('Plus')).toBe(true)
+    expect(isAntigravityPaidPlanType('Pro')).toBe(true)
+    expect(isAntigravityPaidPlanType('Ultra')).toBe(true)
+    expect(isAntigravityPaidPlanType('Free')).toBe(false)
+    expect(isAntigravityPaidPlanType(null)).toBe(false)
   })
 })

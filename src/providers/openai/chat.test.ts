@@ -5,6 +5,7 @@ import {
   createChatCompletionStreamParser,
   createOpenaiChatCompletionsStreamTransform,
   inspectResponsesSseTerminalFailure,
+  isOpenAIStreamDeterministicClientError,
   parseChatCompletionUsage,
   responsesSseEmptyCompletionReason,
   responsesSseToChatCompletion,
@@ -72,7 +73,7 @@ describe('chatCompletionsToResponses', () => {
 
   it('keeps mid-conversation system turns in chronological order as developer items and forwards response_format', () => {
     const out = chatCompletionsToResponses({
-      model: 'gpt-6.2-sol',
+      model: 'gpt-6.1-sol',
       messages: [
         { role: 'system', content: 'Leading instruction' },
         { role: 'user', content: 'Step 1' },
@@ -98,6 +99,24 @@ describe('chatCompletionsToResponses', () => {
         strict: false,
       },
     })
+
+    // GPT-6.2/6.3 keep even leading system prompts in input as cacheable developer messages.
+    const gpt62 = chatCompletionsToResponses({
+      model: 'gpt-6.2-sol',
+      messages: [
+        { role: 'system', content: 'Leading instruction' },
+        { role: 'user', content: 'Step 1' },
+        { role: 'system', content: 'Mid-turn hook reminder' },
+        { role: 'user', content: 'Step 2' },
+      ],
+    })
+    expect(gpt62).not.toHaveProperty('instructions')
+    expect(gpt62.input).toEqual([
+      { type: 'message', role: 'developer', content: [{ type: 'input_text', text: 'Leading instruction' }] },
+      { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Step 1' }] },
+      { type: 'message', role: 'developer', content: [{ type: 'input_text', text: 'Mid-turn hook reminder' }] },
+      { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Step 2' }] },
+    ])
 
     const strictTrue = chatCompletionsToResponses({
       model: 'gpt-6.2-sol',
@@ -580,5 +599,33 @@ describe('OpenAI error envelopes', () => {
     const failed = events[2]!
     expect(failed.response.status).toBe('failed')
     expect(failed.response.error).toEqual({ code: 'rate_limit_exceeded', message: 'usage limit reached' })
+  })
+
+  it('maps deterministic OpenAI stream client errors to HTTP 400 invalid_request_error while keeping server/quota errors untouched', () => {
+    const deterministicCases = [
+      { code: 'invalid_image_format', message: 'You uploaded an unsupported image. Please make sure your image is valid.' },
+      { code: 'unknown_parameter', message: 'Unknown parameter: foo' },
+      { code: 'invalid_json_schema', message: 'Invalid schema for function lookup: required field missing' },
+      { code: 'server_error', message: 'Your input exceeds the context window of this model.' },
+    ]
+    for (const error of deterministicCases) {
+      expect(isOpenAIStreamDeterministicClientError(error)).toBe(true)
+      const sse = `data: ${JSON.stringify({ type: 'response.failed', response: { error } })}\n\n`
+      const converted = responsesSseToChatCompletion(sse, 'gpt-6.2-sol')
+      expect(converted.status).toBe('error')
+      expect(converted.httpStatus).toBe(400)
+      expect((converted.body.error as Record<string, unknown>).type).toBe('invalid_request_error')
+    }
+
+    const nonClientCases = [
+      { code: 'rate_limit_exceeded', message: 'Rate limit reached' },
+      { code: 'usage_limit_reached', message: 'Usage limit reached' },
+      { code: 'model_not_found', message: 'The model does not exist' },
+      { code: 'server_error', message: 'An error occurred while processing your request.' },
+      { code: 'server_is_overloaded', message: 'Servers are currently overloaded' },
+    ]
+    for (const error of nonClientCases) {
+      expect(isOpenAIStreamDeterministicClientError(error)).toBe(false)
+    }
   })
 })

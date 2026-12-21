@@ -17,9 +17,29 @@ export class OpenAIQuotaError extends Error {
   constructor(
     message: string,
     readonly statusCode = 400,
+    readonly tokenRevoked = false,
   ) {
     super(message)
     this.name = 'OpenAIQuotaError'
+  }
+}
+
+/**
+ * Classifies a 401 quota response body as a revoked/invalidated OAuth token.
+ * A generic 401 can mean the access token simply expired; only explicit
+ * revocation signals should mark an account disabled.
+ */
+export function isOpenAIQuotaTokenRevokedBody(text: string): boolean {
+  if (!text) return false
+  try {
+    const parsed = JSON.parse(text) as { error?: { code?: unknown; message?: unknown } }
+    const code = typeof parsed?.error?.code === 'string' ? parsed.error.code.trim().toLowerCase() : ''
+    if (code === 'token_revoked' || code === 'token_invalidated') return true
+    if (code) return false
+    const message = typeof parsed?.error?.message === 'string' ? parsed.error.message.trim().toLowerCase() : ''
+    return message.startsWith('encountered invalidated oauth token')
+  } catch {
+    return false
   }
 }
 
@@ -152,8 +172,10 @@ export async function fetchOpenAIQuota(
     headers: quotaHeaders(accessToken, chatgptAccountId),
   })
   if (!response.ok) {
+    const bodyText = response.status === 401 ? await response.text().catch(() => '') : ''
+    const tokenRevoked = response.status === 401 && isOpenAIQuotaTokenRevokedBody(bodyText)
     const detail = response.status === 401 || response.status === 403 ? '（请重新授权该账号）' : ''
-    throw new OpenAIQuotaError(`查询配额失败：上游返回 ${response.status}${detail}`, response.status)
+    throw new OpenAIQuotaError(`查询配额失败：上游返回 ${response.status}${detail}`, response.status, tokenRevoked)
   }
   const data = (await response.json().catch(() => null)) as OpenAIUsageResponse | null
   if (!data) throw new OpenAIQuotaError('查询配额失败：无法解析上游响应', 502)

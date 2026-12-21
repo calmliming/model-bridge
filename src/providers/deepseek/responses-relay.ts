@@ -1,4 +1,5 @@
 import { mapResponsesModel } from './converter'
+import { clampDeepseekTemperature } from './relay'
 import { withoutRelayReasoningItems } from '../chatResponsesStream'
 import { fetchWithConnectTimeout } from '../../http/upstream'
 
@@ -50,7 +51,7 @@ function normalizeResponsesInputImages(input: unknown): unknown {
 export function normalizeDeepseekResponsesBody(
   body: Record<string, unknown>,
 ): Record<string, unknown> {
-  const out: Record<string, unknown> = { ...body, model: mapResponsesModel(body.model), stream: body.stream === true }
+  const out: Record<string, unknown> = clampDeepseekTemperature({ ...body, model: mapResponsesModel(body.model), stream: body.stream === true })
   if (body.input !== undefined) out.input = normalizeResponsesInputImages(withoutRelayReasoningItems(body.input))
   return out
 }

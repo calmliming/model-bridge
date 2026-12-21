@@ -409,4 +409,62 @@ describe('scheduled database price overrides', () => {
     // A sibling we did not seed keeps resolving through the generic "opus" row.
     expect(resolvePrice('claude', 'claude-opus-4-8')).toMatchObject({ input: 5, output: 25 })
   })
+
+  it('prevents generic glm and gemini rows from masking glm-5.4 and gemini-nano-banana-3 while honoring exact overrides', async () => {
+    mocks.query.mockResolvedValue({
+      rows: [
+        priceRow('glm', 0.84, 3.36, 0.21, 'zhipu'),
+        priceRow('gemini', 2, 10, 0.2, 'gemini'),
+      ],
+    })
+    await loadPricing()
+    expect(resolvePrice('zhipu', 'glm-5.4')).toMatchObject({ input: 1.12, output: 3.92, cacheRead: 0.28 })
+    expect(resolvePrice('gemini', 'gemini-nano-banana-3')).toMatchObject({
+      input: 1.5,
+      output: 7.5,
+      imageInput: 1.5,
+      imageOutput: 30,
+    })
+
+    mocks.query.mockResolvedValue({
+      rows: [
+        priceRow('glm', 0.84, 3.36, 0.21, 'zhipu'),
+        priceRow('glm-5.4', 2.0, 6.0, 0.5, 'zhipu'),
+        priceRow('gemini-nano-banana-3', 3.0, 9.0, 0, 'gemini'),
+      ],
+    })
+    await loadPricing()
+    expect(resolvePrice('zhipu', 'glm-5.4')).toMatchObject({ input: 2.0, output: 6.0, cacheRead: 0.5 })
+    expect(resolvePrice('gemini', 'gemini-nano-banana-3')).toMatchObject({ input: 3.0, output: 9.0 })
+  })
+
+  it('isolates Gemini 4 Neon, Gemini Helium, MiniMax-M4-Highspeed, and MiniMax-M3.1-Flash from generic rows while honoring overrides', async () => {
+    mocks.query.mockResolvedValue({
+      rows: [
+        priceRow('gemini', 2, 10, 0.2, 'gemini'),
+        priceRow('pro', 2, 12, 0.2, 'gemini'),
+        priceRow('MiniMax-M3', 0.3, 1.2, 0.06, 'minimax'),
+        priceRow('minimax-m4', 0.8, 3.1, 0.05, 'minimax'),
+      ],
+    })
+    await loadPricing()
+    expect(resolvePrice('gemini', 'gemini-4-neon-xhigh')).toMatchObject({ input: 3, output: 15, cacheRead: 0.15 })
+    expect(resolvePrice('gemini', 'gemini-helium-minimal')).toMatchObject({ input: 1.5, output: 7.5, cacheRead: 0.075 })
+    expect(resolvePrice('minimax', 'MiniMax-M4-Highspeed')).toMatchObject({ input: 1.6, output: 6.2, cacheRead: 0.1 })
+    expect(resolvePrice('minimax', 'MiniMax-M3.1-Flash')).toMatchObject({ input: 0.15, output: 0.6, cacheRead: 0.015 })
+
+    mocks.query.mockResolvedValue({
+      rows: [
+        priceRow('gemini-4-neon', 3.5, 16, 0.2, 'gemini'),
+        priceRow('gemini-helium', 1.8, 8, 0.1, 'gemini'),
+        priceRow('minimax-m4-highspeed', 2.0, 7.0, 0.12, 'minimax'),
+        priceRow('minimax-m3.1-flash', 0.2, 0.8, 0.02, 'minimax'),
+      ],
+    })
+    await loadPricing()
+    expect(resolvePrice('gemini', 'gemini-4-neon-xhigh')).toMatchObject({ input: 3.5, output: 16, cacheRead: 0.2 })
+    expect(resolvePrice('gemini', 'gemini-helium-minimal')).toMatchObject({ input: 1.8, output: 8, cacheRead: 0.1 })
+    expect(resolvePrice('minimax', 'MiniMax-M4-Highspeed')).toMatchObject({ input: 2.0, output: 7.0, cacheRead: 0.12 })
+    expect(resolvePrice('minimax', 'MiniMax-M3.1-Flash')).toMatchObject({ input: 0.2, output: 0.8, cacheRead: 0.02 })
+  })
 })

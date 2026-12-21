@@ -375,4 +375,13 @@ describe('MiniMax H3-Image', () => {
     expect(partialJson.failure()).toBeNull()
     expect(partialJson.result()).toMatchObject({ imageCount: 1, imageOutputTokens: 1024 })
   })
+
+  it('canonicalizes MiniMax-M4, MiniMax-M4-Highspeed, and MiniMax-M3.1-Flash casing', () => {
+    expect(mapModel('minimax-m4')).toBe('MiniMax-M4')
+    expect(mapModel('MiniMax-M4')).toBe('MiniMax-M4')
+    expect(mapModel('minimax-m4-highspeed')).toBe('MiniMax-M4-Highspeed')
+    expect(mapModel('MiniMax-M4-Highspeed')).toBe('MiniMax-M4-Highspeed')
+    expect(mapModel('minimax-m3.1-flash')).toBe('MiniMax-M3.1-Flash')
+    expect(mapModel('MiniMax-M3.1-Flash')).toBe('MiniMax-M3.1-Flash')
+  })
 })

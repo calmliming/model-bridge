@@ -70,6 +70,11 @@ export function createChatResponsesStreamTransform(defaultModel: string): Stream
       emit(out, 'response.reasoning_summary_text.done', { ...fields, text })
       emit(out, 'response.reasoning_summary_part.done', { ...fields, part: { type: 'summary_text', text } })
       item.encrypted_content = `${RELAY_REASONING_PREFIX}${Buffer.from(text, 'utf8').toString('base64')}`
+    } else if (item.content?.[0]?.type === 'refusal') {
+      const refusal = item.content[0].refusal
+      const fields = { output_index: entry.index, item_id: item.id, content_index: 0 }
+      emit(out, 'response.refusal.done', { ...fields, refusal })
+      emit(out, 'response.content_part.done', { ...fields, part: { type: 'refusal', refusal } })
     } else {
       const text = item.content[0].text
       const fields = { output_index: entry.index, item_id: item.id, content_index: 0 }
@@ -97,13 +102,18 @@ export function createChatResponsesStreamTransform(defaultModel: string): Stream
     return next
   }
   const closeActive = (out: Row[]) => { if (active) close(out, active); active = null }
-  const appendText = (out: Row[], kind: 'reasoning' | 'message', text: string) => {
+  const activeKind = (entry: OutputItem | null): 'reasoning' | 'message' | 'refusal' | null => {
+    if (!entry || entry.closed) return null
+    if (entry.item.type === 'reasoning') return 'reasoning'
+    return entry.item.content?.[0]?.type === 'refusal' ? 'refusal' : 'message'
+  }
+  const appendText = (out: Row[], kind: 'reasoning' | 'message' | 'refusal', text: string) => {
     // Tool arguments may interleave with text; keep those items open until finish_reason.
-    if (!active || active.item.type !== kind || active.closed) {
+    if (activeKind(active) !== kind) {
       closeActive(out)
       const item: Row = kind === 'reasoning'
-        ? { id: id('rs'), type: kind, summary: [] }
-        : { id: id('msg'), type: kind, role: 'assistant', status: 'in_progress', content: [] }
+        ? { id: id('rs'), type: 'reasoning', summary: [] }
+        : { id: id('msg'), type: 'message', role: 'assistant', status: 'in_progress', content: [] }
       active = { item, index: outputs.length, closed: false, added: false, sentArgs: 0 }
       outputs.push(active)
       add(out, active)
@@ -111,16 +121,23 @@ export function createChatResponsesStreamTransform(defaultModel: string): Stream
         item.summary = [{ type: 'summary_text', text: '' }]
         emit(out, 'response.reasoning_summary_part.added', { output_index: active.index, item_id: item.id,
           summary_index: 0, part: { type: 'summary_text', text: '' } })
+      } else if (kind === 'refusal') {
+        item.content = [{ type: 'refusal', refusal: '' }]
+        emit(out, 'response.content_part.added', { output_index: active.index, item_id: item.id,
+          content_index: 0, part: { type: 'refusal', refusal: '' } })
       } else {
         item.content = [{ type: 'output_text', text: '', annotations: [] }]
         emit(out, 'response.content_part.added', { output_index: active.index, item_id: item.id,
           content_index: 0, part: { type: 'output_text', text: '', annotations: [] } })
       }
     }
-    const entry = active
+    const entry = active!
     if (kind === 'reasoning') {
       entry.item.summary[0].text += text
       emit(out, 'response.reasoning_summary_text.delta', { output_index: entry.index, item_id: entry.item.id, summary_index: 0, delta: text })
+    } else if (kind === 'refusal') {
+      entry.item.content[0].refusal += text
+      emit(out, 'response.refusal.delta', { output_index: entry.index, item_id: entry.item.id, content_index: 0, delta: text })
     } else {
       entry.item.content[0].text += text
       emit(out, 'response.output_text.delta', { output_index: entry.index, item_id: entry.item.id, content_index: 0, delta: text })
@@ -146,9 +163,10 @@ export function createChatResponsesStreamTransform(defaultModel: string): Stream
       const choice = row(ev.choices?.[0])
       const delta = row(choice?.delta)
       if (delta) {
-        if (delta.reasoning_content || delta.content || delta.tool_calls?.length) finishReason = null
+        if (delta.reasoning_content || delta.content || delta.refusal || delta.tool_calls?.length) finishReason = null
         if (typeof delta.reasoning_content === 'string' && delta.reasoning_content) appendText(out, 'reasoning', delta.reasoning_content)
         if (typeof delta.content === 'string' && delta.content) appendText(out, 'message', delta.content)
+        if (typeof delta.refusal === 'string' && delta.refusal) appendText(out, 'refusal', delta.refusal)
         if (Array.isArray(delta.tool_calls) && delta.tool_calls.length) {
           closeActive(out)
           for (const tc of delta.tool_calls) {

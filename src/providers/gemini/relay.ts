@@ -237,13 +237,17 @@ export function sanitizeGeminiBody(
   // thinking enabled 400s — that path synthesizes a numeric thinkingBudget
   // (antigravity/converter.ts) that only this strip removes.
   const normalizedModel = model.toLowerCase().replace(/^models\//, '')
-  const gemini4 = /^gemini-4-(?:argon|carbon|hydrogen)(?:$|-)/.test(normalizedModel)
+  const gemini4 = /^gemini-(?:4-(?:argon|carbon|hydrogen|neon|helium)|neon|helium)(?:$|-)/.test(normalizedModel)
   if (gemini4 && (body.cachedContent != null || body.cached_content != null)) {
     const label = normalizedModel.startsWith('gemini-4-carbon')
       ? 'Gemini 4 Carbon'
       : normalizedModel.startsWith('gemini-4-hydrogen')
         ? 'Gemini 4 Hydrogen'
-        : 'Gemini 4 Argon'
+        : /^gemini-(?:4-)?neon(?:$|-)/.test(normalizedModel)
+          ? 'Gemini 4 Neon'
+          : /^gemini-(?:4-)?helium(?:$|-)/.test(normalizedModel)
+            ? 'Gemini Helium'
+            : 'Gemini 4 Argon'
     throw new ProviderRequestError('unsupported_explicit_cache', `${label} supports implicit caching only; remove cachedContent and supply the original content.`)
   }
   if (!gemini4 && !/^gemini-3\.[78]-flash/.test(normalizedModel)) return cleaned

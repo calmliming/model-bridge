@@ -80,6 +80,7 @@ interface Account {
   createdAt: number
   // ChatGPT subscription plan claim (OpenAI OAuth accounts only).
   planType?: string | null
+  googlePlanType?: string | null
   quota: AccountQuotaSnapshot | null
   balance: AccountBalanceSnapshot | null
   // null = inherit global; 0 = auto-pause disabled; 1-100 = own threshold
@@ -541,11 +542,20 @@ function quotaWindowClass(window: AccountQuotaWindow) {
 
 function renderAccount(row: Account) {
   const plan = openAIPlanLabel(row.planType)
-  if (!plan) return h('div', { class: 'account-name' }, row.name)
-  return h('div', { class: 'account-name-line' }, [
-    h('div', { class: 'account-name' }, row.name),
-    h(UiTag, { size: 'small', bordered: false, title: `ChatGPT 套餐：${row.planType}` }, { default: () => plan }),
-  ])
+  if (plan) {
+    return h('div', { class: 'account-name-line' }, [
+      h('div', { class: 'account-name' }, row.name),
+      h(UiTag, { size: 'small', bordered: false, title: `ChatGPT 套餐：${row.planType}` }, { default: () => plan }),
+    ])
+  }
+  const googlePlan = row.googlePlanType?.trim()
+  if (googlePlan) {
+    return h('div', { class: 'account-name-line' }, [
+      h('div', { class: 'account-name' }, row.name),
+      h(UiTag, { size: 'small', bordered: false, title: `Google 套餐：${googlePlan}` }, { default: () => googlePlan }),
+    ])
+  }
+  return h('div', { class: 'account-name' }, row.name)
 }
 
 function renderReauthBadge(row: Account) {

@@ -1031,3 +1031,61 @@ it('charges GPT-6 Astra and GPT-6.1 Sol Ultra Fast at 6x', () => {
     expect(astraUltra.output).toBeCloseTo(astraStd.output * 6, 8)
   }
 })
+
+describe('Sub2API v0.2.30-v0.2.31 model pricing', () => {
+  it.each(['gemini', 'antigravity', 'sub2api'])('prices gemini-nano-banana-3 on %s with or without models/ prefix', provider => {
+    for (const model of ['gemini-nano-banana-3', 'models/gemini-nano-banana-3']) {
+      expect(resolvePrice(provider, model)).toMatchObject({
+        input: 1.5,
+        output: 7.5,
+        cacheWrite: 0,
+        cacheRead: 0,
+        imageInput: 1.5,
+        imageOutput: 30,
+      })
+    }
+    const cost = calculateUsageCostForTest(provider, 'gemini-nano-banana-3', {
+      ...emptyUsage(),
+      inputTokens: 1_000_000,
+      outputTokens: 100_000,
+      imageInputTokens: 500_000,
+      imageOutputTokens: 200_000,
+    })
+    // 1.0 * 1.5 + 0.1 * 7.5 + 0.5 * 1.5 + 0.2 * 30 = 1.5 + 0.75 + 0.75 + 6.0 = 9.0
+    expect(cost).toBeCloseTo(9.0, 8)
+  })
+
+  it.each(['zhipu', 'sub2api'])('prices glm-5.4 at the same flagship tier as glm-5.3 on %s', provider => {
+    expect(resolvePrice(provider, 'glm-5.4')).toEqual(resolvePrice(provider, 'glm-5.3'))
+    expect(resolvePrice(provider, 'glm-5.4')).toMatchObject({
+      input: 1.12,
+      output: 3.92,
+      cacheRead: 0.28,
+    })
+  })
+
+  it.each(['gemini', 'antigravity', 'sub2api'])('prices Gemini 4 Neon and Gemini Helium with standard and 1.8x priority rates on %s', provider => {
+    const priority = { ...emptyUsage(), serviceTier: 'priority' }
+    for (const model of ['gemini-4-neon', 'gemini-4-neon-xhigh', 'models/gemini-4-neon', 'gemini-neon']) {
+      expect(resolvePrice(provider, model)).toMatchObject({ input: 3, output: 15, cacheWrite: 0, cacheRead: 0.15 })
+      const prio = resolveUsagePrice(provider, model, priority)!
+      expect(prio.input).toBeCloseTo(5.4, 8)
+      expect(prio.output).toBeCloseTo(27, 8)
+      expect(prio.cacheRead).toBeCloseTo(0.27, 8)
+    }
+    for (const model of ['gemini-helium', 'gemini-helium-minimal', 'gemini-helium-xhigh', 'models/gemini-helium', 'gemini-4-helium']) {
+      expect(resolvePrice(provider, model)).toMatchObject({ input: 1.5, output: 7.5, cacheWrite: 0, cacheRead: 0.075 })
+      const prio = resolveUsagePrice(provider, model, priority)!
+      expect(prio.input).toBeCloseTo(2.7, 8)
+      expect(prio.output).toBeCloseTo(13.5, 8)
+      expect(prio.cacheRead).toBeCloseTo(0.135, 8)
+    }
+  })
+
+  it.each(['minimax', 'sub2api'])('prices MiniMax-M4, MiniMax-M4-Highspeed, and MiniMax-M3.1-Flash flat across 1M context on %s', provider => {
+    const longContext = { ...emptyUsage(), inputTokens: 600_000, outputTokens: 1000 }
+    expect(resolveUsagePrice(provider, 'MiniMax-M4', longContext)).toMatchObject({ input: 0.8, output: 3.1, cacheRead: 0.05, cacheWrite: 0 })
+    expect(resolveUsagePrice(provider, 'MiniMax-M4-Highspeed', longContext)).toMatchObject({ input: 1.6, output: 6.2, cacheRead: 0.1, cacheWrite: 0 })
+    expect(resolveUsagePrice(provider, 'MiniMax-M3.1-Flash', longContext)).toMatchObject({ input: 0.15, output: 0.6, cacheRead: 0.015, cacheWrite: 0 })
+  })
+})

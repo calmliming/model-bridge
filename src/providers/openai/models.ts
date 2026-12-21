@@ -68,7 +68,17 @@ export function isGpt62AstraModel(model: unknown): boolean {
 
 /** GPT-6.2 family (Astra / Sol / bare) in dotted or dashed spelling. */
 export function isGpt62Model(model: unknown): boolean {
-  return typeof model === 'string' && /^gpt-6[.-]2(?:-(?:astra|sol))?(?:$|-)/i.test(model.trim())
+  return typeof model === 'string' && /^(?:openai\/)?gpt-6[.-]2(?:-(?:astra|sol))?(?:$|-)/i.test(model.trim())
+}
+
+/** GPT-6.3 family (Astra / bare) in dotted or dashed spelling. */
+export function isGpt63Model(model: unknown): boolean {
+  return !!parseGpt63Astra(model) || (typeof model === 'string' && /^(?:openai\/)?gpt-6[.-]3(?:$|-)/i.test(model.trim()))
+}
+
+/** GPT-6.2/6.3 bill top-level instructions uncached; reusable defaults belong in an input developer prefix. */
+export function usesCacheableCodexDeveloperPrefix(model: unknown): boolean {
+  return isGpt62Model(model) || isGpt63Model(model)
 }
 
 /**

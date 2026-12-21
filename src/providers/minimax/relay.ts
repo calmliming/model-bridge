@@ -15,6 +15,10 @@ export function mapMiniMaxModel(model: unknown): string {
   if (typeof model !== 'string' || !model.trim()) return 'MiniMax-M3'
   const value = model.trim()
   if (isMiniMaxImageModel(value)) return canonicalMiniMaxImageModel(value)
+  const lower = value.toLowerCase()
+  if (lower === 'minimax-m4') return 'MiniMax-M4'
+  if (lower === 'minimax-m4-highspeed') return 'MiniMax-M4-Highspeed'
+  if (lower === 'minimax-m3.1-flash') return 'MiniMax-M3.1-Flash'
   return /^minimax-/i.test(value) ? value.replace(/^minimax-m/i, 'MiniMax-M') : 'MiniMax-M3'
 }
 

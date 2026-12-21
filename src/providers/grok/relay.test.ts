@@ -187,6 +187,21 @@ describe('normalizeGrokResponsesBody', () => {
       { type: 'message', role: 'user', content: 'continue' },
     ])
   })
+
+  it('normalizes reasoning items by ensuring summary array, dropping content:null, and stripping hollow shells', () => {
+    const out = sanitizeGrokResponsesInput([
+      { type: 'reasoning', id: 'rs_hollow', content: null },
+      { type: 'reasoning', id: 'rs_empty_summary', summary: [] },
+      { type: 'reasoning', id: 'rs_encrypted', encrypted_content: 'gAAAA-grok', content: null },
+      { type: 'reasoning', id: 'rs_with_summary', summary: [{ type: 'summary_text', text: 'plan' }], content: null },
+      { type: 'message', role: 'user', content: 'continue' },
+    ])
+    expect(out).toEqual([
+      { type: 'reasoning', id: 'rs_encrypted', encrypted_content: 'gAAAA-grok', summary: [] },
+      { type: 'reasoning', id: 'rs_with_summary', summary: [{ type: 'summary_text', text: 'plan' }] },
+      { type: 'message', role: 'user', content: 'continue' },
+    ])
+  })
 })
 
 describe('normalizeGrokChatCompletionsBody', () => {

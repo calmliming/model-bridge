@@ -88,4 +88,117 @@ describe('Gemini usage parsing', () => {
     parser.feed({ usageMetadata: {} })
     expect(parser.result()).toMatchObject({ inputTokens: 0, cacheReadTokens: 200 })
   })
+
+  it('parses snake_case usage_metadata and accumulates partial frames without zeroing earlier counters', () => {
+    const parser = createStreamParser()
+    parser.feed({
+      usage_metadata: {
+        prompt_token_count: 150,
+        cached_content_token_count: 50,
+        prompt_tokens_details: [
+          { modality: 'TEXT', token_count: 110 },
+          { modality: 'image', token_count: 40 },
+        ],
+      },
+    })
+    parser.feed({
+      usage_metadata: {
+        candidates_token_count: 1200,
+        thoughts_token_count: 30,
+        candidates_tokens_details: [{ modality: 'IMAGE', token_count: 1120 }],
+      },
+    })
+    expect(parser.result()).toEqual({
+      inputTokens: 60, // 150 - 50 cached - 40 image input
+      outputTokens: 110, // (1200 - 1120 image output) + 30 thoughts
+      reasoningTokens: 30,
+      cacheCreateTokens: 0,
+      cacheReadTokens: 50,
+      imageInputTokens: 40,
+      imageOutputTokens: 1120,
+    })
+  })
+
+  it('deduplicates SVG + flattened raster previews per candidate and ignores thought parts', () => {
+    const paired = parseJsonUsage({
+      candidates: [
+        {
+          content: {
+            parts: [
+              { thought: true, inlineData: { mimeType: 'image/png', data: 'THOUGHT_DRAFT' } },
+              { inlineData: { mimeType: 'image/svg+xml', data: 'SVG_1' } },
+              { inlineData: { mimeType: 'image/png', data: 'PREVIEW_1' } },
+            ],
+          },
+        },
+      ],
+      usageMetadata: { promptTokenCount: 50, candidatesTokenCount: 10 },
+    })
+    expect(paired.imageCount).toBe(1)
+
+    const multi = parseJsonUsage({
+      candidates: [
+        {
+          content: {
+            parts: [
+              { inlineData: { mimeType: 'image/svg+xml', data: 'SVG_A' } },
+              { inlineData: { mimeType: 'image/png', data: 'RASTER_1' } },
+              { inlineData: { mimeType: 'image/png', data: 'RASTER_2' } },
+            ],
+          },
+        },
+      ],
+    })
+    expect(multi.imageCount).toBe(2)
+
+    const pureSvg = parseJsonUsage({
+      candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/svg+xml', data: 'SVG_ONLY' } }] } }],
+    })
+    expect(pureSvg.imageCount).toBe(1)
+  })
+
+  it('parses Interactions API usage and counts image outputs from outputs or steps fallback', () => {
+    const interactions = parseJsonUsage({
+      interaction: {
+        id: 'int_1',
+        usage: {
+          total_input_tokens: 300,
+          total_output_tokens: 1500,
+          total_cached_tokens: 100,
+          total_thought_tokens: 50,
+          input_tokens_by_modality: [{ modality: 'IMAGE', tokens: 60 }],
+          output_tokens_by_modality: [{ modality: 'image', tokens: 1200 }],
+        },
+        outputs: [
+          { type: 'image', mime_type: 'image/png', data: 'IMG_FINAL' },
+          { type: 'image', mime_type: 'image/svg+xml', data: 'SVG_FINAL' },
+        ],
+        steps: [
+          { outputs: [{ type: 'image', mime_type: 'image/png', data: 'IMG_STEP' }] },
+        ],
+      },
+    })
+    expect(interactions).toEqual({
+      inputTokens: 140, // 300 - 100 cached - 60 image input
+      outputTokens: 350, // (1500 - 1200 image output) + 50 thought
+      reasoningTokens: 50,
+      cacheCreateTokens: 0,
+      cacheReadTokens: 100,
+      imageInputTokens: 60,
+      imageOutputTokens: 1200,
+      imageCount: 1, // top-level outputs takes precedence and deduplicates raster + svg pair
+    })
+
+    const stepsOnly = parseJsonUsage({
+      interaction: {
+        id: 'int_2',
+        steps: [
+          { type: 'thought', outputs: [{ type: 'image', mime_type: 'image/png', data: 'THOUGHT_IMG' }] },
+          { type: 'model', outputs: [{ type: 'image', mime_type: 'image/png', data: 'STEP_1' }] },
+          { type: 'model', content: [{ type: 'image', mime_type: 'image/svg+xml', data: 'STEP_2_SVG' }] },
+        ],
+      },
+    })
+    expect(stepsOnly.imageCount).toBe(2)
+  })
 })

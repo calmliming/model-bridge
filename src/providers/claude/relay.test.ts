@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
-import { normalizeClaudeMessagesBody } from './relay'
+import {
+  hasClaudeThirdPartyMarker,
+  normalizeClaudeMessagesBody,
+  sanitizeClaudeOAuthUserAgent,
+} from './relay'
 import { config } from '../../config'
 
 const IDENTITY = "You are Claude Code, Anthropic's official CLI for Claude."
@@ -346,5 +350,41 @@ describe('normalizeClaudeMessagesBody', () => {
     expect(body).not.toHaveProperty('top_p')
     expect(body).not.toHaveProperty('top_k')
     expect(body.tool_choice).toEqual({ type: 'any' })
+  })
+
+  it('detects Claude Code compaction prompts in trailing system messages after the last user turn', () => {
+    const body = normalizeClaudeMessagesBody({
+      model: 'claude-sonnet-5',
+      system: 'Be helpful.',
+      messages: [
+        { role: 'user', content: [{ type: 'text', text: 'long history', cache_control: { type: 'ephemeral', ttl: '1h' } }] },
+        { role: 'assistant', content: [{ type: 'text', text: 'working on it' }] },
+        { role: 'user', content: 'Please wrap up.' },
+        { role: 'system', content: 'CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\n\nSummarize our work.' },
+      ],
+    })
+    const system = body.system as Array<{ cache_control?: Record<string, unknown> }>
+    expect(system.at(-1)?.cache_control).toEqual({ type: 'ephemeral' })
+  })
+
+  it('strips claude-*-3p third-party markers from OAuth User-Agent and billing entrypoint headers', () => {
+    expect(hasClaudeThirdPartyMarker('claude-cli/2.1.70 (external, claude-desktop-3p)')).toBe(true)
+    expect(hasClaudeThirdPartyMarker('claude-cli/2.1.70 (external, cli)')).toBe(false)
+    expect(sanitizeClaudeOAuthUserAgent('claude-cli/2.1.70 (external, claude-desktop-3p)'))
+      .toBe('claude-cli/2.1.70 (external, cli)')
+    expect(sanitizeClaudeOAuthUserAgent('claude-cli/2.1.70 (external, cli)'))
+      .toBe('claude-cli/2.1.70 (external, cli)')
+
+    // Passthrough request with real billing block still gets cc_entrypoint=claude-*-3p rewritten.
+    const passthrough = normalizeClaudeMessagesBody({
+      model: 'claude-sonnet-5',
+      system: [
+        { type: 'text', text: `x-anthropic-billing-header: cc_version=${config.CLAUDE_CLI_VERSION}.a1b; cc_entrypoint=claude-desktop-3p; cch=3f09a;` },
+        { type: 'text', text: IDENTITY, cache_control: { type: 'ephemeral' } },
+      ],
+      messages: [{ role: 'user', content: 'hi' }],
+    })
+    expect((passthrough.system as Array<{ text: string }>)[0]!.text).toContain('cc_entrypoint=cli;')
+    expect((passthrough.system as Array<{ text: string }>)[0]!.text).not.toContain('claude-desktop-3p')
   })
 })

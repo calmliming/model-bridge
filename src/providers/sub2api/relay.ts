@@ -47,6 +47,20 @@ export function relaySub2ApiGemini(
   }, SUB2API_TIMEOUT_MS)
 }
 
+/** Gemini Interactions API (`POST /v1beta/interactions`) via a Sub2API upstream gateway. */
+export function relaySub2ApiGeminiInteractions(
+  apiKey: string,
+  baseUrl: string | null,
+  body: Record<string, unknown>,
+): Promise<Response> {
+  const streaming = body.stream === true
+  return fetchWithConnectTimeout(endpoint(baseUrl, '/v1beta/interactions'), {
+    method: 'POST',
+    headers: { ...jsonHeaders(apiKey, streaming ? 'text/event-stream' : 'application/json'), 'x-goog-api-key': apiKey },
+    body: JSON.stringify(body),
+  }, SUB2API_TIMEOUT_MS)
+}
+
 function endpoint(baseUrl: string | null, path: string): string {
   return `${normalizeSub2ApiBaseUrl(baseUrl)}${path}`
 }

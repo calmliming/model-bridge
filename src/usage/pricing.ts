@@ -420,8 +420,12 @@ const GEMINI_ARGON_STANDARD: TierPrice = { input: 4, output: 20, cacheWrite: 0, 
 const GEMINI_ARGON_STANDARD_AT = Date.parse('2026-12-01T00:00:00Z')
 const GEMINI_4_MODEL = /^gemini-4-(?:argon|carbon)(?:$|-)/i
 const GEMINI_4_CYBER_MODEL = /^gemini-4-(?:argon|carbon)-cyber-permissive(?:$|-)/i
+const GEMINI_NEON: TierPrice = { input: 3, output: 15, cacheWrite: 0, cacheRead: 0.15 }
+const NEON_MODEL = /^gemini-(?:4-)?neon(?:$|-)/i
 const GEMINI_HYDROGEN: TierPrice = { input: 1.5, output: 7.5, cacheWrite: 0, cacheRead: 0.075 }
 const HYDROGEN_MODEL = /^gemini-4-hydrogen(?:$|-)/i
+const GEMINI_HELIUM: TierPrice = { input: 1.5, output: 7.5, cacheWrite: 0, cacheRead: 0.075 }
+const HELIUM_MODEL = /^gemini-(?:4-)?helium(?:$|-)/i
 const GEMINI_35_FLASH: TierPrice = {
   input: 1.5,
   output: 9,
@@ -460,16 +464,24 @@ const GEMINI_STALE_FLASH: TierPrice = {
 }
 
 export function isGeminiImageModel(model: string): boolean {
-  return /^gemini-(?:2\.5-flash|3(?:\.1)?-(?:pro|flash(?:-lite)?))-image/i.test(model)
+  const normalized = model.trim().replace(/^models\//i, '')
+  return /^gemini-(?:2\.5-flash|3(?:\.1)?-(?:pro|flash(?:-lite)?))-image/i.test(normalized) ||
+    /^gemini-nano-banana-3(?:$|-)/i.test(normalized)
 }
 function geminiImagePrice(model: string): TierPrice {
-  const lite = /flash-lite-image/i.test(model), pro = /pro-image/i.test(model)
+  const normalized = model.trim().replace(/^models\//i, '')
+  if (/^gemini-nano-banana-3(?:$|-)/i.test(normalized)) {
+    return { input: 1.5, output: 7.5, cacheWrite: 0, cacheRead: 0, imageInput: 1.5, imageOutput: 30 }
+  }
+  const lite = /flash-lite-image/i.test(normalized), pro = /pro-image/i.test(normalized)
   const input = lite ? 0.25 : pro ? 2 : 0.5
   return { input, output: lite ? 1.5 : pro ? 12 : 3, cacheWrite: 0, cacheRead: 0, imageInput: input, imageOutput: lite ? 30 : pro ? 120 : 60 }
 }
 function geminiPrice(model: string, atMs: number): TierPrice {
   if (isGeminiImageModel(model)) return geminiImagePrice(model)
-  const m = model.toLowerCase()
+  const m = model.trim().toLowerCase().replace(/^models\//, '')
+  if (NEON_MODEL.test(m)) return GEMINI_NEON
+  if (HELIUM_MODEL.test(m)) return GEMINI_HELIUM
   if (HYDROGEN_MODEL.test(m)) return GEMINI_HYDROGEN
   if (GEMINI_4_MODEL.test(m)) {
     return GEMINI_4_CYBER_MODEL.test(m) || atMs >= GEMINI_ARGON_STANDARD_AT
@@ -618,6 +630,7 @@ const ZHIPU_TIERS: Record<'balanced' | 'legacy' | 'turbo' | 'flash53' | 'flashx5
 
 function zhipuTier(model: string): keyof typeof ZHIPU_TIERS {
   const m = model.toLowerCase()
+  if (m.includes('5.4')) return 'flagship'
   if (m.includes('5.3-flashx')) return 'flashx53'
   if (m.includes('5.3-flash')) return 'flash53'
   if (m.includes('5.3') || m.includes('5.2')) return 'flagship'
@@ -754,9 +767,30 @@ function grokPrice(model: string): TierPrice {
 // MiniMax public USD prices, verified against official paygo tables.
 const MINIMAX_M4_MODEL = 'minimax-m4'
 const MINIMAX_M4_PRICE: TierPrice = { input: 0.8, output: 3.1, cacheRead: 0.05, cacheWrite: 0 }
+const MINIMAX_M4_HIGHSPEED_MODEL = 'minimax-m4-highspeed'
+const MINIMAX_M4_HIGHSPEED_PRICE: TierPrice = { input: 1.6, output: 6.2, cacheRead: 0.1, cacheWrite: 0 }
+const MINIMAX_M31_FLASH_MODEL = 'minimax-m3.1-flash'
+const MINIMAX_M31_FLASH_PRICE: TierPrice = { input: 0.15, output: 0.6, cacheRead: 0.015, cacheWrite: 0 }
+const MINIMAX_CANONICAL_MODELS = new Set([MINIMAX_M4_MODEL, MINIMAX_M4_HIGHSPEED_MODEL, MINIMAX_M31_FLASH_MODEL])
+
+function normalizeMiniMaxId(model: string): string {
+  return model.trim().toLowerCase().split('/').at(-1) ?? ''
+}
 
 function isMiniMaxM4(model: string): boolean {
-  return model.trim().toLowerCase().split('/').at(-1) === MINIMAX_M4_MODEL
+  return normalizeMiniMaxId(model) === MINIMAX_M4_MODEL
+}
+
+function isMiniMaxM4Highspeed(model: string): boolean {
+  return normalizeMiniMaxId(model) === MINIMAX_M4_HIGHSPEED_MODEL
+}
+
+function isMiniMaxM31Flash(model: string): boolean {
+  return normalizeMiniMaxId(model) === MINIMAX_M31_FLASH_MODEL
+}
+
+function isMiniMaxDedicatedTextModel(model: string): boolean {
+  return MINIMAX_CANONICAL_MODELS.has(normalizeMiniMaxId(model))
 }
 
 // H3-Image (2026-11) bills text input, image input and image output tokens.
@@ -778,7 +812,9 @@ const MINIMAX_H3_IMAGE_HIGHSPEED: TierPrice = {
 }
 
 function minimaxPrice(model: string): TierPrice {
+  if (isMiniMaxM4Highspeed(model)) return MINIMAX_M4_HIGHSPEED_PRICE
   if (isMiniMaxM4(model)) return MINIMAX_M4_PRICE
+  if (isMiniMaxM31Flash(model)) return MINIMAX_M31_FLASH_PRICE
   const m = model.toLowerCase()
   if (isMiniMaxImageModel(m)) {
     return m.includes('highspeed') ? MINIMAX_H3_IMAGE_HIGHSPEED : MINIMAX_H3_IMAGE
@@ -795,9 +831,10 @@ function minimaxPrice(model: string): TierPrice {
 
 function sub2apiPrice(model: string, atMs: number): TierPrice {
   const m = model.toLowerCase()
+  const bare = m.startsWith('models/') ? m.slice(7) : m
   if (m.startsWith('claude-')) return claudePrice(model)
   if (m.startsWith('gpt-') || m.startsWith('o1') || m.startsWith('o3') || parseGpt63Astra(m)) return openaiPrice(model)
-  if (m.startsWith('gemini-')) return geminiPrice(model, atMs)
+  if (bare.startsWith('gemini-')) return geminiPrice(model, atMs)
   if (m.startsWith('deepseek-')) return deepseekPrice(model, atMs)
   if (m.startsWith('mimo-')) return XIAOMI_TIERS[xiaomiTier(model)]
   if (m.startsWith('glm-')) return ZHIPU_TIERS[zhipuTier(model)]
@@ -807,7 +844,7 @@ function sub2apiPrice(model: string, atMs: number): TierPrice {
   // price when the relay preserves the original model name for auditing.
   if (isKimiK31Model(m)) return KIMI_TIERS[kimiTier(m)]
   if (m.startsWith('kimi') || m.startsWith('moonshot') || m === 'k3' || m === 'k3-256k' || m === 'kimi-code/k3') return KIMI_TIERS.k3
-  if (m.startsWith('minimax-') || isMiniMaxM4(model)) return minimaxPrice(model)
+  if (m.startsWith('minimax-') || isMiniMaxDedicatedTextModel(model)) return minimaxPrice(model)
   if (m.startsWith('grok') || m.startsWith('xai/grok')) return grokPrice(model)
   return CLAUDE_SONNET
 }
@@ -850,7 +887,7 @@ interface SeedRow {
 }
 
 const SEED_ROWS: SeedRow[] = [
-  ...['gemini-3.1-flash-lite-image', 'gemini-3.1-flash-image-preview', 'gemini-3-pro-image-preview'].map(model => ({ provider: 'gemini', model, price: geminiImagePrice(model) })),
+  ...['gemini-3.1-flash-lite-image', 'gemini-3.1-flash-image-preview', 'gemini-3-pro-image-preview', 'gemini-nano-banana-3'].map(model => ({ provider: 'gemini', model, price: geminiImagePrice(model) })),
   ...GRSAI_MODELS.map(model => ({ provider: 'grsai', model, price: builtinPrice('grsai', model, Date.now())! })),
   // Claude — generic tiers + the legacy Opus 4.1 exception.
   { provider: 'claude', model: 'opus', price: CLAUDE_OPUS_REDUCED },
@@ -908,6 +945,8 @@ const SEED_ROWS: SeedRow[] = [
   { provider: 'gemini', model: 'gemini-3.1-pro-preview-customtools', price: GEMINI_31_PRO },
   { provider: 'gemini', model: 'gemini-4-carbon', price: GEMINI_ARGON_PROMO },
   { provider: 'gemini', model: 'gemini-4-carbon-cyber-permissive', price: GEMINI_ARGON_STANDARD },
+  { provider: 'gemini', model: 'gemini-4-neon', price: GEMINI_NEON },
+  { provider: 'gemini', model: 'gemini-helium', price: GEMINI_HELIUM },
   { provider: 'gemini', model: 'gemini-4-hydrogen', price: GEMINI_HYDROGEN },
   { provider: 'gemini', model: 'gemini-4-argon', price: GEMINI_ARGON_PROMO },
   { provider: 'gemini', model: 'gemini-4-argon-cyber-permissive', price: GEMINI_ARGON_STANDARD },
@@ -976,6 +1015,7 @@ const SEED_ROWS: SeedRow[] = [
   { provider: 'xiaomi', model: 'mimo-v2.6-flash', price: XIAOMI_TIERS.standard },
   // Exact row: the DB substring pass would otherwise bill it as mimo-v2.6-pro.
   { provider: 'xiaomi', model: 'mimo-v2.6-pro-ultraspeed', price: XIAOMI_TIERS.ultraspeed },
+  { provider: 'zhipu', model: 'glm-5.4', price: ZHIPU_TIERS.flagship },
   { provider: 'zhipu', model: 'glm-5.3', price: ZHIPU_TIERS.flagship },
   { provider: 'zhipu', model: 'glm-5.3-flash', price: ZHIPU_TIERS.flash53 },
   // Exact row: the DB substring pass would otherwise bill it as glm-5.3-flash.
@@ -1002,8 +1042,12 @@ const SEED_ROWS: SeedRow[] = [
   { provider: 'qwen', model: 'qwen-max', price: QWEN_TIERS.legacyMax },
   { provider: 'qwen', model: 'qwen-plus', price: QWEN_TIERS.legacyPlus },
   { provider: 'minimax', model: MINIMAX_M4_MODEL, price: MINIMAX_M4_PRICE },
+  { provider: 'minimax', model: MINIMAX_M4_HIGHSPEED_MODEL, price: MINIMAX_M4_HIGHSPEED_PRICE },
+  { provider: 'minimax', model: MINIMAX_M31_FLASH_MODEL, price: MINIMAX_M31_FLASH_PRICE },
   { provider: 'sub2api', model: GPT63_ASTRA, price: OPENAI_GPT63_ASTRA },
   { provider: 'sub2api', model: MINIMAX_M4_MODEL, price: MINIMAX_M4_PRICE },
+  { provider: 'sub2api', model: MINIMAX_M4_HIGHSPEED_MODEL, price: MINIMAX_M4_HIGHSPEED_PRICE },
+  { provider: 'sub2api', model: MINIMAX_M31_FLASH_MODEL, price: MINIMAX_M31_FLASH_PRICE },
   ...['MiniMax-M3', 'MiniMax-M2.7', 'MiniMax-M2.7-highspeed', 'MiniMax-M2.5', MINIMAX_IMAGE_MODEL, MINIMAX_IMAGE_HIGHSPEED_MODEL].map((model) => ({
     provider: 'minimax',
     model,
@@ -1161,7 +1205,7 @@ let loaded = false
 
 function cacheKey(provider: string, model: string): string {
   const lower = model.toLowerCase()
-  const canonical = ((provider === 'minimax' || provider === 'sub2api') && lower === MINIMAX_M4_MODEL)
+  const canonical = ((provider === 'minimax' || provider === 'sub2api') && MINIMAX_CANONICAL_MODELS.has(lower))
     || ((provider === 'openai' || provider === 'sub2api') && lower === GPT63_ASTRA)
   return `${provider}:${canonical ? lower : model}`
 }
@@ -1287,7 +1331,7 @@ export async function reloadPricing(): Promise<void> {
  */
 export async function initPricing(): Promise<void> {
   for (const row of SEED_ROWS) {
-    const matchModel = row.model === MINIMAX_M4_MODEL || row.model === GPT63_ASTRA ? 'lower(model) = $3' : 'model = $3'
+    const matchModel = MINIMAX_CANONICAL_MODELS.has(row.model) || row.model === GPT63_ASTRA ? 'lower(model) = $3' : 'model = $3'
     await pool.query(
       `INSERT INTO model_pricing
          (id, provider, model, input_price, output_price, cache_write_price, cache_read_price,
@@ -1384,11 +1428,20 @@ export function resolvePrice(provider: string, model: string, atMs = Date.now())
   if ((provider === 'minimax' || provider === 'sub2api') && isMiniMaxImageModel(normalizedModel)) {
     return priceCache.get(cacheKey(provider, canonicalMiniMaxImageModel(normalizedModel))) ?? builtinPrice(provider, model, atMs)
   }
+  if ((provider === 'minimax' || provider === 'sub2api') && isMiniMaxM4Highspeed(model)) {
+    return priceCache.get(cacheKey(provider, MINIMAX_M4_HIGHSPEED_MODEL)) ?? MINIMAX_M4_HIGHSPEED_PRICE
+  }
   if ((provider === 'minimax' || provider === 'sub2api') && isMiniMaxM4(model)) {
     return priceCache.get(cacheKey(provider, MINIMAX_M4_MODEL)) ?? MINIMAX_M4_PRICE
   }
+  if ((provider === 'minimax' || provider === 'sub2api') && isMiniMaxM31Flash(model)) {
+    return priceCache.get(cacheKey(provider, MINIMAX_M31_FLASH_MODEL)) ?? MINIMAX_M31_FLASH_PRICE
+  }
   if ((provider === 'qwen' || provider === 'sub2api') && /^qwen4[.-]max(?:$|-)/i.test(normalizedModel)) {
     return priceCache.get(cacheKey(provider, 'qwen4-max')) ?? QWEN_TIERS.max4
+  }
+  if ((provider === 'zhipu' || provider === 'sub2api') && /^glm-5[.-]4(?:$|-)/i.test(normalizedModel)) {
+    return priceCache.get(cacheKey(provider, 'glm-5.4')) ?? ZHIPU_TIERS.flagship
   }
   const astra = (provider === 'openai' || provider === 'sub2api') && parseGpt63Astra(normalizedModel)
   if (astra) {
@@ -1402,9 +1455,13 @@ export function resolvePrice(provider: string, model: string, atMs = Date.now())
     const canonical = normalizedModel.replace(/^(claude-(?:fable|mythos)-5)[.-]2(?:$|-.*)/, '$1-2')
     return priceCache.get(cacheKey(provider, canonical)) ?? CLAUDE_FABLE_52_PRICE
   }
-  const canonicalModel = normalizedModel.replace(/^claude-haiku-5\.5(?=$|-)/, 'claude-haiku-5-5')
-    .replace(/-(?:low|medium|high|xhigh|tiered)$/, '')
-  if (HAIKU_55_MODEL.test(model) || GEMINI_4_MODEL.test(model) || HYDROGEN_MODEL.test(model)) {
+  const bareGemini = normalizedModel.replace(/^models\//, '')
+  const canonicalModel = bareGemini.replace(/^claude-haiku-5\.5(?=$|-)/, 'claude-haiku-5-5')
+    .replace(/-(?:minimal|low|medium|high|xhigh|tiered)$/, '')
+    .replace(/^gemini-neon$/, 'gemini-4-neon')
+    .replace(/^gemini-4-helium$/, 'gemini-helium')
+  const isDedicatedGemini4 = GEMINI_4_MODEL.test(bareGemini) || NEON_MODEL.test(bareGemini) || HYDROGEN_MODEL.test(bareGemini) || HELIUM_MODEL.test(bareGemini)
+  if (HAIKU_55_MODEL.test(model) || isDedicatedGemini4) {
     const canonicalPrice = priceCache.get(cacheKey(provider, canonicalModel))
     if (canonicalPrice && !isManagedScheduledDefault(provider, canonicalModel, canonicalPrice)) return canonicalPrice
   }
@@ -1412,7 +1469,7 @@ export function resolvePrice(provider: string, model: string, atMs = Date.now())
   if (HAIKU_55_MODEL.test(model)
     && ['claude', 'antigravity', 'sub2api'].includes(provider)) return builtinPrice(provider, model, atMs)
   if (isGeminiImageModel(model) && ['gemini', 'antigravity', 'sub2api'].includes(provider)) return builtinPrice(provider, model, atMs)
-  if ((GEMINI_4_MODEL.test(model) || HYDROGEN_MODEL.test(model)) && ['gemini', 'antigravity', 'sub2api'].includes(provider)) return builtinPrice(provider, model, atMs)
+  if (isDedicatedGemini4 && ['gemini', 'antigravity', 'sub2api'].includes(provider)) return builtinPrice(provider, model, atMs)
   if (
     (normalizedModel.includes('codex-spark') || /^gpt-6-astra(?:$|-)/i.test(normalizedModel) ||
       isGpt61SolModel(normalizedModel) || isGpt61TerraModel(normalizedModel) || isNativeImageModel(normalizedModel)) &&
@@ -1437,8 +1494,9 @@ export function resolvePrice(provider: string, model: string, atMs = Date.now())
     const [p, dbModel] = key.split(':', 2)
     if (p !== provider) continue
     if ((provider === 'openai' || provider === 'sub2api') && dbModel === GPT63_ASTRA) continue
+    if ((provider === 'zhipu' || provider === 'sub2api') && dbModel === 'glm-5.4') continue
     if ((provider === 'kimi' || provider === 'sub2api') && isKimiK31Model(dbModel)) continue
-    if ((provider === 'minimax' || provider === 'sub2api') && (isMiniMaxImageModel(dbModel) || isMiniMaxM4(dbModel))) continue
+    if ((provider === 'minimax' || provider === 'sub2api') && (isMiniMaxImageModel(dbModel) || isMiniMaxDedicatedTextModel(dbModel))) continue
     if (CLAUDE_PRICE_PROVIDERS.has(provider) && CLAUDE_FABLE_MYTHOS_52.test(dbModel)) continue
     if (isManagedScheduledDefault(provider, dbModel, price)) continue
     const dm = dbModel.toLowerCase()
@@ -1499,7 +1557,8 @@ export function resolveUsagePrice(provider: string, model: string, usage: UsageD
     tier === 'flex' &&
     sameTokenPrice(base, OPENAI_GPT62_ASTRA)
   const effectiveBase = useGpt62AstraFlex ? OPENAI_GPT62_ASTRA_FLEX : base
-  const geminiPriority = GEMINI_4_MODEL.test(model.trim()) && ['gemini', 'antigravity', 'sub2api'].includes(provider)
+  const bareGeminiModel = model.trim().replace(/^models\//i, '')
+  const geminiPriority = (GEMINI_4_MODEL.test(bareGeminiModel) || NEON_MODEL.test(bareGeminiModel) || HYDROGEN_MODEL.test(bareGeminiModel) || HELIUM_MODEL.test(bareGeminiModel)) && ['gemini', 'antigravity', 'sub2api'].includes(provider)
   const priorityMultiplier = tier === 'priority' ? (geminiPriority ? 1.8 : minimaxM3 ? 1.5 : undefined) : undefined
   const doublePrice = (gpt6 && (tier === 'fast' || tier === 'priority')) || (claude52 && tier === 'fast')
   const gpt6Ultrafast6x =

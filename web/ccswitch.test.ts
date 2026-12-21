@@ -111,7 +111,7 @@ describe('CC Switch import links', () => {
 
     expect(ccSwitchTarget('claude-deepseek')?.models).toMatchObject({ model: 'deepseek-flash', opusModel: 'deepseek-v4-pro' })
     expect(ccSwitchTarget('claude-xiaomi')?.models).toMatchObject({ model: 'mimo-v2.6-pro', haikuModel: 'mimo-v2.6-flash' })
-    expect(glm?.models).toMatchObject({ model: 'glm-5.3', haikuModel: 'glm-5.3-flash' })
+    expect(glm?.models).toMatchObject({ model: 'glm-5.4', haikuModel: 'glm-5.3-flash' })
     expect(qwen?.models).toEqual({
       model: 'qwen4-max',
       sonnetModel: 'qwen3.7-plus',

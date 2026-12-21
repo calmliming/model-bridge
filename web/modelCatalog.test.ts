@@ -92,8 +92,8 @@ describe('current provider model catalog', () => {
     expect(model('gpt-image-2.6')).toMatchObject({ channel: 'modelbridge', context: '1K', imageRequestPrice: 0.0042, tags: expect.arrayContaining(['GIF']) })
     expect(model('minimax-h3').provider).toBe('minimax')
     expect(MODEL_CATALOG.filter(model => model.provider === 'openai')).toHaveLength(20)
-    expect(MODEL_CATALOG.filter(model => model.provider === 'minimax')).toHaveLength(7)
-    expect(MODEL_CATALOG).toHaveLength(79)
+    expect(MODEL_CATALOG.filter(model => model.provider === 'minimax')).toHaveLength(10)
+    expect(MODEL_CATALOG).toHaveLength(86)
     const nativeImages = MODEL_CATALOG.filter(model => model.image && model.provider === 'openai' && !model.channel)
     expect(nativeImages.map(model => model.id)).toEqual(['gpt-image-2.6-flare', 'gpt-image-2.6-sunburst'])
     expect(nativeImages.every(model => model.imageRequestPrice == null && model.imageOutputPrice === 30 && model.imageCacheReadPrice === 2)).toBe(true)
@@ -115,7 +115,64 @@ describe('current provider model catalog', () => {
       imageOutputPrice: 7.6,
       badge: 'new',
     })
-    expect(MODEL_CATALOG.filter(model => model.image && model.provider === 'gemini')).toHaveLength(3)
+    expect(MODEL_CATALOG.filter(model => model.image && model.provider === 'gemini')).toHaveLength(4)
+    expect(model('gemini-nano-banana-3')).toMatchObject({
+      provider: 'gemini',
+      image: true,
+      context: '1K/2K/4K/8K',
+      inputPrice: 1.5,
+      outputPrice: 7.5,
+      imageInputPrice: 1.5,
+      imageOutputPrice: 30,
+    })
+    expect(model('glm-5.4')).toMatchObject({
+      provider: 'zhipu',
+      context: '1M',
+      inputPrice: 1.12,
+      outputPrice: 3.92,
+      cacheReadPrice: 0.28,
+      categories: expect.arrayContaining(['multimodal']),
+    })
+    expect(model('gemini-4-neon')).toMatchObject({
+      provider: 'gemini',
+      context: '1M',
+      inputPrice: 3,
+      outputPrice: 15,
+      cacheReadPrice: 0.15,
+      badge: 'new',
+    })
+    expect(model('gemini-helium')).toMatchObject({
+      provider: 'gemini',
+      context: '1M',
+      inputPrice: 1.5,
+      outputPrice: 7.5,
+      cacheReadPrice: 0.075,
+      badge: 'new',
+    })
+    expect(model('MiniMax-M4')).toMatchObject({
+      provider: 'minimax',
+      context: '1M',
+      inputPrice: 0.8,
+      outputPrice: 3.1,
+      cacheReadPrice: 0.05,
+      badge: 'new',
+    })
+    expect(model('MiniMax-M4-Highspeed')).toMatchObject({
+      provider: 'minimax',
+      context: '1M',
+      inputPrice: 1.6,
+      outputPrice: 6.2,
+      cacheReadPrice: 0.1,
+      badge: 'new',
+    })
+    expect(model('MiniMax-M3.1-Flash')).toMatchObject({
+      provider: 'minimax',
+      context: '1M',
+      inputPrice: 0.15,
+      outputPrice: 0.6,
+      cacheReadPrice: 0.015,
+      badge: 'new',
+    })
     // Price refreshes must not restore native snapshots or image aliases, but
     // discovering new text models should continue to work.
     const refreshed = withAutoSurfacedModels(Object.fromEntries([

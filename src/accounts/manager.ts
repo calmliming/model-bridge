@@ -19,6 +19,7 @@ import {
   type AccountReauthState,
 } from './refreshErrors'
 import { assertSafeUpstreamEgress, assertSafeUpstreamUrl } from '../http/urlGuard'
+import { antigravityTierToPlanType } from '../providers/antigravity/oauth'
 
 /** Refresh a token this many ms before it actually expires. */
 const REFRESH_AHEAD_MS = 5 * 60_000
@@ -43,7 +44,7 @@ export interface CreateAccountInput {
 }
 
 export interface AccountUpdatePatch {
-  imageSizeTiers?: Array<'1K' | '2K' | '4K'>
+  imageSizeTiers?: Array<'1K' | '2K' | '4K' | '8K'>
   upstreamRequestIdHeader?: string | null
   status?: 'active' | 'disabled'
   weight?: number
@@ -137,6 +138,13 @@ export function openAIPlanType(provider: string, metadata: unknown): string | nu
   return typeof planType === 'string' && planType.trim() ? planType.trim() : null
 }
 
+/** Normalized Google AI subscription tier (`Plus` / `Pro` / `Ultra` / `Free`) for Antigravity/Gemini accounts. */
+export function antigravityPlanType(provider: string, metadata: unknown): string | null {
+  if (provider !== 'antigravity' && provider !== 'gemini') return null
+  const meta = metadataObject(metadata)
+  return antigravityTierToPlanType(meta.googlePaidTier) ?? antigravityTierToPlanType(meta.googleCurrentTier)
+}
+
 /** Lists accounts for the dashboard — OAuth tokens are never exposed. */
 export async function listAccounts() {
   await clearExpiredAccountCooldowns()
@@ -186,6 +194,7 @@ export async function listAccounts() {
       ? metadataObject(metadata).upstreamRequestIdHeader : null,
     imageSizeTiers: metadataObject(metadata).imageSizeTiers ?? [],
     planType: openAIPlanType(account.provider, metadata),
+    googlePlanType: antigravityPlanType(account.provider, metadata),
     currentConcurrency: await currentConcurrency(accountConcurrencyKey(account.id)),
     groups: groupsByAccount.get(account.id) ?? [],
     quota: accountQuotaFromMetadata(metadata),

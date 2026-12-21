@@ -1,10 +1,10 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import type { IncomingHttpHeaders } from 'node:http'
 import { sanitizeToolSchemas } from '../toolSchema'
 import { withoutRelayReasoningItems } from '../chatResponsesStream'
 import { chatCompletionsToResponses } from './chat'
 import { CODEX_BASE_INSTRUCTIONS, CODEX_ORIGINATOR, CODEX_USER_AGENT } from './constants'
-import { isGpt61SolModel, isGpt62Model } from './models'
+import { isGpt61SolModel, isGpt62Model, usesCacheableCodexDeveloperPrefix } from './models'
 import { ProviderRequestError } from '../requestError'
 import { fetchWithConnectTimeout } from '../../http/upstream'
 import { normalizeCodexPageContext } from './pageContext'
@@ -13,10 +13,14 @@ const CODEX_RESPONSES_URL = 'https://chatgpt.com/backend-api/codex/responses'
 
 // The Codex backend at /backend-api/codex/responses has known quirks:
 //   - requires `stream: true`, `store: false`, and `instructions`
-//   - 400s on `max_output_tokens` and `parallel_tool_calls`
+//   - supports `max_output_tokens`, but rejects `parallel_tool_calls`, `stop`, and `prompt_cache_breakpoint`
 // Reverse-engineered; update here if OpenAI changes the requirements.
 const DEFAULT_OPENAI_BETA = 'responses=experimental'
-const FORBIDDEN_FIELDS = ['max_output_tokens', 'parallel_tool_calls', 'stop'] as const
+const FORBIDDEN_FIELDS = ['parallel_tool_calls', 'stop', 'prompt_cache_breakpoint'] as const
+const INPUT_FORBIDDEN_FIELDS = ['internal_chat_message_metadata_passthrough', 'prompt_cache_breakpoint'] as const
+const EXPLICIT_SESSION_HEADERS = [
+  'session-id', 'session_id', 'conversation_id', 'x-session-id', 'x-conversation-id', 'x-claude-code-session-id',
+] as const
 const IMAGE_GENERATION_TOOL_TYPE = 'image_generation'
 // Declared only so replayed web_search_call history validates; cached-only so
 // it cannot reach the live web on the caller's behalf.
@@ -175,23 +179,139 @@ function normalizeResponseInputItemIds(body: Record<string, unknown>): void {
   if (changed) body.input = nextInput
 }
 
+function stripInputCompatibilityFields(body: Record<string, unknown>): void {
+  if (!Array.isArray(body.input)) return
+  let changed = false
+  const nextInput = body.input.map((rawItem) => {
+    if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) return rawItem
+    const item = rawItem as Record<string, unknown>
+    let updated: Record<string, unknown> | null = null
+    const ensureUpdated = () => (updated ??= { ...item })
+    for (const key of INPUT_FORBIDDEN_FIELDS) {
+      if (Object.prototype.hasOwnProperty.call(item, key)) {
+        delete ensureUpdated()[key]
+      }
+    }
+    if (Array.isArray(item.content)) {
+      let contentChanged = false
+      const nextContent = item.content.map((rawPart) => {
+        if (!rawPart || typeof rawPart !== 'object' || Array.isArray(rawPart)) return rawPart
+        const part = rawPart as Record<string, unknown>
+        if (!Object.prototype.hasOwnProperty.call(part, 'prompt_cache_breakpoint')) return rawPart
+        contentChanged = true
+        const copy = { ...part }
+        delete copy.prompt_cache_breakpoint
+        return copy
+      })
+      if (contentChanged) ensureUpdated().content = nextContent
+    }
+    if (updated) {
+      changed = true
+      return updated
+    }
+    return rawItem
+  })
+  if (changed) body.input = nextInput
+}
+
+function rewriteSystemMessagesToDeveloper(body: Record<string, unknown>): void {
+  if (!Array.isArray(body.input)) return
+  let changed = false
+  const nextInput = body.input.map((rawItem) => {
+    if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) return rawItem
+    const item = rawItem as Record<string, unknown>
+    if (item.role !== 'system') return rawItem
+    changed = true
+    return { ...item, role: 'developer' }
+  })
+  if (changed) body.input = nextInput
+}
+
+/**
+ * On GPT-6.2/6.3 Codex OAuth requests, keep top-level instructions empty when
+ * missing and insert the default prompt as a cacheable developer input prefix
+ * right after any leading tool declarations / configuration updates.
+ */
+function applyCacheableCodexDefault(body: Record<string, unknown>): void {
+  body.instructions = ''
+  if (stringValue(body.previous_response_id)) return
+  if (!Array.isArray(body.input) || body.input.length === 0) return
+  let pos = 0
+  while (pos < body.input.length) {
+    const item = body.input[pos]
+    const type = item && typeof item === 'object' && !Array.isArray(item)
+      ? (item as Record<string, unknown>).type
+      : undefined
+    if (type !== 'additional_tools' && type !== 'configuration_update') break
+    pos++
+  }
+  if (pos >= body.input.length) return
+  const first = body.input[pos]
+  const role = first && typeof first === 'object' && !Array.isArray(first)
+    ? (first as Record<string, unknown>).role
+    : undefined
+  if (role !== 'user') return
+  const prefix = {
+    type: 'message',
+    role: 'developer',
+    content: [{ type: 'input_text', text: CODEX_BASE_INSTRUCTIONS }],
+  }
+  body.input = [...body.input.slice(0, pos), prefix, ...body.input.slice(pos)]
+}
+
+function explicitHeaderSessionId(headers: IncomingHttpHeaders | undefined): string {
+  if (!headers) return ''
+  for (const name of EXPLICIT_SESSION_HEADERS) {
+    const raw = headers[name]
+    const val = Array.isArray(raw) ? raw[0] : raw
+    if (typeof val === 'string' && val.trim()) return val.trim()
+  }
+  return ''
+}
+
+function deriveStableSessionUuid(seed: string): string {
+  const bytes = createHash('sha256').update(seed).digest().subarray(0, 16)
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80
+  const hex = bytes.toString('hex')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`
+}
+
+/** Header-only /v1/responses clients can derive a stable prompt_cache_key from explicit session headers. */
+export function deriveResponsesHeaderPromptCacheKey(
+  apiKeyId: string | undefined,
+  headers: IncomingHttpHeaders | undefined,
+): string | null {
+  const keyId = typeof apiKeyId === 'string' ? apiKeyId.trim() : ''
+  if (!keyId) return null
+  const session = explicitHeaderSessionId(headers)
+  if (!session) return null
+  return deriveStableSessionUuid(`mb:responses-cache:v1:${keyId}:${session}`)
+}
+
 /** Normalises an incoming Responses-API body to what the Codex backend accepts. */
 export function normalizeOpenaiResponsesBody(
   body: Record<string, unknown>,
-  options: { allowImageGeneration?: boolean } = {},
+  options: { allowImageGeneration?: boolean; apiKeyId?: string; clientHeaders?: IncomingHttpHeaders } = {},
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {
     ...sanitizeToolSchemas(normalizeCodexPageContext(body), { dropUnsupportedOpenAIPatterns: true }),
   }
   for (const field of FORBIDDEN_FIELDS) delete out[field]
+  if (out.max_output_tokens === null) delete out.max_output_tokens
   normalizeResponseTools(out)
   normalizeResponseInputItemIds(out)
+  stripInputCompatibilityFields(out)
   if (!options.allowImageGeneration) stripImageGenerationTools(out)
   if (typeof out.input === 'string') {
     out.input = [{ role: 'user', content: [{ type: 'input_text', text: out.input }] }]
   }
   if (out.input !== undefined) out.input = withoutRelayReasoningItems(out.input)
   declareWebSearchForHistory(out)
+  if (!Object.prototype.hasOwnProperty.call(out, 'prompt_cache_key')) {
+    const derivedKey = deriveResponsesHeaderPromptCacheKey(options.apiKeyId, options.clientHeaders)
+    if (derivedKey) out.prompt_cache_key = derivedKey
+  }
   out.stream = true
   out.store = false
   const isGpt6Astra = typeof out.model === 'string' && /^gpt-6-astra(?:$|-)/i.test(out.model)
@@ -219,8 +339,11 @@ export function normalizeOpenaiResponsesBody(
         `${label} does not support reasoning effort "${effort}"; use low, medium, high, xhigh or max`)
     }
   }
+  const cacheableDeveloperPrefix = usesCacheableCodexDeveloperPrefix(out.model)
+  if (cacheableDeveloperPrefix) rewriteSystemMessagesToDeveloper(out)
   if (out.instructions == null || out.instructions === '') {
-    out.instructions = CODEX_BASE_INSTRUCTIONS
+    if (cacheableDeveloperPrefix) applyCacheableCodexDefault(out)
+    else out.instructions = CODEX_BASE_INSTRUCTIONS
   }
   return out
 }
@@ -237,12 +360,19 @@ export function codexBetaHeader(headers: IncomingHttpHeaders = {}): string {
   return tokens.length ? tokens.join(', ') : DEFAULT_OPENAI_BETA
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
 /** Relays a /v1/responses request to the Codex backend with a ChatGPT OAuth token. */
 export function relayOpenaiResponses(
   accessToken: string,
   body: Record<string, unknown>,
-  options: { allowImageGeneration?: boolean; clientHeaders?: IncomingHttpHeaders } = {},
+  options: { allowImageGeneration?: boolean; apiKeyId?: string; clientHeaders?: IncomingHttpHeaders } = {},
 ): Promise<Response> {
+  const normalized = normalizeOpenaiResponsesBody(body, options)
+  const promptCacheKey = stringValue(normalized.prompt_cache_key)
+  const sessionId = promptCacheKey
+    ? (UUID_RE.test(promptCacheKey) ? promptCacheKey : deriveStableSessionUuid(`mb:codex-session:${promptCacheKey}`))
+    : randomUUID()
   return fetchWithConnectTimeout(CODEX_RESPONSES_URL, {
     method: 'POST',
     headers: {
@@ -252,9 +382,9 @@ export function relayOpenaiResponses(
       'user-agent': CODEX_USER_AGENT,
       'openai-beta': codexBetaHeader(options.clientHeaders),
       originator: CODEX_ORIGINATOR,
-      session_id: randomUUID(),
+      session_id: sessionId,
     },
-    body: JSON.stringify(normalizeOpenaiResponsesBody(body, options)),
+    body: JSON.stringify(normalized),
   })
 }
 

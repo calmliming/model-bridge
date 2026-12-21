@@ -439,7 +439,7 @@ const integrationRows: IntegrationRow[] = [
   { tool: 'OpenAI 兼容客户端（ChatGPT 类、Cherry Studio、Open WebUI、Dify 等）', baseUrl: 'https://your-host/v1', model: 'gpt-6.2-sol、claude-sonnet-5 等', note: '填 OpenAI 协议即可，平台按模型自动路由到对应上游。' },
   { tool: 'Claude Code / Anthropic SDK', baseUrl: 'https://your-host', model: 'claude-sonnet-5、claude-opus-5', note: 'ANTHROPIC_BASE_URL 指向本平台，Key 用 ANTHROPIC_AUTH_TOKEN 传入。' },
   { tool: 'Codex CLI / OpenAI Responses 客户端', baseUrl: 'https://your-host/v1', model: 'gpt-6.2-sol、gpt-6.3-astra', note: '使用 /v1/responses，兼容 Codex 的模型清单请求。' },
-  { tool: 'Gemini SDK / google-genai', baseUrl: 'https://your-host', model: 'gemini-3.8-flash、gemini-3.1-pro-preview', note: '走 /v1beta/models/{model}:generateContent，用 x-goog-api-key 鉴权。' },
+  { tool: 'Gemini SDK / google-genai', baseUrl: 'https://your-host', model: 'gemini-helium、gemini-4-neon、gemini-3.8-flash', note: '走 /v1beta/models/{model}:generateContent 或 /v1beta/interactions，用 x-goog-api-key 鉴权。' },
   { tool: '图片客户端（Python OpenAI SDK、绘图前端、ComfyUI 图像节点）', baseUrl: 'https://your-host/api/media/v1', model: 'gpt-image-2.5 等', note: '需开通图片 / 视频权限，也可使用标准 /v1。' },
   { tool: '图片客户端（MiniMax）', baseUrl: 'https://your-host/api/minimax/v1', model: 'MiniMax-H3-Image、MiniMax-H3-Image-Highspeed', note: '需开通 MiniMax 权限，也可使用标准 /v1。' },
   { tool: '视频脚本 / 后端任务队列', baseUrl: 'https://your-host/api/media/v1', model: 'minimax-h3', note: '视频是异步任务：先 POST /videos，再轮询 /videos/{id}。' },
@@ -452,12 +452,14 @@ const textModelRows = [
   { model: 'gpt-6.2-sol', vendor: 'OpenAI', context: '1.05M', tools: '支持', reasoning: 'reasoning_effort', vision: '支持', price: '$2 / $10' },
   { model: 'gpt-6.3-astra', vendor: 'OpenAI', context: '1.05M', tools: '支持', reasoning: 'low 至 max', vision: '支持', price: '$8 / $40' },
   { model: 'gpt-6.2-astra', vendor: 'OpenAI', context: '1.05M', tools: '支持', reasoning: 'reasoning_effort', vision: '支持', price: '$8 / $40' },
+  { model: 'gemini-4-neon', vendor: 'Google', context: '1M', tools: '支持', reasoning: 'low 至 xhigh', vision: '支持', price: '$3 / $15' },
+  { model: 'gemini-helium', vendor: 'Google', context: '1M', tools: '支持', reasoning: 'minimal 至 xhigh', vision: '支持', price: '$1.5 / $7.5' },
   { model: 'gemini-3.8-flash', vendor: 'Google', context: '1M', tools: '支持', reasoning: '思考预算', vision: '支持', price: '$0.75 / $3.75' },
   { model: 'deepseek-v4-pro', vendor: 'DeepSeek', context: '1M', tools: '支持', reasoning: '深度推理档', vision: '不支持', price: '$0.435 / $0.87' },
-  { model: 'glm-5.3', vendor: 'Zhipu', context: '1M', tools: '支持', reasoning: '思考模式', vision: '不支持', price: '$1.12 / $3.92' },
+  { model: 'glm-5.4', vendor: 'Zhipu', context: '1M', tools: '支持', reasoning: 'low / high / max', vision: '原生多模态', price: '$1.12 / $3.92' },
   { model: 'qwen4-max', vendor: 'Alibaba', context: '1M', tools: '支持', reasoning: '思考模式', vision: '原生视觉', price: '$1.4 / $4.2' },
-  { model: 'kimi-k3', vendor: 'Moonshot', context: '1M', tools: '支持', reasoning: '默认开启', vision: '不支持', price: '$2.8 / $14' },
-  { model: 'MiniMax-M3', vendor: 'MiniMax', context: '1M', tools: '支持', reasoning: '可选思考', vision: '支持', price: '$0.3 / $1.2' },
+  { model: 'kimi-k3.1-pro', vendor: 'Moonshot', context: '1M', tools: '支持', reasoning: '自适应推理', vision: '支持', price: '$1.82 / $9.52' },
+  { model: 'MiniMax-M4', vendor: 'MiniMax', context: '1M', tools: '支持', reasoning: '自适应思考', vision: '支持', price: '$0.8 / $3.1' },
   { model: 'grok-4.7', vendor: 'xAI', context: '500K', tools: '支持', reasoning: '思考档位', vision: '图像输入', price: '$2 / $6' },
 ]
 
@@ -1085,11 +1087,11 @@ anthropic-version: 2023-06-01</code></pre>
           <section class="article-section">
             <h2>选用建议</h2>
             <div class="security-list">
-              <div><strong>日常对话与代码</strong><p><code>claude-sonnet-5</code>、<code>gpt-6.2-sol</code>、<code>gemini-3.8-flash</code>：1M 上下文、价格适中，适合绝大多数请求。</p></div>
-              <div><strong>复杂推理与 Agent</strong><p><code>gpt-6.3-astra</code>、<code>claude-opus-5</code>、<code>glm-5.3</code> 和 <code>grok-4.7</code> 适合多步工具调用和长链路任务。</p></div>
+              <div><strong>日常对话与代码</strong><p><code>claude-sonnet-5-5</code>、<code>gpt-6.2-sol</code>、<code>gemini-helium</code>：1M 上下文、速度与智能均衡，适合绝大多数请求。</p></div>
+              <div><strong>复杂推理与 Agent</strong><p><code>gpt-6.3-astra</code>、<code>claude-fable-5-2</code>、<code>gemini-4-neon</code>、<code>glm-5.4</code>、<code>MiniMax-M4</code> 和 <code>grok-4.7</code> 适合多步工具调用和长链路任务。</p></div>
               <div><strong>音频理解</strong><p>使用 <code>gpt-6.3-astra</code> 时，可在 Responses 的 <code>input_audio</code> 中传入音频数据地址 <code>audio_url</code>。模型广场提供 MP3 示例。Fast 档按标准价的 2 倍计费，不支持 Ultrafast 和 Flex。</p></div>
-              <div><strong>成本敏感</strong><p><code>MiniMax-M3</code>、<code>deepseek-v4-pro</code>：单价最低，适合批量处理与内部任务。</p></div>
-              <div><strong>长文档与视觉</strong><p><code>qwen4-max</code>、<code>gemini-3.8-flash</code>：原生视觉输入，适合图表、截图、PDF 转写类任务。</p></div>
+              <div><strong>成本敏感</strong><p><code>MiniMax-M3.1-Flash</code>、<code>deepseek-flash</code>、<code>claude-haiku-5-5</code>：单价最低，适合批量处理与高并发任务。</p></div>
+              <div><strong>长文档与视觉</strong><p><code>qwen4-max</code>、<code>glm-5.4</code>、<code>gemini-helium</code>：原生多模态输入，适合图表、截图、视频与 PDF 转写类任务。</p></div>
             </div>
           </section>
         </section>

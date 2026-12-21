@@ -80,4 +80,23 @@ describe('consistent Gemini thinking interpretation', () => {
     expect(() => resolveAntigravityModel(hydrogen, [{ id: `${hydrogen}-high` }], 'xhigh', false, true))
       .toThrow(expect.objectContaining({ code: 'unsupported_reasoning_effort', statusCode: 400 }))
   })
+
+  it('supports low..xhigh on gemini-4-neon and minimal..xhigh with thinkingLevel on gemini-helium', () => {
+    const neon = 'gemini-4-neon'
+    expect(antigravityThinking({ generationConfig: { thinkingConfig: { thinkingLevel: 'xhigh', includeThoughts: true } } }, neon))
+      .toEqual({ level: 'xhigh', explicit: true, config: { includeThoughts: true, thinkingLevel: 'xhigh' } })
+    expect(() => prepareAntigravityGemini({ generationConfig: { thinkingConfig: { thinkingLevel: 'minimal' } } }, neon))
+      .toThrow(expect.objectContaining({ code: 'unsupported_reasoning_effort', statusCode: 400 }))
+    expect(resolveAntigravityModel(neon, [{ id: `${neon}-xhigh` }], 'xhigh')).toBe(`${neon}-xhigh`)
+
+    const helium = 'gemini-helium'
+    expect(antigravityThinking({ generationConfig: { thinkingConfig: { thinkingLevel: 'minimal', includeThoughts: false } } }, helium))
+      .toEqual({ level: 'minimal', explicit: true, config: { includeThoughts: false, thinkingLevel: 'minimal' } })
+    expect(antigravityThinking({ generationConfig: { thinkingConfig: { thinkingLevel: 'xhigh', includeThoughts: true } } }, helium))
+      .toEqual({ level: 'xhigh', explicit: true, config: { includeThoughts: true, thinkingLevel: 'xhigh' } })
+    expect(messagesToGemini({ messages: [], thinking: { type: 'disabled' } }, helium).generationConfig)
+      .toMatchObject({ thinkingConfig: { thinkingLevel: 'minimal' } })
+    expect(resolveAntigravityModel(helium, [{ id: `${helium}-minimal` }, { id: `${helium}-xhigh` }], 'minimal'))
+      .toBe(`${helium}-minimal`)
+  })
 })

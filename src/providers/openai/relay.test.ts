@@ -1,6 +1,14 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { codexBetaHeader, normalizeOpenaiResponsesBody } from './relay'
+import {
+  codexBetaHeader,
+  deriveResponsesHeaderPromptCacheKey,
+  normalizeOpenaiResponsesBody,
+  relayOpenaiResponses,
+} from './relay'
+import { isEmptyResponsesHeartbeatBlock } from './sse'
+
+afterEach(() => vi.unstubAllGlobals())
 
 describe('codexBetaHeader', () => {
   it('keeps the default when the caller sends no beta', () => {
@@ -96,7 +104,7 @@ describe('normalizeOpenaiResponsesBody', () => {
       instructions: 'You are Codex, a helpful AI coding assistant.',
     })
     expect(body.input).toEqual([{ role: 'user', content: [{ type: 'input_text', text: 'hello' }] }])
-    expect(body).not.toHaveProperty('max_output_tokens')
+    expect(body.max_output_tokens).toBe(100)
     expect(body).not.toHaveProperty('parallel_tool_calls')
   })
 
@@ -262,6 +270,118 @@ describe('normalizeOpenaiResponsesBody', () => {
       const body = normalizeOpenaiResponsesBody({ model: 'gpt-5.5', input: 'hello', tools: [] })
       expect(body.tools).toEqual([])
       expect(body).not.toHaveProperty('tool_choice')
+    })
+  })
+
+  describe('Sub2API v0.2.30-v0.2.31 Codex compatibility', () => {
+    it('preserves numeric max_output_tokens while removing explicit null', () => {
+      expect(normalizeOpenaiResponsesBody({ model: 'gpt-5.4', input: 'hi', max_output_tokens: 2048 }).max_output_tokens).toBe(2048)
+      expect(normalizeOpenaiResponsesBody({ model: 'gpt-5.4', input: 'hi', max_output_tokens: null })).not.toHaveProperty('max_output_tokens')
+    })
+
+    it('strips prompt_cache_breakpoint and internal_chat_message_metadata_passthrough across body and input', () => {
+      const original = {
+        model: 'gpt-5.4',
+        prompt_cache_breakpoint: true,
+        input: [
+          {
+            type: 'message',
+            role: 'user',
+            prompt_cache_breakpoint: 'ephemeral',
+            internal_chat_message_metadata_passthrough: { trace: 1 },
+            content: [
+              { type: 'input_text', text: 'hello', prompt_cache_breakpoint: true },
+            ],
+          },
+        ],
+      }
+      const body = normalizeOpenaiResponsesBody(original)
+      expect(body).not.toHaveProperty('prompt_cache_breakpoint')
+      expect(body.input).toEqual([
+        {
+          type: 'message',
+          role: 'user',
+          content: [{ type: 'input_text', text: 'hello' }],
+        },
+      ])
+    })
+
+    it('keeps GPT-6.2/6.3 system messages in input as developer and uses a cacheable developer default prefix', () => {
+      const rewritten = normalizeOpenaiResponsesBody({
+        model: 'gpt-6.3-astra',
+        input: [
+          { type: 'message', role: 'system', content: [{ type: 'input_text', text: 'Stay concise.' }] },
+          { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Hi' }] },
+        ],
+      })
+      expect(rewritten.instructions).toBe('')
+      expect(rewritten.input).toEqual([
+        { type: 'message', role: 'developer', content: [{ type: 'input_text', text: 'Stay concise.' }] },
+        { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Hi' }] },
+      ])
+
+      const withLeadingDeclarations = normalizeOpenaiResponsesBody({
+        model: 'gpt-6.2-sol',
+        input: [
+          { type: 'additional_tools', id: 'at_1', tools: [] },
+          { type: 'configuration_update', reasoning: { effort: 'high' } },
+          { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Hi' }] },
+        ],
+      })
+      expect(withLeadingDeclarations.instructions).toBe('')
+      expect(withLeadingDeclarations.input).toEqual([
+        { type: 'additional_tools', id: 'at_1', tools: [] },
+        { type: 'configuration_update', reasoning: { effort: 'high' } },
+        { type: 'message', role: 'developer', content: [{ type: 'input_text', text: 'You are Codex, a helpful AI coding assistant.' }] },
+        { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Hi' }] },
+      ])
+
+      const continuation = normalizeOpenaiResponsesBody({
+        model: 'gpt-6.3-astra',
+        previous_response_id: 'resp_prev',
+        input: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Next' }] }],
+      })
+      expect(continuation.instructions).toBe('')
+      expect(continuation.input).toEqual([{ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Next' }] }])
+    })
+
+    it('derives missing prompt_cache_key from explicit session headers and aligns outbound session_id', async () => {
+      const derivedA = deriveResponsesHeaderPromptCacheKey('key-1', { session_id: 'sess-alpha' })
+      const derivedB = deriveResponsesHeaderPromptCacheKey('key-1', { session_id: 'sess-alpha' })
+      const derivedOtherKey = deriveResponsesHeaderPromptCacheKey('key-2', { session_id: 'sess-alpha' })
+      expect(derivedA).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+      expect(derivedA).toBe(derivedB)
+      expect(derivedA).not.toBe(derivedOtherKey)
+      expect(deriveResponsesHeaderPromptCacheKey('key-1', {})).toBeNull()
+
+      const fetchMock = vi.fn(async () => new Response('data: [DONE]\n\n'))
+      vi.stubGlobal('fetch', fetchMock)
+      await relayOpenaiResponses('oauth-token', { model: 'gpt-5.4', input: 'hi' }, {
+        apiKeyId: 'key-1',
+        clientHeaders: { 'x-session-id': 'sess-alpha' },
+      })
+      const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+      const sentBody = JSON.parse(String(init.body))
+      const sentHeaders = init.headers as Record<string, string>
+      expect(sentBody.prompt_cache_key).toBe(derivedA)
+      expect(sentHeaders.session_id).toBe(derivedA)
+
+      // Never overwrite an explicit client prompt_cache_key.
+      const kept = normalizeOpenaiResponsesBody(
+        { model: 'gpt-5.4', input: 'hi', prompt_cache_key: 'client-key' },
+        { apiKeyId: 'key-1', clientHeaders: { session_id: 'sess-alpha' } },
+      )
+      expect(kept.prompt_cache_key).toBe('client-key')
+    })
+
+    it('recognizes empty Responses SSE heartbeat frames without matching payload events', () => {
+      expect(isEmptyResponsesHeartbeatBlock('data:')).toBe(true)
+      expect(isEmptyResponsesHeartbeatBlock('data:   ')).toBe(true)
+      expect(isEmptyResponsesHeartbeatBlock('event: keepalive\ndata:')).toBe(true)
+      expect(isEmptyResponsesHeartbeatBlock(': ping\nevent: ping\nid: 1\nretry: 1000\ndata')).toBe(true)
+      expect(isEmptyResponsesHeartbeatBlock('data: {"type":"response.created"}')).toBe(false)
+      expect(isEmptyResponsesHeartbeatBlock('event: response.failed\ndata:')).toBe(false)
+      expect(isEmptyResponsesHeartbeatBlock(': comment only')).toBe(false)
     })
   })
 })

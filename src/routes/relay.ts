@@ -11,7 +11,7 @@ import { accountUpstreamMemory, UpstreamMemoryError, withUpstreamMemory } from '
 import { releaseIngressMemory, retainIngressUntilSettled } from '../http/ingressMemory'
 import { requestedImageTier } from '../providers/openai/imageSizeTiers'
 import { readBoundedText, readWithDeadline, bodyHasSseFraming, SseBudget, UpstreamResourceError } from '../http/bodyLimits'
-import { isCNFrequencyLimit, isCNQuotaExhausted } from '../providers/cnRateLimit'
+import { isCNFrequencyLimit, isCNQuotaExhausted, parseZhipuQuotaResetTime } from '../providers/cnRateLimit'
 import { trackUsageParser, jsonUsageSource, bufferedUsageSource } from '../providers/usageSource'
 import { writeStreamChunk } from '../http/streamWriter'
 import { zhipuResponsesEffort } from '../providers/zhipu/effort'
@@ -19,8 +19,8 @@ import { ProviderRequestError } from '../providers/requestError'
 import type { StreamEndContext } from '../providers/chatResponsesStream'
 import { cachedAntigravityModels } from '../accounts/antigravityModels'
 import { sanitizeToolSchemas } from '../providers/toolSchema'
-import { isResponsesTerminalBlock, readResponsesSse } from '../providers/openai/sse'
-import { antigravityThinkingLevel, resolveAntigravityModel } from '../providers/antigravity/model'
+import { isEmptyResponsesHeartbeatBlock, isResponsesTerminalBlock, readResponsesSse } from '../providers/openai/sse'
+import { antigravityThinkingLevel, resolveAntigravityModel, upstreamModelsMatchForAudit } from '../providers/antigravity/model'
 import { antigravityThinking } from '../providers/antigravity/thinking'
 import { cachedAccountCatalogs } from '../accounts/modelCatalog'
 import { isNativeImageModel } from '../providers/openai/imageModels'
@@ -52,6 +52,7 @@ import {
   bindStickyAccount,
   clearStickyAccount,
   computeSessionInfo,
+  rollbackStickyAccount,
 } from '../accounts/session'
 import { acquireSlot, checkRateLimit, releaseSlot } from '../middleware/limits'
 import { isAllowedModel, isGroupModelAllowed } from '../keys/modelAllowlist'
@@ -86,6 +87,7 @@ import {
   createChatCompletionStreamParser,
   createOpenaiChatCompletionsStreamTransform,
   inspectResponsesSseTerminalFailure,
+  isOpenAIStreamDeterministicClientError,
   isResponsesInputError,
   parseChatCompletionUsage,
   responsesSseEmptyCompletionReason,
@@ -158,6 +160,7 @@ import {
   relaySub2ApiMessages,
   relaySub2ApiResponses,
   relaySub2ApiGemini,
+  relaySub2ApiGeminiInteractions,
 } from '../providers/sub2api/relay'
 import { mapGrokModel, relayGrokChatCompletions, relayGrokResponses } from '../providers/grok/relay'
 import { GROK_CONTEXT_WINDOW_HEADER, grokContextLengthError } from '../providers/grok/errors'
@@ -371,6 +374,20 @@ interface ProviderHandler {
   summarizeRequestInput?: (body: Record<string, unknown>) => string | null
 }
 
+/**
+ * Inspects Anthropic SSE frames before headers are committed to the client.
+ * Holds only `ping` keepalives so a pre-output `error` frame can fail over and
+ * apply account cooldowns, while passing `message_start` immediately so Claude
+ * Code resets its live tokens/sec counter without extra latency.
+ */
+export function anthropicStreamStartVerdict(raw: unknown): PeekVerdict {
+  const event = jsonRecord(raw)
+  const type = typeof event?.type === 'string' ? event.type : ''
+  if (type === 'ping') return 'continue'
+  if (type === 'error') return { retry: 'error', failureEvent: raw }
+  return 'pass'
+}
+
 const PROVIDERS: Record<string, ProviderHandler> = {
   claude: {
     id: 'claude',
@@ -382,6 +399,7 @@ const PROVIDERS: Record<string, ProviderHandler> = {
     callUpstream: (token, body, ctx) => relayClaudeMessages(token, body, ctx.headers),
     createStreamParser: claudeUsage.createStreamParser,
     parseJsonUsage: claudeUsage.parseJsonUsage,
+    streamStartVerdict: anthropicStreamStartVerdict,
   },
   // Route key only — provider.id stays 'claude' so account pool, allowed-
   // provider checks and usage records reuse the existing Claude setup. Lets an
@@ -399,6 +417,7 @@ const PROVIDERS: Record<string, ProviderHandler> = {
     createStreamParser: claudeUsage.createStreamParser,
     parseJsonUsage: claudeUsage.parseJsonUsage,
     parseStreamEventsFrom: 'upstream',
+    streamStartVerdict: anthropicStreamStartVerdict,
     bufferSseResponse: (text, meta) => legacyChatBuffered(claudeSseToChatCompletion(text, meta.model), meta),
     createStreamTransform: meta => legacyChatStream(createClaudeChatCompletionsStreamTransform(), meta),
   },
@@ -413,6 +432,7 @@ const PROVIDERS: Record<string, ProviderHandler> = {
     }),
     callUpstream: (token, body, ctx) => relayOpenaiResponses(token, body, {
       allowImageGeneration: config.OPENAI_IMAGE_GENERATION_ENABLED,
+      apiKeyId: ctx.apiKeyId,
       clientHeaders: ctx.headers,
     }),
     createStreamParser: openaiUsage.createStreamParser,
@@ -786,6 +806,7 @@ const PROVIDERS: Record<string, ProviderHandler> = {
     callUpstream: (token, body, ctx) => relaySub2ApiMessages(token, ctx.account.proxyUrl, body, ctx.headers),
     createStreamParser: claudeUsage.createStreamParser,
     parseJsonUsage: claudeUsage.parseJsonUsage,
+    streamStartVerdict: anthropicStreamStartVerdict,
   },
   'sub2api-chat': {
     id: 'sub2api',
@@ -805,6 +826,20 @@ const PROVIDERS: Record<string, ProviderHandler> = {
     parseRoute: parseGeminiRoute,
     prepareBody: (body, ctx) => sanitizeGeminiBody(body, ctx.model),
     callUpstream: (token, body, ctx) => relaySub2ApiGemini(token, ctx.account.proxyUrl, body, ctx.model, ctx.action),
+    createStreamParser: geminiUsage.createStreamParser,
+    parseJsonUsage: geminiUsage.parseJsonUsage,
+  },
+  'sub2api-interactions': {
+    geminiProtocol: true,
+    id: 'sub2api', forceStream: false, relayToRelay: true,
+    parseRoute: (_req, body) => {
+      const model = typeof body.model === 'string' ? body.model.trim().replace(/^models\//i, '') : ''
+      if (!model || model.length > 200 || /[/?#\\]/.test(model)) {
+        throw Object.assign(new Error('Missing or invalid model in Interactions request body'), { statusCode: 400 })
+      }
+      return { model, action: body.stream === true ? 'streamGenerateContent' : 'interactions' }
+    },
+    callUpstream: (token, body, ctx) => relaySub2ApiGeminiInteractions(token, ctx.account.proxyUrl, body),
     createStreamParser: geminiUsage.createStreamParser,
     parseJsonUsage: geminiUsage.parseJsonUsage,
   },
@@ -1184,9 +1219,9 @@ function parseDurationMs(raw: string): number | null {
   return null
 }
 
-/** Parses human-readable reset phrases such as "4hr 59min" or "2 days". */
+/** Parses human-readable reset phrases such as "4hr 59min", "2 days", or sub-second "500ms"/"250us". */
 function parseHumanDurationMs(raw: string): number | null {
-  const parts = [...raw.matchAll(/(\d+(?:\.\d+)?)\s*(milliseconds?|ms|seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h|days?|d|weeks?|w)\b/gi)]
+  const parts = [...raw.matchAll(/(\d+(?:\.\d+)?)\s*(nanoseconds?|ns|microseconds?|us|µs|μs|milliseconds?|ms|seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h|days?|d|weeks?|w)(?![a-z])/gi)]
   if (!parts.length) return null
   let total = 0
   for (const part of parts) {
@@ -1194,17 +1229,21 @@ function parseHumanDurationMs(raw: string): number | null {
     const unit = part[2]?.toLowerCase()
     if (!Number.isFinite(value)) return null
     const multiplier =
-      unit === 'ms' || unit === 'millisecond' || unit === 'milliseconds'
-        ? 1
-        : unit === 's' || unit === 'sec' || unit === 'secs' || unit === 'second' || unit === 'seconds'
-          ? 1_000
-          : unit === 'm' || unit === 'min' || unit === 'mins' || unit === 'minute' || unit === 'minutes'
-            ? 60_000
-            : unit === 'h' || unit === 'hr' || unit === 'hrs' || unit === 'hour' || unit === 'hours'
-              ? 3_600_000
-              : unit === 'd' || unit === 'day' || unit === 'days'
-                ? 86_400_000
-                : 604_800_000
+      unit === 'ns' || unit === 'nanosecond' || unit === 'nanoseconds'
+        ? 1e-6
+        : unit === 'us' || unit === 'µs' || unit === 'μs' || unit === 'microsecond' || unit === 'microseconds'
+          ? 1e-3
+          : unit === 'ms' || unit === 'millisecond' || unit === 'milliseconds'
+            ? 1
+            : unit === 's' || unit === 'sec' || unit === 'secs' || unit === 'second' || unit === 'seconds'
+              ? 1_000
+              : unit === 'm' || unit === 'min' || unit === 'mins' || unit === 'minute' || unit === 'minutes'
+                ? 60_000
+                : unit === 'h' || unit === 'hr' || unit === 'hrs' || unit === 'hour' || unit === 'hours'
+                  ? 3_600_000
+                  : unit === 'd' || unit === 'day' || unit === 'days'
+                    ? 86_400_000
+                    : 604_800_000
     total += value * multiplier
   }
   return Number.isFinite(total) && total > 0 ? total : null
@@ -1214,7 +1253,10 @@ function resetFromHumanMessage(message: string): number | null {
   const match = message.match(/\b(?:resets?|retry)\s+in\s+(.+?)(?:[.!]|$)/i)
   if (!match?.[1]) return null
   const duration = parseHumanDurationMs(match[1])
-  return duration == null ? null : Date.now() + Math.ceil(duration)
+  if (duration == null) return null
+  // Sub-second hints round up to at least 1s so the cooldown timestamp stays in the future
+  // instead of falling through to a day-long midnight cooldown.
+  return Date.now() + Math.max(1_000, Math.ceil(duration))
 }
 
 function nextLocalMidnightMs(): number {
@@ -1251,6 +1293,10 @@ function parseBodyReset(text: string, provider: string): number | null {
     }
 
     const message = typeof error?.message === 'string' ? error.message : ''
+    if (provider === 'zhipu') {
+      const zhipuReset = parseZhipuQuotaResetTime(text)
+      if (zhipuReset != null) return zhipuReset
+    }
     const humanReset = resetFromHumanMessage(message)
     if (humanReset != null) return humanReset
     if (provider === 'gemini' && message.toLowerCase().includes('per day')) return nextLocalMidnightMs()
@@ -1258,6 +1304,10 @@ function parseBodyReset(text: string, provider: string): number | null {
     // Fall back to regex parsing below.
   }
 
+  if (provider === 'zhipu') {
+    const zhipuReset = parseZhipuQuotaResetTime(text)
+    if (zhipuReset != null) return zhipuReset
+  }
   return resetFromHumanMessage(text)
 }
 
@@ -1546,7 +1596,11 @@ export async function classifyBufferedResponsesFailure(
   // happens to contain words such as "quota" or "exceeded". Do not let the
   // generic HTTP-400 marker heuristic turn them into a retry/failover.
   const terminalText = `${terminal.code} ${terminal.message}`.toLowerCase()
-  if (isResponsesInputError(terminal.error) || isHardResponsesFailure(terminalText)) {
+  if (
+    isOpenAIStreamDeterministicClientError(terminal.error, terminal.message) ||
+    isResponsesInputError(terminal.error) ||
+    isHardResponsesFailure(terminalText)
+  ) {
     return { penalty: null, retryable: false }
   }
 
@@ -1580,7 +1634,11 @@ export async function classifyMidStreamTerminalFailure(
   const rawMessage = rawError.message
   const message = typeof rawMessage === 'string' && rawMessage.trim() ? rawMessage.trim() : ''
   const combined = `${code} ${message}`.toLowerCase()
-  if (isResponsesInputError(rawError) || isHardResponsesFailure(combined)) {
+  if (
+    isOpenAIStreamDeterministicClientError(rawError, message) ||
+    isResponsesInputError(rawError) ||
+    isHardResponsesFailure(combined)
+  ) {
     return { penalty: null, retryable: false }
   }
   const explicitStatus = [rawError.status_code, rawError.status, event.status_code, event.status]
@@ -2026,6 +2084,8 @@ export function registerRelayRoutes(app: FastifyInstance): void {
     executeRelay(request, reply, PROVIDERS['sub2api-chat']!)
   const sub2apiGeminiHandler = (request: FastifyRequest, reply: FastifyReply) =>
     executeRelay(request, reply, PROVIDERS['sub2api-gemini']!)
+  const sub2apiInteractionsHandler = (request: FastifyRequest, reply: FastifyReply) =>
+    executeRelay(request, reply, PROVIDERS['sub2api-interactions']!)
   const sub2apiResponsesHandler = (request: FastifyRequest, reply: FastifyReply) =>
     executeRelay(request, reply, PROVIDERS['sub2api-responses']!)
 
@@ -2142,6 +2202,7 @@ export function registerRelayRoutes(app: FastifyInstance): void {
   app.post('/api/sub2api/v1/chat/completions', { preHandler: requireApiKey }, sub2apiChatHandler)
   app.post('/api/sub2api/v1/responses', { preHandler: requireApiKey }, sub2apiResponsesHandler)
   app.post('/api/sub2api/v1beta/models/*', { preHandler: requireApiKey, bodyLimit: multimodalBodyLimit }, sub2apiGeminiHandler)
+  app.post('/api/sub2api/v1beta/interactions', { preHandler: requireApiKey, bodyLimit: multimodalBodyLimit }, sub2apiInteractionsHandler)
   app.get('/api/sub2api/v1beta/models', { preHandler: requireApiKey }, sendGeminiModelList)
   app.get('/api/sub2api/v1beta/models/*', { preHandler: requireApiKey }, sendGeminiModel)
 
@@ -2241,6 +2302,16 @@ export function registerRelayRoutes(app: FastifyInstance): void {
     geminiGatewayProvider(request) === 'sub2api' ? sub2apiGeminiHandler(request, reply)
       : geminiGatewayProvider(request) === 'antigravity' ? executeRelay(request, reply, PROVIDERS['antigravity-gemini']!)
       : geminiHandler(request, reply))
+  app.post('/v1beta/interactions', { preHandler: requireApiKey, bodyLimit: multimodalBodyLimit }, (request, reply) => {
+    if (geminiGatewayProvider(request) === 'sub2api') return sub2apiInteractionsHandler(request, reply)
+    return reply.code(400).send({
+      error: {
+        code: 400,
+        status: 'INVALID_ARGUMENT',
+        message: 'Gemini Interactions API (/v1beta/interactions) is not supported by Code Assist OAuth accounts; route via a Sub2API upstream account.',
+      },
+    })
+  })
 }
 
 /**
@@ -2667,7 +2738,8 @@ async function acquireSlotWithStickyWait(
   const deadline = Date.now() + waitMs
   while (Date.now() < deadline) {
     if (upstreamSignal()?.aborted) return false
-    await sleep(Math.min(STICKY_SLOT_POLL_MS, Math.max(1, deadline - Date.now())))
+    try { await sleep(Math.min(STICKY_SLOT_POLL_MS, Math.max(1, deadline - Date.now())), undefined, { signal: upstreamSignal() }) }
+    catch { return false }
     if (upstreamSignal()?.aborted) return false
     if (await acquire()) return true
   }
@@ -3192,6 +3264,7 @@ async function runRelayLoop(
         if (wantStream) {
           await sendStreaming(reply, upstream, meta, provider, sessionKey, {
             alreadyPenalized: !!(bufferedFailure || failure.disable || failure.penalty),
+            restoreStickyAccountId: account.stickyAccountId,
             onClearSticky: () => { skipStickyBind = true },
           })
         } else {
@@ -3368,7 +3441,7 @@ async function sendStreaming(
   meta: RelayMeta,
   provider: ProviderHandler,
   sessionKey: string | null = null,
-  options: { alreadyPenalized?: boolean; onClearSticky?: () => void } = {},
+  options: { alreadyPenalized?: boolean; restoreStickyAccountId?: string | null; onClearSticky?: () => void } = {},
 ): Promise<void> {
   if (provider.id === 'antigravity' && !upstream.ok) {
     return sendAntigravityUpstreamError(reply, upstream, meta, provider)
@@ -3490,7 +3563,7 @@ async function sendStreaming(
       requestStartedAt: meta.startedAt,
       upstreamModel,
       modelMismatch: upstreamModel != null
-        && normalizeModelForAudit(upstreamModel) !== normalizeModelForAudit(meta.model),
+        && !upstreamModelsMatchForAudit(meta.model, upstreamModel),
       latencyMs: Date.now() - meta.startedAt,
       requestInput: meta.requestInput,
       sessionKeyHash: meta.sessionKeyHash,
@@ -3642,14 +3715,16 @@ async function sendStreaming(
           if (sseOutput) {
             let sep: number
             while ((sep = buffer.indexOf('\n\n')) !== -1) {
-              const block = responsesProtocol ? responseFields.sseBlock(buffer.slice(0, sep)) : buffer.slice(0, sep)
+              const rawBlock = buffer.slice(0, sep)
+              buffer = buffer.slice(sep + 2)
+              if (responsesProtocol && isEmptyResponsesHeartbeatBlock(rawBlock)) continue
+              const block = responsesProtocol ? responseFields.sseBlock(rawBlock) : rawBlock
               feedSseBlock(block, parser, streamState, modelAudit)
               if (!downstreamClosed && !await writeSseEventBlock(raw, omitComments ? withoutSseComments(block) : block)) {
                 // The request close listener aborts the upstream transport.
                 downstreamClosed = true
               }
               markEmitted()
-              buffer = buffer.slice(sep + 2)
               if (stopAtTerminal && isResponsesTerminalBlock(block)) {
                 reachedUpstreamTerminal = true
                 buffer = ''
@@ -3697,10 +3772,12 @@ async function sendStreaming(
     } else if (transform) {
       if (!await rewriteAndEmit(downstreamClosed ? null : raw, buffer, transform, parser, markFirstToken, modelAudit)) downstreamClosed = true
     } else {
-      if (responsesProtocol) buffer = responseFields.sseBlock(buffer)
-      feedSseBlock(buffer, parser, streamState, modelAudit)
-      if (!downstreamClosed && !await writeSseEventBlock(raw, buffer)) downstreamClosed = true
-      markFirstToken()
+      if (!(responsesProtocol && isEmptyResponsesHeartbeatBlock(buffer))) {
+        if (responsesProtocol) buffer = responseFields.sseBlock(buffer)
+        feedSseBlock(buffer, parser, streamState, modelAudit)
+        if (!downstreamClosed && !await writeSseEventBlock(raw, buffer)) downstreamClosed = true
+        markFirstToken()
+      }
     }
   }
   if (streamTransform) {
@@ -3742,11 +3819,16 @@ async function sendStreaming(
     ? 'error'
     : providerFailure ? 'error' : streamTransform?.status?.() ?? responsesStreamStatus(upstream.ok, responsesProtocol, streamState)
   const finalUsage = withReportedTier(parser.result(streamReadFailed || !!clientCanceled), meta)
-  // A committed Antigravity stream that ended in error with zero output tokens
-  // should release the sticky binding so the next turn can recover on another account.
-  if (provider.id === 'antigravity' && streamStatus === 'error' && finalUsage.outputTokens === 0 && sessionKey) {
+  // A committed stream that ended in error without producing output should roll
+  // back a tentative sticky binding so the next turn does not stay stuck on a
+  // broken account while restoring any prior healthy binding.
+  if (streamStatus === 'error' && !clientCanceled && finalUsage.outputTokens === 0 && sessionKey) {
     options.onClearSticky?.()
-    await clearStickyAccount(sessionKey, meta.accountId)
+    if (options.restoreStickyAccountId && options.restoreStickyAccountId !== meta.accountId) {
+      await rollbackStickyAccount(sessionKey, meta.accountId, options.restoreStickyAccountId)
+    } else {
+      await clearStickyAccount(sessionKey, meta.accountId)
+    }
   }
   // Apply account/model side effects when a stream emits a terminal error
   // (e.g. quota exhaustion, rate limit, or revoked token) after output started.
@@ -3803,7 +3885,7 @@ async function sendStreaming(
     requestStartedAt: meta.startedAt,
     upstreamModel: modelAudit.upstreamModel,
     modelMismatch: modelAudit.upstreamModel != null
-      && normalizeModelForAudit(modelAudit.upstreamModel) !== normalizeModelForAudit(meta.model),
+      && !upstreamModelsMatchForAudit(meta.model, modelAudit.upstreamModel),
     latencyMs: Date.now() - meta.startedAt,
     firstTokenMs,
     requestInput: meta.requestInput,
@@ -4157,7 +4239,7 @@ async function sendBuffered(
     reasoningEffort: meta.reasoningEffort,
     requestStartedAt: meta.startedAt,
     upstreamModel,
-    modelMismatch: upstreamModel != null && normalizeModelForAudit(upstreamModel) !== normalizeModelForAudit(meta.model),
+    modelMismatch: upstreamModel != null && !upstreamModelsMatchForAudit(meta.model, upstreamModel),
     latencyMs: Date.now() - meta.startedAt,
     requestInput: meta.requestInput,
     sessionKeyHash: meta.sessionKeyHash,
@@ -4187,10 +4269,6 @@ interface ModelAuditState {
 function noteDeclaredModel(value: unknown, state?: ModelAuditState): void {
   if (!state || state.upstreamModel) return
   state.upstreamModel = extractDeclaredModel(value)
-}
-
-function normalizeModelForAudit(model: string): string {
-  return model.trim().toLowerCase()
 }
 
 function summarizeRequestInput(body: Record<string, unknown>): string | null {

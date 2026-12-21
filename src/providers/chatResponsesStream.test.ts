@@ -108,6 +108,22 @@ for (const [provider, create] of Object.entries({ kimi: createKimiResponsesStrea
       const finalCall = events.at(-1).response.output.find((item: any) => item.type === 'function_call')
       expect(finalCall).toMatchObject({ call_id: 'call_split', name: 'get_weather', arguments: '{"city":"Tokyo"}' })
     })
+    it('translates delta.refusal into Responses refusal lifecycle events and final refusal content', () => {
+      const stream = create()
+      const events = [
+        ...stream.transform(chunk({ refusal: 'I cannot ' })),
+        ...stream.transform(chunk({ refusal: 'help with that.' }, 'stop')),
+        ...stream.flush(),
+      ] as any[]
+      expect(events.filter(e => e.type === 'response.content_part.added' && e.part?.type === 'refusal')).toHaveLength(1)
+      expect(events.filter(e => e.type === 'response.refusal.delta').map(e => e.delta)).toEqual(['I cannot ', 'help with that.'])
+      expect(events.find(e => e.type === 'response.refusal.done')).toMatchObject({ refusal: 'I cannot help with that.' })
+      expect(events.find(e => e.type === 'response.content_part.done')).toMatchObject({
+        part: { type: 'refusal', refusal: 'I cannot help with that.' },
+      })
+      const msg = events.at(-1).response.output.find((item: any) => item.type === 'message')
+      expect(msg.content).toEqual([{ type: 'refusal', refusal: 'I cannot help with that.' }])
+    })
   })
 }
 

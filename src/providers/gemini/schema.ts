@@ -32,7 +32,10 @@ export function expandLocalSchemaReferences(root: unknown): unknown {
         input.properties = { ...resolved.properties as object, ...siblings.properties as object }
       }
       if (Array.isArray(resolved.required) && Array.isArray(siblings.required)) {
-        input.required = [...new Set([...resolved.required, ...siblings.required])]
+        const base = resolved.required.filter((item): item is string => typeof item === 'string')
+        const seen = new Set(base)
+        const extra = [...new Set(siblings.required.filter((item): item is string => typeof item === 'string' && !seen.has(item)))].sort()
+        input.required = [...base, ...extra]
       }
     }
     return Object.fromEntries(Object.entries(input)

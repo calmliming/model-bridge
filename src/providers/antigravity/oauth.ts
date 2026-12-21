@@ -57,6 +57,36 @@ function tierOf(value: unknown): string | null {
   return projectOf(value)
 }
 
+function paidPlanFromTierId(tierId: string): 'Plus' | 'Pro' | 'Ultra' | null {
+  const id = tierId.trim().toLowerCase()
+  if (!id.endsWith('-tier')) return null
+  if (id === 'g1-ultra-tier' || id.startsWith('g1-ultra-')) return 'Ultra'
+  if (id === 'g1-pro-tier' || id.startsWith('g1-pro-')) return 'Pro'
+  if (id === 'g1-plus-tier' || id.startsWith('g1-plus-')) return 'Plus'
+  return null
+}
+
+/** Maps Google/Antigravity tier IDs (including g1-plus-tier for Google AI Plus) to display plan names. */
+export function antigravityTierToPlanType(tierId: unknown): string | null {
+  if (typeof tierId !== 'string') return null
+  const trimmed = tierId.trim()
+  if (!trimmed) return null
+  const lower = trimmed.toLowerCase()
+  if (lower === 'free-tier') return 'Free'
+  if (lower === 'g1-plus-tier') return 'Plus'
+  if (lower === 'g1-pro-tier') return 'Pro'
+  if (lower === 'g1-ultra-tier') return 'Ultra'
+  return paidPlanFromTierId(lower) ?? trimmed
+}
+
+/** Reports whether an Antigravity planType or raw tier ID represents a paid tier (Plus/Pro/Ultra). */
+export function isAntigravityPaidPlanType(planType: unknown): boolean {
+  if (typeof planType !== 'string') return false
+  const lower = planType.trim().toLowerCase()
+  if (lower === 'plus' || lower === 'pro' || lower === 'ultra') return true
+  return paidPlanFromTierId(lower) !== null
+}
+
 /** Use only the tier returned by the service; never invent an entitlement or project. */
 export async function fetchAccountMetadata(accessToken: string): Promise<Record<string, unknown>> {
   const data = await antigravityJson(accessToken, 'loadCodeAssist', {

@@ -121,10 +121,10 @@ export const CC_SWITCH_TARGETS: CcSwitchTarget[] = [
     label: 'Claude Code · GLM',
     vendor: 'Zhipu',
     models: {
-      model: 'glm-5.3',
-      sonnetModel: 'glm-5.3',
+      model: 'glm-5.4',
+      sonnetModel: 'glm-5.4',
       haikuModel: 'glm-5.3-flash',
-      opusModel: 'glm-5.3',
+      opusModel: 'glm-5.4',
     },
     provider: 'zhipu',
   },
@@ -133,7 +133,7 @@ export const CC_SWITCH_TARGETS: CcSwitchTarget[] = [
     app: 'codex',
     label: 'Codex CLI · GLM',
     vendor: 'Zhipu',
-    models: { model: 'glm-5.3' },
+    models: { model: 'glm-5.4' },
     provider: 'zhipu',
   },
   {

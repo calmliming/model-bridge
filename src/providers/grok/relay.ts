@@ -189,11 +189,30 @@ function appendGrokToolOutputImageMessage(
   items.push({ type: 'message', role: 'user', content })
 }
 
+function grokReasoningHasContent(content: unknown): boolean {
+  if (content == null) return false
+  if (typeof content === 'string') return content.trim().length > 0
+  if (Array.isArray(content)) return content.length > 0
+  return true
+}
+
+function normalizeGrokReasoningItem(item: Record<string, unknown>): Record<string, unknown> | null {
+  const out: Record<string, unknown> = { ...item }
+  if (out.content === null) delete out.content
+  // xAI's ModelInput decoder requires summary on every reasoning item.
+  if (!Array.isArray(out.summary)) out.summary = []
+  const hasEncrypted = typeof out.encrypted_content === 'string' && out.encrypted_content.length > 0
+  const hasSummary = (out.summary as unknown[]).length > 0
+  // Drop hollow reasoning shells (e.g. after stripping encrypted_content on retry).
+  if (!hasEncrypted && !hasSummary && !grokReasoningHasContent(out.content)) return null
+  return out
+}
+
 /**
  * xAI requires function_call_output.output to be a string. Grok Shell attaches
  * read-file images either to `images` or as structured output parts, so lift
  * those images into one following user message without breaking call/output
- * adjacency.
+ * adjacency. Also normalizes reasoning items for xAI's ModelInput decoder.
  */
 export function sanitizeGrokResponsesInput(input: unknown[]): unknown[] {
   const filtered: unknown[] = []
@@ -201,6 +220,13 @@ export function sanitizeGrokResponsesInput(input: unknown[]): unknown[] {
 
   for (const rawItem of input) {
     const item = recordOf(rawItem)
+    if (item && stringValue(item.type).toLowerCase() === 'reasoning') {
+      appendGrokToolOutputImageMessage(filtered, pendingImages)
+      pendingImages = []
+      const normalized = normalizeGrokReasoningItem(item)
+      if (normalized) filtered.push(normalized)
+      continue
+    }
     if (item?.type === 'agent_message') {
       appendGrokToolOutputImageMessage(filtered, pendingImages)
       pendingImages = []

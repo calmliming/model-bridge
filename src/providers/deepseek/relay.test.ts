@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ensureDeepseekAnthropicThinkingBlocks } from './relay'
+import { clampDeepseekTemperature, ensureDeepseekAnthropicThinkingBlocks } from './relay'
 
 describe('DeepSeek Anthropic thinking history repair', () => {
   it('prepends a single-space thinking block to assistant tool_use turns missing thinking', () => {
@@ -52,5 +52,15 @@ describe('DeepSeek Anthropic thinking history repair', () => {
       messages: [{ role: 'assistant', content: [{ type: 'tool_use', id: 'tu_1', name: 'f', input: {} }] }],
     }
     expect(ensureDeepseekAnthropicThinkingBlocks(effortNone)).toBe(effortNone)
+  })
+
+  it('clamps DeepSeek temperature to [0, 1.99]', () => {
+    expect(clampDeepseekTemperature({ model: 'deepseek-flash', temperature: 2 }).temperature).toBe(1.99)
+    expect(clampDeepseekTemperature({ model: 'deepseek-flash', temperature: 2.5 }).temperature).toBe(1.99)
+    expect(clampDeepseekTemperature({ model: 'deepseek-flash', temperature: -0.3 }).temperature).toBe(0)
+    const inRange = { model: 'deepseek-flash', temperature: 1.5 }
+    expect(clampDeepseekTemperature(inRange)).toBe(inRange)
+    const absent = { model: 'deepseek-flash' }
+    expect(clampDeepseekTemperature(absent)).toBe(absent)
   })
 })

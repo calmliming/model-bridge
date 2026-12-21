@@ -8,6 +8,7 @@ import {
   parseOpenAIImagesRequest,
   summarizeOpenAIImagesRequest,
 } from './images'
+import { accountAllowsImageTier, imageSizeTier, imageTierPreference } from './imageSizeTiers'
 
 function generation(overrides: Record<string, unknown> = {}) {
   return parseOpenAIImagesRequest({ prompt: 'draw a cat', ...overrides }, 'application/json', 'generations')
@@ -363,5 +364,28 @@ describe('OpenAI Images streaming conversion', () => {
       tool_usage: { image_gen: { images: 5, input_tokens: 12, output_tokens: 21 } },
     } })
     expect(parser.result()).toMatchObject({ imageCount: 2, inputTokens: 12, outputTokens: 21 })
+  })
+})
+
+describe('image size tier 1K/2K/4K/8K classification', () => {
+  it('classifies dimensions and explicit labels up to 8K', () => {
+    expect(imageSizeTier('1024x1024')).toBe('1K')
+    expect(imageSizeTier('2048x1024')).toBe('2K')
+    expect(imageSizeTier('4096x2048')).toBe('4K')
+    expect(imageSizeTier('5120x2880')).toBe('8K')
+    expect(imageSizeTier('8192x4096')).toBe('8K')
+    expect(imageSizeTier('8k')).toBe('8K')
+    expect(imageSizeTier('8K')).toBe('8K')
+  })
+
+  it('checks 8K tier restrictions and scores account preferences across 4 tiers', () => {
+    expect(accountAllowsImageTier({ imageSizeTiers: ['8K'] }, '8K')).toBe(true)
+    expect(accountAllowsImageTier({ imageSizeTiers: ['1K', '2K', '4K'] }, '8K')).toBe(false)
+    expect(accountAllowsImageTier({ imageSizeTiers: [] }, '8K')).toBe(true)
+    expect(imageTierPreference({ imageSizeTiers: ['8K'] })).toBe(1)
+    expect(imageTierPreference({ imageSizeTiers: ['4K'] })).toBe(2)
+    expect(imageTierPreference({ imageSizeTiers: ['2K'] })).toBe(3)
+    expect(imageTierPreference({ imageSizeTiers: ['1K'] })).toBe(4)
+    expect(imageTierPreference({ imageSizeTiers: ['1K', '2K', '4K', '8K'] })).toBe(0)
   })
 })

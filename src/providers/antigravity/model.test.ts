@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { antigravityThinkingLevel, resolveAntigravityModel } from './model'
+import {
+  antigravityThinkingLevel,
+  resolveAntigravityModel,
+  trimGeminiThinkingTierSuffix,
+  upstreamModelsMatchForAudit,
+} from './model'
 
 describe('Antigravity model variants', () => {
   const model = 'gemini-3.8-flash'
@@ -26,5 +31,17 @@ describe('Antigravity model variants', () => {
   it('falls back only to variants present in this account catalog', () => {
     expect(resolveAntigravityModel(model, [{ id: `${model}-tiered` }], 'low')).toBe(`${model}-tiered`)
     expect(resolveAntigravityModel(model, [{ id: 'gemini-other-high' }], 'low')).toBe(model)
+  })
+
+  it('treats Gemini thinking-tier sent models matching base upstream modelVersion as equivalent for audit', () => {
+    expect(trimGeminiThinkingTierSuffix('gemini-4-hydrogen-xhigh')).toEqual({ base: 'gemini-4-hydrogen', stripped: true })
+    expect(trimGeminiThinkingTierSuffix('gemini-3.8-flash-low')).toEqual({ base: 'gemini-3.8-flash', stripped: true })
+    expect(trimGeminiThinkingTierSuffix('gemini-3.8-flash')).toEqual({ base: 'gemini-3.8-flash', stripped: false })
+
+    expect(upstreamModelsMatchForAudit('gemini-4-hydrogen-high', 'gemini-4-hydrogen')).toBe(true)
+    expect(upstreamModelsMatchForAudit('models/gemini-3.8-flash-low', 'models/gemini-3.8-flash')).toBe(true)
+    expect(upstreamModelsMatchForAudit('gemini-4-hydrogen-high', 'gemini-4-hydrogen-low')).toBe(false)
+    expect(upstreamModelsMatchForAudit('gemini-4-hydrogen', 'gemini-4-hydrogen-high')).toBe(false)
+    expect(upstreamModelsMatchForAudit('claude-sonnet-5', 'claude-opus-5')).toBe(false)
   })
 })

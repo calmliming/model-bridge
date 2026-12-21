@@ -30,4 +30,38 @@ describe('Gemini local schema references', () => {
     const contents = [{ role: 'model', parts: [{ text: 'x', thoughtSignature: 'sig' }] }]
     expect(sanitizeGeminiBody({ contents }).contents).toBe(contents)
   })
+  it('merges appended required properties in deterministic sorted order when expanding $ref siblings', () => {
+    const parameters = {
+      type: 'object',
+      properties: {
+        payload: {
+          $ref: '#/$defs/base',
+          properties: { b: { type: 'string' } },
+          required: ['m', 'a', 'z', 'b'],
+        },
+      },
+      $defs: {
+        base: {
+          type: 'object',
+          properties: { z: { type: 'string' }, a: { type: 'string' }, m: { type: 'string' } },
+          required: ['z'],
+        },
+      },
+    }
+    expect(sanitize(parameters)).toEqual({
+      type: 'object',
+      properties: {
+        payload: {
+          type: 'object',
+          properties: {
+            z: { type: 'string' },
+            a: { type: 'string' },
+            m: { type: 'string' },
+            b: { type: 'string' },
+          },
+          required: ['z', 'a', 'b', 'm'],
+        },
+      },
+    })
+  })
 })

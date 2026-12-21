@@ -205,3 +205,67 @@ describe('HTTP 408 timeout failover, mid-stream terminal classification, and per
     expect(extractRequestedReasoningEffort({ input: 'hi' })).toBeNull()
   })
 })
+
+describe('Sub2API v0.2.30-v0.2.31 rate-limit and stream error regressions', () => {
+  it('parses Zhipu 1308/1310 Beijing reset timestamps for quota exhaustion cooldowns', async () => {
+    const body = {
+      error: {
+        code: '1308',
+        message: '已达到 5 小时使用上限，您的限额将在 2026-10-27 18:30:00 重置',
+      },
+    }
+    const failure = await classifyUpstreamFailure('zhipu', Response.json(body, { status: 429 }))
+    expect(failure).toMatchObject({
+      penalty: 'rate_limited',
+      retryable: true,
+      accountScoped: true,
+      resetAt: Date.parse('2026-10-27T18:30:00+08:00'),
+    })
+
+    // Unparseable or out-of-range (>35d) timestamp falls back to CN quota exhaustion cooldown.
+    const farFuture = {
+      error: {
+        code: '1310',
+        message: '已达到每周使用上限，将于 2027-01-15 00:00:00 重置',
+      },
+    }
+    expect((await classifyUpstreamFailure('zhipu', Response.json(farFuture, { status: 429 }))).resetAt)
+      .toBe(now + config.CN_QUOTA_EXHAUSTED_COOLDOWN_MS)
+  })
+
+  it('treats Kimi engine_overloaded_error 429 as a short CN frequency cooldown', async () => {
+    const failure = await classifyUpstreamFailure('kimi', Response.json({
+      error: { type: 'engine_overloaded_error', message: 'The engine is currently overloaded, please try again later.' },
+    }, { status: 429 }))
+    expect(failure).toMatchObject({
+      penalty: 'rate_limited',
+      retryable: true,
+      accountScoped: true,
+      resetAt: now + config.CN_RATE_LIMIT_COOLDOWN_MS,
+    })
+  })
+
+  it('rounds sub-second Gemini 429 reset hints (ms/us/ns) up to 1s instead of falling back to a long cooldown', async () => {
+    for (const delay of ['500ms', '250us', '120µs', '900000ns']) {
+      const failure = await classifyUpstreamFailure('gemini', Response.json({
+        error: {
+          status: 'RESOURCE_EXHAUSTED',
+          message: `Quota exceeded. Please retry in ${delay}.`,
+          details: [{ '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: delay }],
+        },
+      }, { status: 429 }), 'gemini-3.8-flash')
+      expect(failure).toMatchObject({
+        penalty: 'rate_limited',
+        retryable: true,
+        resetAt: now + 1000,
+      })
+    }
+  })
+
+  it('treats deterministic OpenAI stream client errors as non-retryable without account penalty', async () => {
+    const error = { code: 'invalid_image_format', message: 'You uploaded an unsupported image.' }
+    expect(await classifyBufferedResponsesFailure('openai', failed(error))).toEqual({ penalty: null, retryable: false })
+    expect(await classifyMidStreamTerminalFailure('openai', { type: 'response.failed', response: { error } }))
+      .toEqual({ penalty: null, retryable: false })
+  })
+})

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   fetchOpenAIQuota,
+  isOpenAIQuotaTokenRevokedBody,
   openAIAccountIdFromMetadata,
   OpenAIQuotaError,
   resetOpenAIQuota,
@@ -183,5 +184,22 @@ describe('resetOpenAIQuota', () => {
   it('raises an error when no reset credit is available', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('no credit', { status: 429 })))
     await expect(resetOpenAIQuota('tok', 'acct')).rejects.toBeInstanceOf(OpenAIQuotaError)
+  })
+
+  it('flags tokenRevoked on permanent 401 auth errors during quota probes', async () => {
+    expect(isOpenAIQuotaTokenRevokedBody('{"error":{"code":"token_revoked"}}')).toBe(true)
+    expect(isOpenAIQuotaTokenRevokedBody('{"error":{"code":"token_invalidated"}}')).toBe(true)
+    expect(isOpenAIQuotaTokenRevokedBody('{"error":{"message":"Encountered invalidated OAuth token for user"}}')).toBe(true)
+    expect(isOpenAIQuotaTokenRevokedBody('{"error":{"code":"expired_token","message":"Encountered invalidated OAuth token"}}')).toBe(false)
+    expect(isOpenAIQuotaTokenRevokedBody('{"detail":"temporary unauthorized"}')).toBe(false)
+
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      error: { code: 'token_revoked', message: 'Your OAuth token has been revoked.' },
+    }), { status: 401 })))
+    await expect(fetchOpenAIQuota('tok', 'acct')).rejects.toMatchObject({
+      name: 'OpenAIQuotaError',
+      statusCode: 401,
+      tokenRevoked: true,
+    })
   })
 })

@@ -10,6 +10,7 @@ import {
   computeSessionKey,
   getStickyAccountId,
   resetStickyBindings,
+  rollbackStickyAccount,
 } from './session'
 
 afterEach(() => resetStickyBindings())
@@ -318,5 +319,37 @@ describe('computeSessionKey', () => {
   it('returns null when no fingerprint can be derived', () => {
     expect(computeSessionKey('claude', 'k1', {}, {})).toBeNull()
     expect(computeSessionKey('claude', 'k1', {}, { model: 'x', stream: true })).toBeNull()
+  })
+
+  it('derives sticky session keys from previous_interaction_id for gemini and sub2api', () => {
+    expect(computeSessionInfo('gemini', 'k1', {}, { previous_interaction_id: 'int_abc123' })).toMatchObject({
+      key: 'gemini:k1:i:int_abc123',
+      source: 'metadata',
+    })
+    expect(computeSessionInfo('sub2api', 'k1', {}, { previous_interaction_id: 'int_abc123' })).toMatchObject({
+      key: 'sub2api:k1:i:int_abc123',
+      source: 'metadata',
+    })
+    expect(computeSessionInfo('openai', 'k1', {}, { previous_interaction_id: 'int_abc123' })).toBeNull()
+  })
+
+  it('rolls back tentative sticky bindings via CAS without clobbering concurrent rebinds', async () => {
+    // New binding (previous = null) rolls back to deleted when still matching failedAccountId.
+    await bindStickyAccount('rb-1', 'acc-bad', null, 1_000)
+    await rollbackStickyAccount('rb-1', 'acc-bad', null, 2_000)
+    expect(await getStickyAccountId('rb-1', 2_000)).toBeNull()
+
+    // Rebind (previous = acc-good) rolls back to acc-good when still matching acc-bad.
+    await bindStickyAccount('rb-2', 'acc-good', null, 1_000)
+    await bindStickyAccount('rb-2', 'acc-bad', 'acc-good', 2_000)
+    await rollbackStickyAccount('rb-2', 'acc-bad', 'acc-good', 3_000)
+    expect(await getStickyAccountId('rb-2', 3_000)).toBe('acc-good')
+
+    // Concurrent switch to acc-new must NOT be overwritten by stale rollback of acc-bad.
+    await bindStickyAccount('rb-3', 'acc-good', null, 1_000)
+    await bindStickyAccount('rb-3', 'acc-bad', 'acc-good', 2_000)
+    await bindStickyAccount('rb-3', 'acc-new', 'acc-bad', 3_000)
+    await rollbackStickyAccount('rb-3', 'acc-bad', 'acc-good', 4_000)
+    expect(await getStickyAccountId('rb-3', 4_000)).toBe('acc-new')
   })
 })

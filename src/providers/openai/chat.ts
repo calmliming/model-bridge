@@ -5,7 +5,7 @@ import { normalizeUpstreamError, type UpstreamErrorDetails } from '../../http/up
 import { emptyUsage, parseCacheWrite1hTokens, usageWithCachedInput, type EphemeralCacheCreation, type UsageData } from '../types'
 import { createFunctionCallTracker } from './toolCalls'
 import { withResponsesFrameType } from './responseFields'
-import { acceptsOpenAISamplingParams, parseGpt63Astra } from './models'
+import { acceptsOpenAISamplingParams, parseGpt63Astra, usesCacheableCodexDeveloperPrefix } from './models'
 import { ProviderRequestError } from '../requestError'
 import type { PeekVerdict } from '../streamPeek'
 import { upgradeLegacyFunctionCalling } from '../legacyFunctions'
@@ -247,6 +247,7 @@ export function chatCompletionsToResponses(request: Record<string, unknown>): Re
   const body = upgradeLegacyFunctionCalling(request)
   const messages = Array.isArray(body.messages) ? (body.messages as ChatMessage[]) : []
   const allowAudio = !!parseGpt63Astra(body.model)
+  const keepSystemInInput = usesCacheableCodexDeveloperPrefix(body.model)
   const instructions: string[] = []
   const input: Array<Record<string, unknown>> = []
 
@@ -259,9 +260,11 @@ export function chatCompletionsToResponses(request: Record<string, unknown>): Re
 
     if (role === 'system' || role === 'developer') {
       if (!text) continue
-      // Leading system/developer turns become top-level instructions; mid-conversation
-      // system turns keep their chronological position as developer items in input.
-      if (input.length === 0) {
+      // GPT-6.2/6.3 bill top-level instructions uncached, so keep even leading
+      // system/developer prompts in input as cacheable developer messages.
+      // Earlier models promote leading system/developer turns into top-level
+      // instructions while keeping mid-conversation turns in place.
+      if (input.length === 0 && !keepSystemInInput) {
         instructions.push(text)
       } else {
         input.push({
@@ -750,6 +753,11 @@ function chatErrorFromEvent(event: ResponsesStreamEvent, fallbackMessage: string
   return { ...error, type: error.type ?? error.code }
 }
 
+function isContextWindowOverflowMessage(message: string): boolean {
+  return /\b(?:maximum|max) context length\b/i.test(message) ||
+    (/\bcontext (?:window|length)\b/i.test(message) && /\b(?:exceed(?:s|ed)?|too (?:large|long))\b/i.test(message))
+}
+
 /** These errors require different input; switching accounts cannot recover the request. */
 export function isResponsesInputError(error: { code?: unknown; type?: unknown; message?: unknown } | null): boolean {
   if (!error) return false
@@ -758,13 +766,123 @@ export function isResponsesInputError(error: { code?: unknown; type?: unknown; m
   if (['invalid_encrypted_content', 'context_length_exceeded', 'context_too_large'].includes(code || type)) return true
   if (code && code !== 'invalid_request_error') return false
   if ((type !== 'invalid_request_error' && code !== 'invalid_request_error') || typeof error.message !== 'string') return false
-  return /\b(?:maximum|max) context length\b/i.test(error.message) ||
-    (/\bcontext (?:window|length)\b/i.test(error.message) && /\b(?:exceed(?:s|ed)?|too (?:large|long))\b/i.test(error.message))
+  return isContextWindowOverflowMessage(error.message)
+}
+
+const DETERMINISTIC_CLIENT_ERROR_CODES = new Set([
+  'invalid_request',
+  'invalid_request_error',
+  'bad_request_error',
+  'invalid_argument',
+  'invalid_value',
+  'invalid_type',
+  'invalid_prompt',
+  'invalid_json_schema',
+  'invalid_encrypted_content',
+  'invalid_image',
+  'invalid_image_format',
+  'invalid_image_url',
+  'invalid_base64_image',
+  'invalid_file',
+  'missing_required_parameter',
+  'unknown_parameter',
+  'unsupported_value',
+  'unsupported_parameter',
+  'context_length_exceeded',
+  'context_too_large',
+  'string_above_max_length',
+  'integer_below_min_value',
+  'array_above_max_length',
+  'previous_response_not_found',
+  'thinking_signature_invalid',
+  'cyber_policy',
+  'content_policy_violation',
+])
+
+const NON_CLIENT_PROVIDER_ERROR_CODES = new Set([
+  'insufficient_quota',
+  'billing_hard_limit_reached',
+  'usage_limit_reached',
+  'quota_exceeded',
+  'rate_limit_exceeded',
+  'rate_limit_error',
+  'model_not_found',
+  'model_not_available',
+  'unsupported_model',
+  'model_not_supported',
+  'authentication_error',
+  'permission_error',
+  'permission_denied',
+  'invalid_api_key',
+  'token_expired',
+  'token_revoked',
+])
+
+const GENERIC_SERVER_ERROR_CODES = new Set([
+  'server_error',
+  'internal_server_error',
+  'internal_error',
+  'upstream_error',
+  'service_unavailable',
+  'overloaded_error',
+  'api_error',
+])
+
+const PROVIDER_OR_AUTH_MARKERS = [
+  'insufficient_quota',
+  'billing_hard_limit',
+  'usage_limit',
+  'quota_exceeded',
+  'rate_limit',
+  'model_not_found',
+  'model not found',
+  'model is not supported',
+  'unknown model',
+  'unknown provider for model',
+  'unauthorized',
+  'authentication',
+  'invalid_api_key',
+  'token_expired',
+  'token expired',
+  'token_revoked',
+  'access denied',
+  'forbidden',
+  'permission_error',
+  'permission_denied',
+] as const
+
+/**
+ * Reports whether an SSE error / response.failed payload is a deterministic
+ * HTTP 400 client request error (never an account, quota, auth or transient fault).
+ */
+export function isOpenAIStreamDeterministicClientError(
+  error: Record<string, unknown> | null | undefined,
+  fallbackMessage = '',
+): boolean {
+  if (!error) return false
+  const explicitStatus = explicitErrorStatus(error)
+  if (explicitStatus !== undefined && explicitStatus !== 400) return false
+  const code = typeof error.code === 'string' ? error.code.trim().toLowerCase() : ''
+  const type = typeof error.type === 'string' ? error.type.trim().toLowerCase() : ''
+  const message = typeof error.message === 'string' && error.message.trim() ? error.message.trim() : fallbackMessage
+  if (NON_CLIENT_PROVIDER_ERROR_CODES.has(code) || NON_CLIENT_PROVIDER_ERROR_CODES.has(type)) return false
+  const combined = `${message} ${code} ${type}`.toLowerCase()
+  if (PROVIDER_OR_AUTH_MARKERS.some(marker => combined.includes(marker))) return false
+  if (isResponsesInputError({ code, type, message }) || isContextWindowOverflowMessage(message)) return true
+  if (code === 'cyber_policy' || type === 'cyber_policy' || combined.includes('cyber_policy')) return true
+  if (combined.includes('temporary') || combined.includes('try again') || combined.includes('please retry') ||
+      combined.includes('overloaded') || combined.includes('capacity')) {
+    return false
+  }
+  if (GENERIC_SERVER_ERROR_CODES.has(code) || GENERIC_SERVER_ERROR_CODES.has(type)) return false
+  if (type.includes('invalid_request') || type === 'bad_request_error' || type === 'content_policy_violation') return true
+  if (DETERMINISTIC_CLIENT_ERROR_CODES.has(code)) return true
+  return explicitStatus === 400 && !code && !type
 }
 
 function responseFailureHttpStatus(error: UpstreamErrorDetails): number {
   const { code, message } = error
-  if (isResponsesInputError(error)) return 400
+  if (isOpenAIStreamDeterministicClientError(error as unknown as Record<string, unknown>, message)) return 400
   const normalized = `${code} ${message}`.toLowerCase()
   if (
     normalized.includes('rate_limit') ||
@@ -861,11 +979,20 @@ export function responsesSseToChatCompletion(
   // Failure with no usable content/tool output: surface an OpenAI-style error
   // body instead of a hollow success, and flag the usage record as an error.
   if (failure && !incompleteFinish) {
+    const httpStatus = failure.httpStatus ?? responseFailureHttpStatus(failure.error)
+    const deterministic = isOpenAIStreamDeterministicClientError(failure.error as unknown as Record<string, unknown>, failure.error.message)
+    const normalizedCode = isContextWindowOverflowMessage(failure.error.message) &&
+      (failure.error.code === 'server_error' || failure.error.code === 'upstream_error')
+      ? 'context_length_exceeded'
+      : failure.error.code
+    const errorBody = deterministic && (failure.error.type !== 'invalid_request_error' || normalizedCode !== failure.error.code)
+      ? { ...failure.error, type: 'invalid_request_error', code: normalizedCode }
+      : failure.error
     return {
-      body: { error: failure.error },
+      body: { error: errorBody },
       usage: parsedUsage,
       status: 'error',
-      httpStatus: failure.httpStatus ?? responseFailureHttpStatus(failure.error),
+      httpStatus,
     }
   }
 

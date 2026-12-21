@@ -183,6 +183,21 @@ describe('Antigravity Messages conversion', () => {
     expect(() => messagesToGemini(body, scope.model)).toThrowError(expect.objectContaining({ statusCode: 400 }))
     expect(mocks.fetch).not.toHaveBeenCalled()
   })
+
+  it('strips leading x-anthropic-billing-header lines and drops empty billing-only blocks for Gemini models', () => {
+    const body = {
+      system: [
+        { type: 'text', text: 'x-anthropic-billing-header: cc_version=2.1.70; cc_entrypoint=cli; cch=abc;\nActual system prompt' },
+        { type: 'text', text: 'x-anthropic-billing-header: standalone-only;' },
+        { type: 'text', text: 'Second system block' },
+      ],
+      messages: [{ role: 'user', content: 'hi' }],
+    }
+    expect(messagesToGemini(body, 'gemini-3.8-flash').systemInstruction).toEqual({
+      role: 'user',
+      parts: [{ text: 'Actual system prompt' }, { text: 'Second system block' }],
+    })
+  })
 })
 
 describe('Antigravity response lifecycle', () => {

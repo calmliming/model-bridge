@@ -109,6 +109,7 @@ export function chatCompletionsToClaudeMessages(
   const messages = Array.isArray(body.messages) ? (body.messages as ChatMessage[]) : []
   const systemParts: string[] = []
   const anthMessages: AnthropicMessage[] = []
+  let seenAssistant = false
 
   const push = (role: 'user' | 'assistant', blocks: AnthropicBlock[]): void => {
     if (!blocks.length) return
@@ -121,7 +122,14 @@ export function chatCompletionsToClaudeMessages(
     const role = msg.role
     if (role === 'system' || role === 'developer') {
       const text = contentToText(msg.content)
-      if (text) systemParts.push(text)
+      if (!text) continue
+      if (!seenAssistant) {
+        systemParts.push(text)
+      } else {
+        // Keep mid-conversation system/developer messages in place so the
+        // top-level system prefix stays stable across turns for prompt caching.
+        push('user', [{ type: 'text', text: `<system-reminder>\n${text}\n</system-reminder>` }])
+      }
       continue
     }
     if (role === 'tool') {
@@ -136,6 +144,7 @@ export function chatCompletionsToClaudeMessages(
       continue
     }
     if (role === 'assistant') {
+      seenAssistant = true
       const blocks: AnthropicBlock[] = []
       const text = contentToText(msg.content)
       if (text) blocks.push({ type: 'text', text })

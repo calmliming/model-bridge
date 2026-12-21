@@ -207,7 +207,7 @@ const oauthFinishSchema = z
 
 const accountUpdateSchema = z
   .object({
-    imageSizeTiers: z.array(z.enum(['1K', '2K', '4K'])).max(3).transform(values => [...new Set(values)]).optional(),
+    imageSizeTiers: z.array(z.enum(['1K', '2K', '4K', '8K'])).max(4).transform(values => [...new Set(values)]).optional(),
     upstreamRequestIdHeader: z.string().trim().refine(isRequestIdHeader).nullable().optional(),
     status: z.enum(['active', 'disabled']).optional(),
     weight: z.number().int().min(1).max(100).optional(),

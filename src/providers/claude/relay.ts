@@ -61,6 +61,9 @@ const MAX_CACHE_BREAKPOINTS = 4
 const BILLING_HEADER_PREFIX = 'x-anthropic-billing-header:'
 const DATELINE_PATTERN = /Today(['\u2019\u02bc\u02b9])s date is (\d{4})([-/])(\d{2})\3(\d{2})\./g
 const SYSTEM_REMINDER_PATTERN = /<system-reminder>[\s\S]*?<\/system-reminder>/g
+const CLAUDE_THIRD_PARTY_MARKER_PATTERN = /\bclaude-(?:[a-z0-9]+-)+3p\b/i
+const CC_THIRD_PARTY_ENTRYPOINT_PATTERN = /\bcc_entrypoint=claude-(?:[a-z0-9]+-)+3p([;\s]|$)/gi
+const CLAUDE_CLI_VERSION_UA_PATTERN = /^claude-cli\/(\d+\.\d+\.\d+)\b/i
 
 // Identity prefixes that mark genuine Claude Code traffic. The CLI uses a
 // different variant per surface (main CLI / Agent SDK / sub-agents / compact);
@@ -95,8 +98,37 @@ function normalizeSystemBlock(block: SystemBlock): SystemBlock {
   let text = normalizeDatelineText(block.text)
   if (text.startsWith(BILLING_HEADER_PREFIX)) {
     text = text.replace(/\bcc_version=\d+\.\d+\.\d+/g, `cc_version=${CLI_VERSION}`)
+    text = text.replace(CC_THIRD_PARTY_ENTRYPOINT_PATTERN, 'cc_entrypoint=cli$1')
   }
   return text === block.text ? block : { ...block, text }
+}
+
+export function hasClaudeThirdPartyMarker(ua: string | undefined): boolean {
+  return typeof ua === 'string' && CLAUDE_THIRD_PARTY_MARKER_PATTERN.test(ua.trim())
+}
+
+/** Strips claude-*-3p third-party markers from OAuth User-Agent while preserving valid CLI versions. */
+export function sanitizeClaudeOAuthUserAgent(ua: string | undefined, fallback = USER_AGENT): string {
+  const trimmed = typeof ua === 'string' ? ua.trim() : ''
+  if (!trimmed) return fallback
+  if (!CLAUDE_THIRD_PARTY_MARKER_PATTERN.test(trimmed)) return trimmed
+  const versionMatch = CLAUDE_CLI_VERSION_UA_PATTERN.exec(trimmed)
+  if (versionMatch?.[1]) return `claude-cli/${versionMatch[1]} (external, cli)`
+  return fallback
+}
+
+function sanitizePassthroughThirdPartyBilling(body: Record<string, unknown>): Record<string, unknown> {
+  if (!Array.isArray(body.system)) return body
+  let changed = false
+  const nextSystem = (body.system as SystemBlock[]).map((block) => {
+    if (block?.type !== 'text' || typeof block.text !== 'string') return block
+    if (!block.text.startsWith(BILLING_HEADER_PREFIX)) return block
+    const nextText = block.text.replace(CC_THIRD_PARTY_ENTRYPOINT_PATTERN, 'cc_entrypoint=cli$1')
+    if (nextText === block.text) return block
+    changed = true
+    return { ...block, text: nextText }
+  })
+  return changed ? { ...body, system: nextSystem } : body
 }
 
 function normalizeMessageBlock(block: unknown): unknown {
@@ -325,30 +357,40 @@ function systemHasCacheControl(system: SystemBlock[]): boolean {
  */
 const CLAUDE_CODE_COMPACT_PREAMBLE = 'CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\n\n'
 
+function contentHasCompactPrompt(content: unknown): boolean {
+  if (typeof content === 'string') return content.startsWith(CLAUDE_CODE_COMPACT_PREAMBLE)
+  if (Array.isArray(content)) {
+    return content.some(block =>
+      !!block && typeof block === 'object' && !Array.isArray(block) &&
+      (block as Record<string, unknown>).type === 'text' &&
+      typeof (block as Record<string, unknown>).text === 'string' &&
+      ((block as Record<string, unknown>).text as string).startsWith(CLAUDE_CODE_COMPACT_PREAMBLE),
+    )
+  }
+  return false
+}
+
 /**
  * Claude Code compaction requests summarize a conversation once and immediately
  * discard the old history, so writing their cache breakpoint at 5m avoids
  * paying 1h cache-write rates for throwaway context while still reading a 1h prefix.
+ * Checks the last user message and any trailing system messages after it.
  */
 export function isClaudeCodeCompactionRequest(body: Record<string, unknown>): boolean {
   if (!Array.isArray(body.messages)) return false
-  for (let i = body.messages.length - 1; i >= 0; i--) {
-    const raw = body.messages[i]
+  let closing: unknown[] = []
+  for (const raw of body.messages) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue
     const msg = raw as Record<string, unknown>
-    if (msg.role !== 'user') continue
-    if (typeof msg.content === 'string') return msg.content.startsWith(CLAUDE_CODE_COMPACT_PREAMBLE)
-    if (Array.isArray(msg.content)) {
-      return msg.content.some(block =>
-        !!block && typeof block === 'object' && !Array.isArray(block) &&
-        (block as Record<string, unknown>).type === 'text' &&
-        typeof (block as Record<string, unknown>).text === 'string' &&
-        ((block as Record<string, unknown>).text as string).startsWith(CLAUDE_CODE_COMPACT_PREAMBLE),
-      )
+    if (msg.role === 'user') {
+      closing = [msg.content]
+    } else if (msg.role === 'system' && closing.length > 0) {
+      if (typeof msg.content === 'string' || Array.isArray(msg.content)) {
+        closing.push(msg.content)
+      }
     }
-    return false
   }
-  return false
+  return closing.some(contentHasCompactPrompt)
 }
 
 function withSystemCacheBreakpoint(system: SystemBlock[], body: Record<string, unknown>): SystemBlock[] {
@@ -456,7 +498,7 @@ export function relayClaudeMessages(
   const passthrough = clientUserAgent?.startsWith('claude-cli/') ||
     Object.hasOwn(body, 'safeguards') ||
     (Array.isArray(body.system) && isBillingHeaderBlock(body.system[0]))
-  const payload = passthrough ? body : normalizeClaudeMessagesBody(body)
+  const payload = passthrough ? sanitizePassthroughThirdPartyBilling(body) : normalizeClaudeMessagesBody(body)
   const protocolHeaders = claudeProtocolHeaders(clientHeaders)
   const clientBeta = protocolHeaders['anthropic-beta']
   // Keep every client capability, including future flags. OAuth still needs
@@ -464,6 +506,9 @@ export function relayClaudeMessages(
   const suppliedBetas = new Set(clientBeta?.split(',').map(value => value.trim()))
   const missingBetas = ANTHROPIC_BETAS.filter(beta => !suppliedBetas.has(beta))
   const beta = clientBeta ? [clientBeta, ...missingBetas].join(',') : ANTHROPIC_BETA
+  const outboundUserAgent = passthrough && clientUserAgent
+    ? sanitizeClaudeOAuthUserAgent(clientUserAgent, USER_AGENT)
+    : USER_AGENT
   return fetchWithConnectTimeout(ANTHROPIC_MESSAGES_URL, {
     method: 'POST',
     headers: {
@@ -472,7 +517,7 @@ export function relayClaudeMessages(
       ...protocolHeaders,
       'anthropic-beta': withoutConflictingToolsetBeta(beta, payload),
       'content-type': 'application/json',
-      'user-agent': passthrough && clientUserAgent ? clientUserAgent : USER_AGENT,
+      'user-agent': outboundUserAgent,
       accept: body.stream === true ? 'text/event-stream' : 'application/json',
       ...STAINLESS_HEADERS,
     },

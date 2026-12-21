@@ -47,12 +47,23 @@ export function ensureDeepseekAnthropicThinkingBlocks(body: Record<string, unkno
   return changed ? { ...body, messages } : body
 }
 
+// DashScope/Bailian rejects temperature >= 2 (misleading "'temperature' must be Float")
+// and negative values; clamping into [0, 1.99] avoids 400s with negligible sampling impact.
+const DEEPSEEK_MAX_TEMPERATURE = 1.99
+
+export function clampDeepseekTemperature(body: Record<string, unknown>): Record<string, unknown> {
+  const temp = body.temperature
+  if (typeof temp !== 'number' || !Number.isFinite(temp)) return body
+  const clamped = temp < 0 ? 0 : temp >= 2 ? DEEPSEEK_MAX_TEMPERATURE : temp
+  return clamped === temp ? body : { ...body, temperature: clamped }
+}
+
 /** Relays a /v1/messages request to DeepSeek using its Anthropic-compatible endpoint. */
 export function relayDeepseekMessages(
   apiKey: string,
   body: Record<string, unknown>,
 ): Promise<Response> {
-  const prepared = ensureDeepseekAnthropicThinkingBlocks(body)
+  const prepared = clampDeepseekTemperature(ensureDeepseekAnthropicThinkingBlocks(body))
   return fetchWithConnectTimeout(DEEPSEEK_MESSAGES_URL, {
     method: 'POST',
     headers: {

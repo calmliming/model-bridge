@@ -332,6 +332,7 @@ describe('model discovery', () => {
   it('discovers MiniMax H3-Image variants through the native MiniMax routes', () => {
     const images = ['MiniMax-H3-Image', 'MiniMax-H3-Image-Highspeed']
     expect(listModelIdsForKey({ allowedProviders: ['minimax'], allowedModels: null })).toEqual([
+      'MiniMax-M4', 'MiniMax-M4-Highspeed', 'MiniMax-M3.1-Flash',
       'MiniMax-M3', 'MiniMax-M2.7', 'MiniMax-M2.7-highspeed', 'MiniMax-M2.5',
       ...images,
     ])
@@ -374,6 +375,18 @@ describe('model discovery', () => {
         name: 'models/gemini-4-carbon',
         version: '001',
         displayName: 'Gemini 4 Carbon',
+        supportedGenerationMethods: ['generateContent', 'streamGenerateContent']
+      },
+      {
+        name: 'models/gemini-4-neon',
+        version: '001',
+        displayName: 'Gemini 4 Neon',
+        supportedGenerationMethods: ['generateContent', 'streamGenerateContent']
+      },
+      {
+        name: 'models/gemini-helium',
+        version: '001',
+        displayName: 'Gemini Helium',
         supportedGenerationMethods: ['generateContent', 'streamGenerateContent']
       },
       {
@@ -436,8 +449,16 @@ describe('model discovery', () => {
         displayName: 'Gemini 3.1 Pro Preview Customtools',
         supportedGenerationMethods: ['generateContent', 'streamGenerateContent']
       },
-      ...[['gemini-3.1-flash-lite-image', 'Gemini 3.1 Flash Lite Image'], ['gemini-3.1-flash-image-preview', 'Gemini 3.1 Flash Image Preview'], ['gemini-3-pro-image-preview', 'Gemini 3 Pro Image Preview']].map(([id, name]) => ({ name: 'models/' + id, displayName: name, version: '001', supportedGenerationMethods: ['generateContent', 'streamGenerateContent'] }))
+      ...[['gemini-3.1-flash-lite-image', 'Gemini 3.1 Flash Lite Image'], ['gemini-3.1-flash-image-preview', 'Gemini 3.1 Flash Image Preview'], ['gemini-3-pro-image-preview', 'Gemini 3 Pro Image Preview'], ['gemini-nano-banana-3', 'Gemini Nano Banana 3']].map(([id, name]) => ({ name: 'models/' + id, displayName: name, version: '001', supportedGenerationMethods: ['generateContent', 'streamGenerateContent'] }))
     ])
+  })
+
+  it('discovers glm-5.4, gemini-4-neon, gemini-helium, gemini-nano-banana-3, and MiniMax M4/M3.1 models', () => {
+    expect(listModelIdsForKey({ allowedProviders: ['zhipu'], allowedModels: null })).toContain('glm-5.4')
+    const geminiIds = listModelIdsForKey({ allowedProviders: ['gemini'], allowedModels: null })
+    expect(geminiIds).toEqual(expect.arrayContaining(['gemini-4-neon', 'gemini-helium', 'gemini-nano-banana-3']))
+    const minimaxIds = listModelIdsForKey({ allowedProviders: ['minimax'], allowedModels: null })
+    expect(minimaxIds).toEqual(expect.arrayContaining(['MiniMax-M4', 'MiniMax-M4-Highspeed', 'MiniMax-M3.1-Flash']))
   })
 })
 

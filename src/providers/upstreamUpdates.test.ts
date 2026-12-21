@@ -46,7 +46,17 @@ describe('Sub2API v0.2.16 model compatibility', () => {
     expect(init.headers['anthropic-beta']).toContain('future-feature')
   })
   it('lists both new models through native and aggregator model discovery', () => {
-    for (const [provider, model] of [['claude', 'claude-haiku-5-5'], ['gemini', 'gemini-4-argon'], ['gemini', 'gemini-4-carbon'], ['gemini', 'gemini-4-hydrogen']] as const) {
+    for (const [provider, model] of [
+      ['claude', 'claude-haiku-5-5'],
+      ['gemini', 'gemini-4-argon'],
+      ['gemini', 'gemini-4-carbon'],
+      ['gemini', 'gemini-4-neon'],
+      ['gemini', 'gemini-helium'],
+      ['gemini', 'gemini-4-hydrogen'],
+      ['minimax', 'MiniMax-M4'],
+      ['minimax', 'MiniMax-M4-Highspeed'],
+      ['minimax', 'MiniMax-M3.1-Flash'],
+    ] as const) {
       expect(listModelIdsForKey({ allowedProviders: [provider], allowedModels: null })).toContain(model)
       expect(listModelIdsForKey({ allowedProviders: ['sub2api'], allowedModels: null })).toContain(model)
     }
@@ -57,22 +67,27 @@ describe('Gemini 4 Argon/Carbon/Hydrogen and Antigravity', () => {
   it.each([0, 4096, 20000])('maps numeric budget %s to a supported level', budget => {
     const body = { generationConfig: { temperature: 0.1, topP: 0.5, maxOutputTokens: 16000,
       thinkingConfig: { thinkingBudget: budget, includeThoughts: true } } }
-    for (const model of ['gemini-4-argon-high', 'gemini-4-carbon-high', 'gemini-4-hydrogen-high']) {
+    for (const model of ['gemini-4-argon-high', 'gemini-4-carbon-high', 'gemini-4-neon-high', 'gemini-helium-high', 'gemini-4-hydrogen-high']) {
       const result = sanitizeGeminiBody(body, model)
       expect(result).toEqual({ generationConfig: { maxOutputTokens: 16000,
         thinkingConfig: { thinkingLevel: budget === 0 ? 'low' : budget === 4096 ? 'medium' : 'high', includeThoughts: true } } })
     }
     expect(body.generationConfig.thinkingConfig.thinkingBudget).toBe(budget)
   })
-  it.each(['models/gemini-4-argon', 'models/gemini-4-carbon', 'models/gemini-4-hydrogen'])('accepts snake-case config and keeps an explicit thinking level for %s', model => {
+  it.each(['models/gemini-4-argon', 'models/gemini-4-carbon', 'models/gemini-4-neon', 'models/gemini-helium', 'models/gemini-4-hydrogen'])('accepts snake-case config and keeps an explicit thinking level for %s', model => {
     expect(sanitizeGeminiBody({ generation_config: { top_k: 2, thinking_config: { thinking_budget: 4096, thinking_level: 'high' } } }, model))
       .toEqual({ generation_config: { thinking_config: { thinking_level: 'high' } } })
   })
-  it('keeps explicit xhigh thinking level on gemini-4-hydrogen', () => {
-    expect(sanitizeGeminiBody({ generationConfig: { temperature: 0.2, thinkingConfig: { thinkingBudget: 32768, thinkingLevel: 'xhigh' } } }, 'gemini-4-hydrogen'))
-      .toEqual({ generationConfig: { thinkingConfig: { thinkingLevel: 'xhigh' } } })
+  it.each([
+    ['gemini-4-hydrogen', 'xhigh'],
+    ['gemini-4-neon', 'xhigh'],
+    ['gemini-helium', 'xhigh'],
+    ['gemini-helium', 'minimal'],
+  ])('keeps explicit %s thinking level %s', (model, level) => {
+    expect(sanitizeGeminiBody({ generationConfig: { temperature: 0.2, thinkingConfig: { thinkingBudget: 32768, thinkingLevel: level } } }, model))
+      .toEqual({ generationConfig: { thinkingConfig: { thinkingLevel: level } } })
   })
-  it.each(['gemini-4-argon', 'gemini-4-carbon', 'gemini-4-hydrogen'])('rejects explicit cache references for %s before making an upstream request', model => {
+  it.each(['gemini-4-argon', 'gemini-4-carbon', 'gemini-4-neon', 'gemini-helium', 'gemini-4-hydrogen'])('rejects explicit cache references for %s before making an upstream request', model => {
     for (const key of ['cachedContent', 'cached_content']) {
       expect(() => sanitizeGeminiBody({ [key]: 'cachedContents/123' }, model))
         .toThrowError(expect.objectContaining({ code: 'unsupported_explicit_cache', statusCode: 400 }))

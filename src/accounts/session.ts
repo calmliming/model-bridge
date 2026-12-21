@@ -36,6 +36,16 @@ end
 return 0
 `
 
+const ROLLBACK_STICKY_SCRIPT = `
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  if ARGV[2] ~= '' then
+    return redis.call('SET', KEYS[1], ARGV[2], 'PX', ARGV[3])
+  end
+  return redis.call('DEL', KEYS[1])
+end
+return 0
+`
+
 interface StickyBinding {
   accountId: string
   expiresAt: number
@@ -115,6 +125,45 @@ export async function clearStickyAccount(sessionKey: string, accountId: string):
     return
   }
   if (bindings.get(sessionKey)?.accountId === accountId) bindings.delete(sessionKey)
+}
+
+/**
+ * Reverts a tentative sticky binding when forwarding fails without serving the
+ * session. Only modifies the key while it still points to `expectedAccountId`
+ * so concurrent rebindings survive untouched; restores `restoreAccountId` when
+ * non-null or deletes the binding otherwise.
+ */
+export async function rollbackStickyAccount(
+  sessionKey: string,
+  expectedAccountId: string,
+  restoreAccountId: string | null,
+  now = Date.now(),
+): Promise<void> {
+  if (expectedAccountId === restoreAccountId) return
+  const redis = getRedis()
+  if (redis) {
+    try {
+      await redis.eval(
+        ROLLBACK_STICKY_SCRIPT,
+        1,
+        stickyKey(sessionKey),
+        expectedAccountId,
+        restoreAccountId ?? '',
+        STICKY_TTL_MS,
+      )
+    } catch {
+      // 忽略
+    }
+    return
+  }
+  const current = bindings.get(sessionKey)
+  if (current?.accountId !== expectedAccountId) return
+  if (restoreAccountId) {
+    bindings.delete(sessionKey)
+    bindings.set(sessionKey, { accountId: restoreAccountId, expiresAt: now + STICKY_TTL_MS })
+  } else {
+    bindings.delete(sessionKey)
+  }
 }
 
 /** Test/maintenance helper: clears every in-memory binding. */
@@ -367,6 +416,12 @@ export function computeSessionInfo(
   if (promptCacheKey) {
     const key = `${provider}:${apiKeyId}:p:${promptCacheKey}`
     return { key, source: 'prompt_cache_key', hash: hashSessionKey(key) }
+  }
+
+  const prevInteractionId = typeof body.previous_interaction_id === 'string' ? body.previous_interaction_id.trim() : ''
+  if (prevInteractionId && (provider === 'gemini' || provider === 'sub2api')) {
+    const key = `${provider}:${apiKeyId}:i:${prevInteractionId}`
+    return { key, source: 'metadata', hash: hashSessionKey(key) }
   }
 
   // Grok side calls may carry the stable parent session in metadata.user_id
