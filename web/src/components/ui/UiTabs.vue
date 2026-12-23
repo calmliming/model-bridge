@@ -52,7 +52,9 @@ const tabList = computed(() => tabs.value)
       <button
         v-for="t in tabList"
         :key="t.name"
+        type="button"
         class="tab-item"
+        :aria-pressed="active === t.name"
         :class="active === t.name && 'tab-item-active'"
         @click="select(t.name)"
       >

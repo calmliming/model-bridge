@@ -3,7 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { api, errMsg } from '../api/client'
 import { useAuthStore } from '../stores/auth'
-import BrandLogo from '../components/BrandLogo.vue'
+import AuthLayout from '../layouts/AuthLayout.vue'
 import { formatTime } from '../utils'
 
 const route = useRoute()
@@ -63,21 +63,16 @@ async function accept() {
 </script>
 
 <template>
-  <div class="accept-wrap">
-    <UiCard class="accept-card" :bordered="false">
-      <div class="head">
-        <BrandLogo :size="40" />
-        <div>
-          <h1>接受邀请</h1>
-          <span>Model Bridge</span>
-        </div>
+  <AuthLayout title="接受邀请">
+    <p v-if="verifying" role="status" class="py-6 text-center text-sm text-gray-500">正在验证邀请…</p>
+    <div v-else-if="inviteError" class="space-y-4">
+      <UiAlert type="error">{{ inviteError }}</UiAlert>
+      <div class="flex flex-wrap gap-3">
+        <RouterLink to="/login" class="btn btn-primary">返回登录</RouterLink>
+        <UiButton v-if="token" @click="loadInvite">重新验证</UiButton>
       </div>
-      <p v-if="verifying" role="status" class="py-6 text-center text-sm text-gray-500">正在验证邀请…</p>
-      <div v-else-if="inviteError" class="space-y-4">
-        <UiAlert type="error">{{ inviteError }}</UiAlert>
-        <div class="flex flex-wrap gap-3"><RouterLink to="/login" class="btn btn-primary">返回登录</RouterLink><UiButton v-if="token" @click="loadInvite">重新验证</UiButton></div>
-      </div>
-      <template v-else-if="invite">
+    </div>
+    <template v-else-if="invite">
       <div class="mb-5 rounded-xl bg-primary-50 p-3 text-sm text-primary-800 dark:bg-primary-900/20 dark:text-primary-200"><p class="break-all">受邀邮箱：<strong>{{ invite.email }}</strong></p><p class="mt-1 text-xs">有效至 {{ formatTime(invite.expiresAt) }}</p></div>
       <UiForm label-placement="top" novalidate @submit="accept">
         <UiFormItem label="名称">
@@ -96,47 +91,6 @@ async function accept() {
         <UiButton type="primary" block native-type="submit" :loading="loading">设置密码并进入</UiButton>
       </UiForm>
       <RouterLink to="/login" class="mt-5 block text-center text-sm text-primary-700 hover:underline">已有账号？返回登录</RouterLink>
-      </template>
-    </UiCard>
-  </div>
+    </template>
+  </AuthLayout>
 </template>
-
-<style scoped>
-.accept-wrap {
-  min-height: 100vh;
-  min-height: 100dvh;
-  display: grid;
-  place-items: center;
-  padding: 24px;
-  background: linear-gradient(135deg, #f8fbff, #effcf9);
-}
-
-.accept-card {
-  width: min(420px, 100%);
-  border-radius: 24px;
-  box-shadow: 0 24px 70px rgba(15, 23, 42, 0.1);
-}
-
-.head {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 22px;
-}
-
-.head h1,
-.head span {
-  display: block;
-}
-
-.head h1 {
-  color: #0f172a;
-  font-size: 22px;
-}
-
-.head span {
-  margin-top: 4px;
-  color: rgba(15, 23, 42, 0.54);
-  font-size: 13px;
-}
-</style>

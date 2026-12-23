@@ -3,6 +3,8 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 import { api } from '../api/client'
+import GatewayArt from '../components/GatewayArt.vue'
+import { providerIcons } from '../catalog/providerIcons'
 import BrandLogo from '../components/BrandLogo.vue'
 import { useMessage } from '../composables/useMessage'
 
@@ -11,11 +13,21 @@ type SnippetKey = 'curl' | 'python' | 'js'
 const auth = useAuthStore()
 const message = useMessage()
 const baseOrigin = window.location.origin
-const scrolled = ref(false)
+const section = ref('home')
+const consoleRole = auth.preferredSessionRole()
+const entry = consoleRole === 'admin' ? '/overview' : consoleRole === 'user' ? '/app' : '/login'
+const links = [
+  { id: 'home', label: '首页' },
+  { id: 'features', label: '核心功能' },
+  { id: 'examples', label: '接入示例' },
+]
+const providers = [
+  ['openai', 'OpenAI'], ['claude', 'Claude'], ['gemini', 'Gemini'],
+  ['deepseek', 'DeepSeek'], ['qwen', 'Qwen'], ['kimi', 'Kimi'],
+]
+const github = 'https://github.com/calmliming/model-bridge'
 const activeTab = ref<SnippetKey>('curl')
 const mobileMenuOpen = ref(false)
-
-const chartBars = [42, 68, 34, 48, 56, 78, 51, 72, 61, 38]
 
 const systemSummary = ref<{
   registrationEnabled: boolean
@@ -25,10 +37,13 @@ const systemSummary = ref<{
 } | null>(null)
 
 function handleScroll() {
-  scrolled.value = window.scrollY > 20
+  const nearEnd = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 4
+  section.value = nearEnd && window.scrollY > 0 ? 'examples' : links.reduce((active, { id }) =>
+    (document.getElementById(id)?.getBoundingClientRect().top ?? Infinity) <= 130 ? id : active, 'home')
 }
 
 function handleResize() {
+  handleScroll()
   if (window.innerWidth >= 768) mobileMenuOpen.value = false
 }
 
@@ -44,14 +59,16 @@ function formatRequestCount(requests: number): string {
   return `${wan >= 100 ? wan.toFixed(0) : wan.toFixed(1)} 万`
 }
 
-const summaryAccountsLabel = computed(() =>
-  systemSummary.value ? `${systemSummary.value.accounts.toLocaleString('zh-CN')} 个` : '多个',
-)
 const summaryRequests = computed(() =>
   systemSummary.value ? formatRequestCount(systemSummary.value.requests) : '',
 )
 
 onMounted(async () => {
+  if (links.some(link => '#' + link.id === location.hash)) {
+    document.getElementById(location.hash.slice(1))?.scrollIntoView({ behavior: 'instant' })
+  } else {
+    window.scrollTo({ top: 0, behavior: 'instant' })
+  }
   handleScroll()
   window.addEventListener('scroll', handleScroll, { passive: true })
   window.addEventListener('resize', handleResize)
@@ -73,28 +90,28 @@ onBeforeUnmount(() => {
 
 const features = [
   {
-    title: '统一模型接口',
-    desc: '完美兼容 OpenAI 接口规范，通过单一地址即可访问 GPT, Claude, Gemini, DeepSeek 等数十种顶级大模型。',
+    title: '统一接口',
+    desc: '沿用 OpenAI SDK，通过模型名称切换服务商，复用已有的调用代码。',
     icon: 'M8 9l3 3-3 3m5 0h3M5 20h14a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z'
   },
   {
-    title: '智能调度与容灾',
-    desc: '基于权重的负载均衡与实时健康检查，当某个账号或渠道不可用时，系统会自动平滑切换到可用资源。',
+    title: '自动调度',
+    desc: '按权重分配请求，持续检查账号状态，遇到异常时切换到可用资源。',
     icon: 'M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z'
   },
   {
-    title: '精细化配额控制',
-    desc: '按分钟/小时/天设置精细的配额窗口，支持自动刷新 Session 和用量自动停调，确保资源利用最大化。',
+    title: '用量控制',
+    desc: '为不同项目配置独立的 API Key，按需限制可用模型、调用频率和额度。',
     icon: 'M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z'
   },
   {
-    title: '企业级统计看板',
-    desc: '多维度流量统计、成本分析与异常日志监控。支持模型、用户、Key 等多维度的实时消耗明细查询。',
+    title: '费用分析',
+    desc: '按模型、用户或密钥查看调用趋势和费用，在请求日志中排查异常。',
     icon: 'M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z'
   }
 ]
 
-const snippetTabs: SnippetKey[] = ['curl', 'python', 'js']
+const snippetTabs: Record<SnippetKey, string> = { curl: 'cURL', python: 'Python', js: 'JavaScript' }
 
 const codeSnippets: Record<SnippetKey, string> = {
   curl: `curl ${baseOrigin}/v1/chat/completions \\
@@ -119,7 +136,12 @@ response = client.chat.completions.create(
 const openai = new OpenAI({
   baseURL: '${baseOrigin}/v1',
   apiKey: 'your-mb-api-key',
-});`
+});
+
+openai.chat.completions.create({
+  model: 'gpt-6.2-sol',
+  messages: [{ role: 'user', content: 'Hello!' }],
+}).then(console.log);`
 }
 
 async function copySnippet() {
@@ -129,246 +151,243 @@ async function copySnippet() {
 </script>
 
 <template>
-  <div class="min-h-screen min-h-[100dvh] bg-white text-slate-900 selection:bg-primary-500/20 dark:bg-dark-950 dark:text-white">
-    <!-- Simple Navbar -->
-    <nav
-      class="fixed inset-x-0 top-0 z-50 border-b transition-all duration-300"
-      :class="(scrolled || mobileMenuOpen) ? 'bg-white/90 backdrop-blur-md border-slate-200 dark:bg-dark-900/90 dark:border-dark-800' : 'bg-transparent border-transparent'"
-    >
-      <div class="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-6 sm:py-4">
-        <div class="flex min-w-0 items-center gap-2 sm:gap-3">
-          <BrandLogo :size="36" />
-          <span class="landing-wordmark truncate text-base font-bold tracking-tight sm:text-xl">Model Bridge</span>
-        </div>
-        
-        <div class="hidden items-center gap-10 md:flex">
-          <a href="#features" class="text-sm font-medium text-slate-600 transition-colors hover:text-primary-600 dark:text-slate-400 dark:hover:text-primary-400" @click="mobileMenuOpen = false">核心功能</a>
-          <RouterLink :to="{ name: 'api-docs' }" class="text-sm font-medium text-slate-600 transition-colors hover:text-primary-600 dark:text-slate-400 dark:hover:text-primary-400" @click="mobileMenuOpen = false">文档</RouterLink>
-        </div>
-
-        <div
-          v-if="mobileMenuOpen"
-          id="mobile-navigation"
-          class="absolute inset-x-4 top-[calc(100%+0.5rem)] rounded-2xl border border-slate-200 bg-white p-2 shadow-xl md:hidden dark:border-dark-700 dark:bg-dark-900"
-        >
-          <a href="#features" class="block rounded-xl px-4 py-3 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-dark-800" @click="mobileMenuOpen = false">核心功能</a>
-          <RouterLink :to="{ name: 'api-docs' }" class="block rounded-xl px-4 py-3 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-dark-800" @click="mobileMenuOpen = false">文档</RouterLink>
-          <RouterLink v-if="!auth.isAuthenticated" :to="{ name: 'login' }" class="block rounded-xl px-4 py-3 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-dark-800" @click="mobileMenuOpen = false">登录</RouterLink>
-        </div>
-
-        <div class="flex shrink-0 items-center gap-1.5 sm:gap-4">
-          <RouterLink
-            v-if="!auth.isAuthenticated"
-            :to="{ name: 'login' }"
-            class="hidden text-sm font-semibold text-slate-600 transition-colors hover:text-slate-900 dark:text-slate-400 dark:hover:text-white sm:inline"
-          >
-            登录
+  <div class="landing" @click="mobileMenuOpen = false">
+    <header class="site-header">
+      <div class="wrap nav-inner">
+        <a href="#home" class="wordmark"><BrandLogo :size="40" />Model Bridge</a>
+        <nav id="navigation" :class="{ open: mobileMenuOpen }" aria-label="主导航">
+          <a v-for="link in links" :key="link.id" :href="'#' + link.id" :aria-current="section === link.id ? 'location' : undefined">
+            {{ link.label }}
+          </a>
+          <RouterLink to="/docs/api">API 文档</RouterLink>
+        </nav>
+        <div class="nav-actions">
+          <a :href="github" class="github" target="_blank" rel="noopener noreferrer" aria-label="GitHub 源码" title="GitHub 源码">
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M12 .7a11.6 11.6 0 0 0-3.67 22.61c.58.1.79-.25.79-.56v-2.2c-3.23.7-3.91-1.38-3.91-1.38-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.2 1.77 1.2 1.04 1.78 2.72 1.27 3.39.97.1-.75.4-1.27.74-1.56-2.58-.3-5.29-1.29-5.29-5.73 0-1.27.46-2.3 1.2-3.12-.12-.29-.52-1.47.12-3.07 0 0 .98-.31 3.2 1.19a11.1 11.1 0 0 1 5.8 0c2.22-1.5 3.2-1.19 3.2-1.19.64 1.6.24 2.78.12 3.07.75.82 1.2 1.85 1.2 3.12 0 4.45-2.71 5.43-5.3 5.72.42.36.79 1.07.79 2.16v3.22c0 .31.2.67.8.56A11.6 11.6 0 0 0 12 .7Z"/>
+            </svg>
+          </a>
+          <RouterLink :to="entry" class="btn btn-primary">
+            {{ consoleRole ? '进入控制台' : '登录控制台' }}
+            <svg viewBox="0 0 24 24" class="h-4 w-4" aria-hidden="true"><path d="M6 18 18 6M7 6h11v11"/></svg>
           </RouterLink>
-          <RouterLink
-            :to="auth.isAuthenticated ? (auth.isAdmin ? '/overview' : '/app') : { name: 'login' }"
-            class="whitespace-nowrap rounded-lg bg-primary-600 px-2 py-2 text-xs font-bold text-white shadow-sm transition-all hover:bg-primary-700 active:scale-95 sm:px-5 sm:py-2.5 sm:text-sm"
-          >
-            {{ auth.isAuthenticated ? '进入控制台' : '立即开始' }}
-          </RouterLink>
-          <button
-            type="button"
-            class="rounded-lg p-2 text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 md:hidden dark:text-slate-300 dark:hover:bg-dark-800 dark:hover:text-white"
-            :aria-expanded="mobileMenuOpen"
-            aria-controls="mobile-navigation"
-            :aria-label="mobileMenuOpen ? '关闭导航菜单' : '打开导航菜单'"
-            @click="mobileMenuOpen = !mobileMenuOpen"
-          >
-            <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <path stroke-linecap="round" stroke-linejoin="round" :d="mobileMenuOpen ? 'M6 18 18 6M6 6l12 12' : 'M4 6h16M4 12h16M4 18h16'" />
+          <button class="menu-trigger md:hidden" :aria-expanded="mobileMenuOpen" aria-controls="navigation"
+            :aria-label="mobileMenuOpen ? '关闭导航菜单' : '打开导航菜单'" @click.stop="mobileMenuOpen = !mobileMenuOpen">
+            <svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true">
+              <path :d="mobileMenuOpen ? 'M6 18 18 6M6 6l12 12' : 'M3 6h18M3 12h18M3 18h18'" />
             </svg>
           </button>
         </div>
       </div>
-    </nav>
-
-    <!-- Hero Section -->
-    <section class="relative overflow-hidden bg-slate-50 pb-14 pt-24 text-center dark:bg-dark-900 sm:pb-20 sm:pt-28 lg:pb-24 lg:pt-24 lg:text-left">
-      <div class="mx-auto grid max-w-7xl grid-cols-1 items-center gap-10 px-4 sm:gap-14 sm:px-6 lg:grid-cols-2 lg:gap-12">
-        <div class="min-w-0 animate-in fade-in slide-in-from-left-4 duration-1000">
-          <div class="mb-4 inline-flex max-w-full items-center rounded-full bg-primary-50 px-3 py-1 text-xs font-bold text-primary-700 dark:bg-primary-950/30 dark:text-primary-400 sm:mb-6 sm:px-4 sm:text-sm">
-            {{ systemSummary ? `${systemSummary.providers.length} 个` : '多个' }} AI 服务商已接入
-          </div>
-          <h1 class="landing-hero-title text-[clamp(1.75rem,8.3vw,3.5rem)] font-extrabold leading-[1.22] tracking-tight text-slate-900 dark:text-white lg:text-[clamp(2.25rem,4vw,3.5rem)]">
-            更稳定、更智能、<br />
-            <span class="text-primary-600">更懂开发者的中转。</span>
-          </h1>
-          <p class="mx-auto mt-5 max-w-xl text-base leading-relaxed text-slate-600 dark:text-slate-400 sm:mt-7 sm:text-lg lg:mx-0 lg:text-xl">
-            Model Bridge 将 {{ summaryAccountsLabel }}上游账户聚合为单一入口。
-            <template v-if="systemSummary">累计已稳定处理 {{ summaryRequests }} 次 API 调用。</template>
-            <template v-else>统一接入多个主流 AI 服务商。</template>
-          </p>
-          <div class="mt-8 grid grid-cols-2 gap-3 sm:flex sm:flex-wrap sm:justify-center sm:gap-5 lg:justify-start">
-            <RouterLink
-              :to="auth.isAuthenticated ? (auth.isAdmin ? '/overview' : '/app') : { name: 'login' }"
-              class="flex min-h-12 items-center justify-center rounded-xl bg-primary-600 px-3 py-3 text-center text-sm font-bold text-white shadow-sm transition-all hover:bg-primary-700 sm:px-8 sm:py-4 sm:text-lg"
-            >
-              {{ auth.isAuthenticated ? '进入控制台' : '立即开始' }}
-            </RouterLink>
-            <a href="https://github.com/calmliming/model-bridge" target="_blank" rel="noopener noreferrer" class="flex min-h-12 items-center justify-center rounded-xl border border-slate-200 bg-white px-3 py-3 text-center text-sm font-bold text-slate-900 shadow-sm transition-all hover:bg-slate-50 dark:border-dark-700 dark:bg-dark-800 dark:text-white sm:px-8 sm:py-4 sm:text-lg">
-              GitHub 源码
-            </a>
-          </div>
-        </div>
-        <div class="hero-preview relative min-w-0 animate-in fade-in zoom-in-95 duration-1000 delay-200">
-          <div class="rounded-2xl border border-slate-200 bg-white p-1.5 shadow-2xl dark:border-dark-700 dark:bg-dark-800 sm:p-2">
-            <div class="bg-slate-50 dark:bg-dark-950 rounded-xl overflow-hidden">
-              <div class="flex items-center gap-2 border-b px-3 py-2.5 dark:border-dark-800 sm:px-5 sm:py-3">
-                <div class="flex gap-1.5">
-                  <div class="h-3 w-3 rounded-full bg-red-400"></div>
-                  <div class="h-3 w-3 rounded-full bg-yellow-400"></div>
-                  <div class="h-3 w-3 rounded-full bg-green-400"></div>
-                </div>
-                <div class="min-w-0 flex-1 truncate text-center text-xs font-semibold text-slate-500">控制台布局示意</div>
-              </div>
-              <div class="p-3 sm:p-6 lg:p-8">
-                <div class="mb-4 grid grid-cols-2 gap-3 sm:mb-8 sm:gap-6">
-                  <div class="h-16 rounded-xl border border-slate-100 bg-white p-3 dark:border-dark-800 dark:bg-dark-900 sm:h-24 sm:p-4">
-                    <div class="h-3 w-1/2 rounded bg-slate-100 dark:bg-dark-800"></div>
-                    <div class="mt-3 h-5 w-3/4 rounded bg-primary-100 dark:bg-primary-900/30 sm:mt-4 sm:h-6"></div>
-                  </div>
-                  <div class="h-16 rounded-xl border border-slate-100 bg-white p-3 dark:border-dark-800 dark:bg-dark-900 sm:h-24 sm:p-4">
-                    <div class="h-3 w-1/2 rounded bg-slate-100 dark:bg-dark-800"></div>
-                    <div class="mt-3 h-5 w-3/4 rounded bg-purple-100 dark:bg-purple-900/30 sm:mt-4 sm:h-6"></div>
-                  </div>
-                </div>
-                <div class="preview-chart flex h-20 items-end justify-between gap-1.5 rounded-xl border border-slate-100 bg-white p-3 dark:border-dark-800 dark:bg-dark-900 sm:h-40 sm:gap-2 sm:p-4">
-                  <div v-for="(height, index) in chartBars" :key="index" class="w-full rounded-t-lg bg-primary-500/20 dark:bg-primary-500/40" :style="{ height: `${height}%` }"></div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- Features Section -->
-    <section id="features" class="scroll-mt-20 py-16 sm:py-24 lg:py-28">
-      <div class="mx-auto max-w-7xl px-4 sm:px-6">
-        <div class="mb-10 text-center sm:mb-14 lg:mb-16">
-          <h2 class="text-3xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-4xl">核心特性</h2>
-          <p class="mx-auto mt-4 max-w-2xl text-base text-slate-600 dark:text-slate-400 sm:text-lg">稳定高效的调度算法与完备的商业化方案，助您构建顶尖 AI 应用。</p>
-        </div>
-        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-6 xl:grid-cols-4 xl:gap-8">
-          <div v-for="f in features" :key="f.title" class="group rounded-2xl border border-slate-100 bg-white p-5 shadow-sm transition-all hover:border-primary-500/30 hover:shadow-xl dark:border-dark-800 dark:bg-dark-900 sm:p-7 xl:p-8">
-            <div class="mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-primary-50 text-primary-600 transition-transform group-hover:scale-110 dark:bg-primary-950/30 dark:text-primary-400 sm:mb-6">
-              <svg class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" :d="f.icon" />
+    </header>
+    <main>
+      <section id="home" class="hero">
+        <div class="wrap hero-inner">
+          <div class="hero-copy">
+            <div class="eyebrow">
+              <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="m12 3 10 5-10 5L2 8l10-5ZM2 12l10 5 10-5M2 16l10 5 10-5" />
               </svg>
+              AI API GATEWAY
             </div>
-            <h3 class="text-lg font-bold text-slate-900 dark:text-white sm:text-xl">{{ f.title }}</h3>
-            <p class="mt-3 text-sm leading-relaxed text-slate-600 dark:text-slate-400 sm:mt-4">
-              {{ f.desc }}
-            </p>
+            <h1>一个 API，<br />连接<span>主流大模型</span></h1>
+            <p>通过兼容 OpenAI 的统一接口调用 GPT、Claude、Gemini 等模型，集中管理密钥、用量和费用。</p>
+            <div class="hero-actions">
+              <RouterLink :to="entry" class="btn btn-primary">
+                {{ consoleRole ? '进入控制台' : '开始使用' }}
+                <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>
+              </RouterLink>
+              <RouterLink to="/docs/api" class="btn btn-secondary">
+                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1Zm0 0v14" /></svg>
+                查看文档
+              </RouterLink>
+            </div>
+          </div>
+          <GatewayArt class="hero-graphic" />
+        </div>
+      </section>
+
+      <div class="brands" aria-label="兼容的模型系列">
+        <div class="wrap brand-row">
+          <div v-for="[id, label] in providers" :key="id" :class="id">
+            <img :src="providerIcons[id]" alt="" width="32" height="32" />
+            {{ label }}
           </div>
         </div>
       </div>
-    </section>
 
-    <!-- Integration Section -->
-    <section class="overflow-hidden bg-slate-50 py-16 dark:bg-dark-900 sm:py-24 lg:py-28">
-      <div class="mx-auto grid max-w-7xl grid-cols-1 items-center gap-10 px-4 sm:px-6 lg:grid-cols-2 lg:gap-16">
-        <div class="relative min-w-0">
-          <div class="absolute -inset-2 rounded-3xl bg-primary-600/5 blur-2xl"></div>
-          <div class="relative max-w-full overflow-hidden rounded-2xl border border-white/10 bg-slate-950 shadow-2xl">
-            <div class="flex items-center gap-2 border-b border-white/5 bg-white/5 px-4 py-3 sm:px-6 sm:py-4" role="tablist" aria-label="代码示例">
-              <button
-                v-for="t in snippetTabs"
-                :key="t"
-                type="button"
-                role="tab"
-                :id="`tab-${t}`"
-                aria-controls="code-example"
-                :aria-selected="activeTab === t"
-                :class="activeTab === t ? 'text-white' : 'text-white/40 hover:text-white/60'"
-                class="px-3 text-xs font-bold uppercase tracking-widest transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400"
-                @click="activeTab = t"
-              >
-                {{ t }}
+      <section id="features" class="features wrap">
+        <h2>从模型接入到用量管理</h2>
+        <div class="feature-grid">
+          <article v-for="feature in features" :key="feature.title">
+            <svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path :d="feature.icon" /></svg>
+            <h3>{{ feature.title }}</h3>
+            <p>{{ feature.desc }}</p>
+          </article>
+        </div>
+        <div v-if="systemSummary" class="summary">
+          <span>已接入 <b>{{ systemSummary.providers.length }}</b> 个服务商</span>
+          <span><b>{{ systemSummary.accounts.toLocaleString('zh-CN') }}</b> 个上游账号</span>
+          <span>累计 <b>{{ summaryRequests }}</b> 次调用</span>
+        </div>
+      </section>
+
+      <section id="examples" class="examples">
+        <div class="wrap examples-inner">
+          <div>
+            <h2>发送第一条请求</h2>
+            <p>在控制台创建 API Key，替换示例中的密钥，再选择该密钥有权访问的模型。使用 cURL 时，将密钥设为环境变量 <code>MB_KEY</code>。</p>
+            <RouterLink to="/docs/api" class="inline-flex items-center gap-2 font-semibold text-primary-600 hover:underline">
+              阅读 API 文档
+              <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7" /></svg>
+            </RouterLink>
+          </div>
+          <div class="snippet">
+            <div class="flex items-center justify-between border-b border-white/10 pl-3 pr-4">
+              <div role="group" aria-label="代码示例">
+                <button v-for="(label, key) in snippetTabs" :key="key" type="button" :aria-pressed="activeTab === key" @click="activeTab = key">{{ label }}</button>
+              </div>
+              <button class="copy" type="button" aria-label="复制代码" title="复制代码" @click="copySnippet">
+                <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M9 8h10q2 0 2 2v10q0 2-2 2H9q-2 0-2-2V10q0-2 2-2Zm-6 8V4q0-2 2-2h10" /></svg>
+                <span class="hidden sm:inline">复制代码</span>
               </button>
             </div>
-            <div class="flex justify-end px-4 pt-3"><button type="button" class="rounded-lg border border-slate-600 px-3 py-1.5 text-xs text-white hover:bg-slate-700" @click="copySnippet">复制代码</button></div>
-            <pre id="code-example" role="tabpanel" :aria-labelledby="`tab-${activeTab}`" class="max-w-full overflow-x-auto p-4 font-mono text-xs leading-relaxed text-blue-300 sm:p-6 sm:text-sm lg:p-8"><code>{{ codeSnippets[activeTab] }}</code></pre>
+            <pre tabindex="0"><code>{{ codeSnippets[activeTab] }}</code></pre>
           </div>
-          <p class="mt-2 text-right text-xs text-slate-500 sm:hidden">左右滑动查看完整代码</p>
         </div>
-        <div class="min-w-0 text-left">
-          <h2 class="text-3xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-4xl">无缝平替</h2>
-          <p class="mt-4 text-base leading-relaxed text-slate-600 dark:text-slate-400 sm:mt-6 sm:text-lg">
-            完全兼容 OpenAI API 协议，只需更改 API 地址即可无缝迁移。无论您使用的是官方 SDK 还是开源组件库，都能直接上手。
-          </p>
-          <ul class="mt-7 space-y-4 sm:mt-10">
-            <li v-for="item in ['支持实时流式输出 (Stream)', '内置高并发优化架构', '多级分组计费策略支持']" :key="item" class="flex items-center gap-3 text-sm font-medium text-slate-700 dark:text-slate-300">
-              <svg class="h-5 w-5 text-primary-500 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M5 13l4 4L19 7" /></svg>
-              {{ item }}
-            </li>
-          </ul>
-        </div>
-      </div>
-    </section>
-
-    <!-- Simple Footer -->
-    <footer class="border-t border-slate-100 py-10 dark:border-dark-800 sm:py-16">
-      <div class="mx-auto flex max-w-7xl flex-col items-center justify-between gap-6 px-4 text-center sm:px-6 lg:flex-row lg:gap-10 lg:text-left">
-        <div class="flex items-center gap-3">
-          <BrandLogo :size="36" />
-          <span class="text-xl font-black tracking-tighter uppercase sm:text-2xl">Model Bridge</span>
-        </div>
-        <p class="text-sm font-medium text-slate-400 dark:text-dark-500">© 2026 Model Bridge Protocol. Open source infrastructure.</p>
-        <div class="flex gap-8">
-          <a href="https://github.com/calmliming/model-bridge" target="_blank" rel="noopener noreferrer" class="text-sm font-bold text-slate-400 transition-colors hover:text-slate-900 dark:hover:text-white">GitHub</a>
-          <RouterLink :to="{ name: 'api-docs' }" class="text-sm font-bold text-slate-400 transition-colors hover:text-slate-900 dark:hover:text-white">文档</RouterLink>
-        </div>
-      </div>
+      </section>
+    </main>
+    <footer class="wrap">
+      <span>© {{ new Date().getFullYear() }} Model Bridge</span>
+      <a :href="github" target="_blank" rel="noopener noreferrer">GitHub 源码</a>
+      <RouterLink to="/docs/api">API 文档</RouterLink>
     </footer>
   </div>
 </template>
 
 <style scoped>
-@media (max-width: 639px) {
-  .hero-preview .grid > div { height: 40px; padding: 8px; }
-  .hero-preview .grid > div > div:last-child { margin-top: 6px; height: 8px; }
+.landing { color: #101d38; background: white; }
+.wrap { width: min(1184px, 88%); margin-inline: auto; }
+.landing svg:not(.gateway-art, [fill]) {
+  fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
 }
-@keyframes fade-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
+section { scroll-margin-top: 74px; }
+.site-header {
+  position: sticky; top: 0; z-index: 10; border-bottom: 1px solid #e9edf6;
+  background: rgb(255 255 255 / .94); backdrop-filter: blur(14px);
 }
-@keyframes slide-in-from-left {
-  from { transform: translateX(-1rem); opacity: 0; }
-  to { transform: translateX(0); opacity: 1; }
+.nav-inner, .wordmark, nav, .nav-actions, .hero-actions, footer, .brand-row, .brand-row div {
+  display: flex; align-items: center;
 }
-@keyframes zoom-in-95 {
-  from { transform: scale(0.95); opacity: 0; }
-  to { transform: scale(1); opacity: 1; }
+.nav-inner { height: 74px; justify-content: space-between; gap: 16px; }
+.wordmark { gap: 9px; font-size: 21px; font-weight: 750; letter-spacing: -.045em; white-space: nowrap; }
+nav { align-self: stretch; gap: clamp(22px, 3vw, 42px); color: #495775; font-size: 15px; font-weight: 500; }
+nav a { position: relative; display: grid; place-items: center; height: 100%; }
+nav a:hover, nav a[aria-current], footer a:hover, .github:hover { @apply text-primary-600; }
+nav a[aria-current]::after {
+  content: ''; position: absolute; bottom: 0; height: 3px; width: 100%; border-radius: 3px 3px 0 0;
+  background: currentColor;
 }
-
-.animate-in {
-  animation-duration: 0.6s;
-  animation-fill-mode: both;
+.nav-actions { gap: 22px; }
+.nav-actions .btn { min-height: 39px; }
+.hero {
+  overflow: hidden; background:
+    radial-gradient(ellipse 48% 80% at 76% 57%, #dfebff99, transparent),
+    linear-gradient(110deg, #fff 17%, #f6f9ff 95%);
 }
-.fade-in { animation-name: fade-in; }
-.slide-in-from-left-4 { animation-name: slide-in-from-left; }
-.zoom-in-95 { animation-name: zoom-in-95; }
-
-.delay-200 { animation-delay: 200ms; }
-
-@media (max-width: 300px) {
-  .landing-wordmark {
-    display: none;
-  }
-
-  .landing-hero-title {
-    font-size: clamp(1.375rem, 8vw, 1.5rem);
-  }
+.hero-inner {
+  display: grid; align-items: center; grid-template-columns: 45% 55%;
+  min-height: clamp(485px, 41vw, 592px); padding-block: 40px;
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .animate-in {
-    animation: none;
-  }
+.hero-copy { z-index: 1; }
+.eyebrow {
+  @apply inline-flex items-center gap-2 text-primary-600;
+  font-size: 13px; font-weight: 700; letter-spacing: .11em;
+}
+h1 {
+  font-size: clamp(46px, 4.85vw, 70px); line-height: 1.19; font-weight: 800;
+  margin-top: 20px; letter-spacing: -.047em;
+}
+h1 span { @apply text-primary-600; }
+.hero-copy p { max-width: 465px; text-wrap: balance; margin: 23px 0 32px; color: #51617d; font-size: clamp(16px, 1.28vw, 18px); line-height: 1.85; }
+.hero-actions { gap: 15px; }
+.hero-actions a { min-height: 50px; min-width: 147px; font-size: 16px; gap: 10px; border-radius: 10px; }
+.hero-actions .btn-primary { box-shadow: 0 5px 14px #2856ed30; }
+.hero-graphic { width: 107%; margin-left: 1%; }
+.brands { border-block: 1px solid #e6ebf5; }
+.brand-row { justify-content: space-between; padding: 37px 8px; }
+.brand-row div { gap: 9px; color: #28364c; font-size: clamp(18px, 1.65vw, 24px); font-weight: 650; letter-spacing: -.04em; }
+.brand-row img { width: 1.32em; height: 1.32em; }
+.brand-row .claude { font-family: Georgia, serif; font-size: clamp(20px, 1.9vw, 28px); }
+.brand-row .gemini { font-weight: 500; }
+.brand-row .kimi { font-weight: 800; }
+h2 { font-weight: 730; letter-spacing: -.03em; font-size: clamp(26px, 2.4vw, 36px); }
+.features { padding-block: clamp(60px, 6vw, 94px); }
+.features h2 { text-align: center; margin-bottom: 44px; }
+.feature-grid { display: grid; grid-template-columns: repeat(4, 1fr); }
+article { padding-inline: 32px; border-left: 1px solid #e3e9f5; }
+article:first-child { padding-left: 0; border: none; }
+article:last-child { padding-right: 0; }
+article svg { @apply text-primary-600; }
+h3 { font-size: 19px; font-weight: 650; margin: 18px 0 9px; }
+article p, .examples p { color: #586884; font-size: 15px; line-height: 1.85; }
+.summary { @apply mt-12 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-sm text-gray-500; }
+.summary b { @apply text-primary-700; }
+.examples { @apply bg-gray-50; }
+.examples-inner { display: grid; grid-template-columns: minmax(0, .85fr) minmax(0, 1.4fr); gap: 8%; align-items: center; padding: 84px 0; }
+.examples p { margin: 18px 0 24px; }
+.snippet { @apply overflow-hidden rounded-2xl bg-gray-950 text-[13px] text-slate-400 shadow-lg; }
+.snippet button { padding: 16px 12px; border-bottom: 2px solid transparent; }
+.snippet button[aria-pressed="true"] { color: white; border-color: #638aff; }
+.snippet button:hover { color: white; }
+.snippet .copy { display: flex; gap: 6px; align-items: center; padding: 10px 0; }
+.snippet pre { padding: 24px; min-height: 300px; overflow: auto; color: #d3e3ff; line-height: 1.8; }
+footer { gap: 24px; padding-block: 32px; font-size: 14px; color: #586884; }
+footer span { margin-right: auto; }
+@media (max-width: 1023px) {
+  .wrap { width: 92%; }
+  .hero-inner { grid-template-columns: 48% 52%; }
+  h1 { font-size: 5.4vw; }
+  .hero-copy p { font-size: 15px; }
+  .hero-actions a { min-width: 128px; }
+  .feature-grid { grid-template-columns: repeat(2, 1fr); gap: 28px; }
+  article { padding: 0; border: none; }
+  .examples-inner { gap: 28px; }
+  .github { display: none; }
+}
+@media (max-width: 767px) {
+  .wrap { width: calc(100% - 36px); }
+  .nav-inner { height: 62px; gap: 8px; }
+  .wordmark { font-size: 17px; gap: 5px; }
+  .wordmark :deep(img) { max-width: 32px; }
+  .nav-actions { gap: 10px; }
+  .nav-actions .btn { font-size: 13px; padding: 6px 10px; min-height: 35px; gap: 4px; }
+  nav { display: none; position: absolute; inset: 100% 0 auto; background: white; padding: 8px 18px 16px; box-shadow: 0 12px 16px #182b4e12; }
+  nav.open { display: block; }
+  nav a { height: 42px; justify-items: start; }
+  nav a[aria-current]::after { display: none; }
+  .hero-inner { grid-template-columns: 1fr; text-align: center; padding-block: 44px 12px; }
+  h1 { font-size: clamp(35px, 10.8vw, 55px); margin-top: 14px; }
+  .eyebrow { font-size: 11px; }
+  .hero-copy p { margin: 16px auto 22px; }
+  .hero-actions { justify-content: center; gap: 10px; }
+  .hero-actions a { font-size: 14px; min-height: 44px; min-width: 120px; gap: 6px; }
+  .hero-graphic { margin: 18px auto 0; width: min(100%, 430px); }
+  .brand-row { display: grid; grid-template-columns: repeat(3, 1fr); justify-items: center; gap: 22px 4px; padding: 24px 0; }
+  .brand-row div { font-size: clamp(13px, 3.8vw, 18px); gap: 4px; }
+  .brand-row .claude { font-size: clamp(15px, 4.3vw, 20px); }
+  .features, .examples-inner { padding-block: 46px; }
+  .features h2 { margin-bottom: 30px; }
+  .feature-grid { gap: 24px 16px; }
+  h3 { font-size: 16px; margin: 12px 0 6px; }
+  article p { font-size: 14px; }
+  .examples-inner { grid-template-columns: minmax(0, 1fr); }
+  .snippet button { padding: 13px 7px; font-size: 12px; }
+  .snippet pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 16px; min-height: 268px; font-size: 12px; }
+  footer { flex-wrap: wrap; gap: 12px; font-size: 12px; }
+}
+@media (max-width: 359px) {
+  .nav-actions .btn svg { display: none; }
+  .wordmark { font-size: 15px; }
 }
 </style>

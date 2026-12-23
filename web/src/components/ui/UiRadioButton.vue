@@ -13,6 +13,8 @@ const active = computed(() => group?.current.value === props.value)
 <template>
   <button
     type="button"
+    role="radio"
+    :aria-checked="active"
     class="rounded-lg border px-3.5 py-1.5 text-sm font-medium transition-all"
     :class="
       active

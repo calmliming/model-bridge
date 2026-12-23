@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiSearch from '../components/ui/UiSearch.vue'
 import { computed, h, onBeforeUnmount, onMounted, ref, watch, type FunctionalComponent, type VNodeChild } from 'vue'
 import { UiButton, UiInputNumber, UiSelect, UiSpace, UiSwitch, UiTag, UiTooltip } from '../components/ui'
 import { useDialog } from '../composables/useDialog'
@@ -2020,20 +2021,7 @@ onBeforeUnmount(() => {
   <div>
     <div class="page-head accounts-toolbar">
       <div class="accounts-filters">
-        <div class="relative w-full sm:max-w-[280px]">
-          <span class="absolute inset-y-0 left-3 flex items-center text-gray-400">
-            <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path stroke-linecap="round" stroke-linejoin="round" d="m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z" />
-            </svg>
-          </span>
-          <input
-            v-model="searchQuery"
-            type="search"
-            class="input !pl-9"
-            placeholder="搜索名称、服务商、备注或分组..."
-            aria-label="搜索账户"
-          />
-        </div>
+        <UiSearch v-model="searchQuery" class="w-full sm:max-w-[280px]" label="搜索账户" placeholder="搜索名称、服务商、备注或分组" />
         <UiSelect
           v-model:value="providerFilter"
           class="provider-filter"

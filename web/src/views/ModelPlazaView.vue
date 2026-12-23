@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
+import UiSearch from '../components/ui/UiSearch.vue'
+import { providerIcons } from '../catalog/providerIcons'
 import { useMessage } from '../composables/useMessage'
 import { api } from '../api/client'
 import {
@@ -66,14 +68,12 @@ onUnmounted(() => {
 const providerList = Object.values(PROVIDERS)
 const providerOptions = [{ label: '全部厂商', value: 'all' }, ...providerList.map(provider => ({ label: provider.label, value: provider.id }))]
 
-const categoryTabs = [{ key: 'all', label: '全部' }, ...CATEGORIES]
+const categoryTabs = [{ key: 'all', label: '全部模型' }, ...CATEGORIES]
 const categoryLabel = (key: string) => CATEGORIES.find((c) => c.key === key)?.label ?? key
 
 // 静态目录 + 服务端已定价但静态表里没有的模型（上游新发现的）。
 const surfaced = computed(() => withAutoSurfacedModels(livePrices.value))
 const catalog = computed(() => surfaced.value.catalog)
-/** 自动出现的模型 id 集合，用于在卡片上标注来源。 */
-const autoSurfaced = computed(() => new Set(surfaced.value.autoSurfacedIds))
 
 const filtered = computed(() => {
   const kw = search.value.trim().toLowerCase()
@@ -101,6 +101,7 @@ function toggleCompare(model: PlazaModel) {
   if (compareIds.value.includes(id)) compareIds.value = compareIds.value.filter(value => value !== id)
   else if (compareIds.value.length < 3) compareIds.value.push(id)
   else message.info('最多同时对比 3 个模型，请先移除一个。')
+  if (compareIds.value.length < 2) showCompare.value = false
 }
 
 function providerCount(id: ProviderId): number {
@@ -221,146 +222,77 @@ function openDetail(model: PlazaModel) {
 
 <template>
   <div class="min-w-0">
-    <!-- Filters -->
-    <div class="mb-5 space-y-4">
-      <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div class="flex items-center gap-2 text-sm text-gray-500 dark:text-dark-400">
-          <span>共</span>
-          <strong class="text-gray-900 dark:text-white">{{ filtered.length }}</strong>
-          <span>个收录模型</span>
-        </div>
-        <div class="w-full sm:w-72">
-          <UiInput v-model:value="search" placeholder="搜索模型名称 / 分类 / 能力" />
-        </div>
-      </div>
-
-      <!-- Category tabs -->
-      <div class="flex max-w-full gap-2 overflow-x-auto pb-1 sm:flex-wrap">
-        <button
-          v-for="cat in categoryTabs"
-          :key="cat.key"
-          type="button"
-          class="shrink-0 rounded-full px-3.5 py-1.5 text-sm font-medium transition-all"
-          :aria-pressed="activeCategory === cat.key"
-          :class="
-            activeCategory === cat.key
-              ? 'bg-primary-500 text-white shadow-sm shadow-primary-500/30'
-              : 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-dark-800 dark:text-dark-300 dark:hover:bg-dark-700'
-          "
-          @click="activeCategory = cat.key"
-        >
-          {{ cat.label }}
-        </button>
-      </div>
-
-      <!-- Provider filter -->
-      <div class="hidden flex-wrap gap-2 sm:flex">
-        <button
-          type="button"
-          class="rounded-lg border px-3 py-1.5 text-xs font-medium transition-all"
-          :class="
-            activeProvider === 'all'
-              ? 'border-primary-400 bg-primary-50 text-primary-600 dark:border-primary-500/40 dark:bg-primary-900/20 dark:text-primary-300'
-              : 'border-gray-200 text-gray-500 hover:border-gray-300 dark:border-dark-700 dark:text-dark-400 dark:hover:border-dark-600'
-          "
-          @click="activeProvider = 'all'"
-        >
-          全部厂商
-        </button>
-        <button
-          v-for="p in providerList"
-          :key="p.id"
-          type="button"
-          class="flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium transition-all"
-          :class="
-            activeProvider === p.id
-              ? 'border-primary-400 bg-primary-50 text-primary-600 dark:border-primary-500/40 dark:bg-primary-900/20 dark:text-primary-300'
-              : 'border-gray-200 text-gray-500 hover:border-gray-300 dark:border-dark-700 dark:text-dark-400 dark:hover:border-dark-600'
-          "
-          @click="activeProvider = p.id"
-        >
-          <span
-            class="flex h-5 w-5 items-center justify-center rounded text-[9px] font-bold"
-            :class="p.chipClass"
+    <div class="card mb-4 px-4 pb-4 sm:px-5">
+      <div class="catalog-head">
+        <div class="categories" role="group" aria-label="模型类型">
+          <button
+            v-for="cat in categoryTabs" :key="cat.key" type="button"
+            :aria-pressed="activeCategory === cat.key" @click="activeCategory = cat.key"
           >
-            {{ p.initials }}
-          </span>
+            {{ cat.label }}
+          </button>
+        </div>
+        <UiSearch v-model="search" class="w-full shrink-0 sm:max-w-72" label="搜索模型" placeholder="搜索名称、模型 ID 或能力" />
+      </div>
+
+      <div class="manufacturers" role="group" aria-label="厂商">
+        <button type="button" :aria-pressed="activeProvider === 'all'" @click="activeProvider = 'all'">全部厂商</button>
+        <button v-for="p in providerList" :key="p.id" type="button" :aria-pressed="activeProvider === p.id" @click="activeProvider = p.id">
+          <img :src="providerIcons[p.id]" alt="" width="16" height="16" />
           {{ p.label }}
-          <span class="text-gray-400 dark:text-dark-500">{{ providerCount(p.id) }}</span>
+          <span class="text-xs text-gray-500 dark:text-dark-400">{{ providerCount(p.id) }}</span>
         </button>
       </div>
-      <div class="sm:hidden">
-        <span class="field-label text-xs">厂商</span>
+      <div class="mt-3 sm:hidden">
         <UiSelect v-model:value="activeProvider" :options="providerOptions" aria-label="模型厂商" />
       </div>
-      <div v-if="compareModels.length" class="flex flex-wrap items-center gap-3 rounded-xl border border-primary-200 bg-primary-50 p-3 text-sm dark:border-primary-800 dark:bg-primary-900/20"><span>待对比：{{ compareModels.map(model => model.name).join('、') }}</span><UiButton size="small" type="primary" :disabled="compareModels.length < 2" @click="showCompare = true">对比模型（{{ compareModels.length }}）</UiButton><UiButton size="small" quaternary @click="compareIds = []">清空</UiButton></div>
     </div>
 
-    <!-- Card grid -->
-    <div
-      v-if="filtered.length"
-      class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3"
-    >
-      <div
-        v-for="model in filtered"
-        :key="`${model.provider}:${model.id}`"
-        role="button"
-        tabindex="0"
-        class="group flex cursor-pointer flex-col rounded-2xl border border-gray-200 bg-white p-4 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:border-primary-300 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-primary-500/40 dark:border-dark-700 dark:bg-dark-900 dark:hover:border-primary-500/40"
-        @click="openDetail(model)"
-        @keydown.enter.self="openDetail(model)"
-        @keydown.space.prevent.self="openDetail(model)"
-      >
-        <div class="flex items-start gap-3">
-          <span
-            class="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl text-sm font-bold"
-            :class="PROVIDERS[model.provider].chipClass"
-          >
-            {{ PROVIDERS[model.provider].initials }}
+    <div class="mb-4 flex flex-wrap items-center justify-between gap-2 text-xs text-gray-500 dark:text-dark-400">
+      <span aria-live="polite" class="text-sm">共 <strong class="text-gray-900 dark:text-white">{{ filtered.length }}</strong> 个模型</span>
+      <span>所示为基础价格，实际可用范围取决于密钥权限、账号和额度。</span>
+    </div>
+
+    <div v-if="filtered.length" class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+      <article v-for="model in filtered" :key="`${model.provider}:${model.id}`" class="model-card card">
+        <div class="flex items-start gap-2.5">
+          <span class="model-logo">
+            <img :src="providerIcons[model.provider]" width="25" height="25" alt="" />
           </span>
           <div class="min-w-0 flex-1">
             <div class="flex items-center gap-2">
-              <strong class="truncate text-[15px] font-bold text-gray-900 dark:text-white">
-                {{ model.name }}
-              </strong>
-              <span
-                v-if="model.badge"
-                class="flex-shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold"
-                :class="
-                  model.badge === 'new'
-                    ? 'bg-rose-100 text-rose-600 dark:bg-rose-500/15 dark:text-rose-300'
-                    : 'bg-primary-100 text-primary-600 dark:bg-primary-500/15 dark:text-primary-300'
-                "
-              >
-                {{ badgeLabel(model.badge) }}
-              </span>
+              <button type="button" class="model-title" :title="model.name" @click="openDetail(model)">{{ model.name }}</button>
             </div>
-            <div class="mt-0.5 flex items-center gap-1.5">
-              <span class="min-w-0 flex-1 truncate text-xs text-gray-400 dark:text-dark-400">
-                {{ PROVIDERS[model.provider].label }} · {{ model.id }}
-              </span>
+            <div class="mt-1 flex items-center gap-1.5">
+              <span class="truncate text-xs text-gray-500 dark:text-dark-400">{{ PROVIDERS[model.provider].label }} · {{ model.id }}</span>
               <button
-                type="button"
-                class="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium transition-colors"
-                :class="
-                  copiedModelId === model.id
-                    ? 'bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-300'
-                    : 'bg-gray-100 text-gray-500 hover:bg-primary-50 hover:text-primary-600 dark:bg-dark-800 dark:text-dark-300 dark:hover:bg-primary-500/15 dark:hover:text-primary-300'
-                "
-                :aria-label="`复制模型 ID ${model.id}`"
-                @click.stop="copyModelId(model.id)"
+                type="button" class="copy-model" :aria-label="`复制模型 ID ${model.id}`" title="复制模型 ID"
+                @click="copyModelId(model.id)"
               >
-                {{ copiedModelId === model.id ? '已复制' : '复制 ID' }}
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path v-if="copiedModelId === model.id" class="text-emerald-600" d="m4 12 5 5L20 6" />
+                  <path v-else d="M9 8h10q2 0 2 2v10q0 2-2 2H9q-2 0-2-2V10q0-2 2-2Zm-6 8V4q0-2 2-2h10" />
+                </svg>
               </button>
             </div>
           </div>
+          <button type="button" class="compare-button" :aria-label="`对比 ${model.name}`"
+            :aria-pressed="compareIds.includes(`${model.provider}:${model.id}`)" @click="toggleCompare(model)">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <path :d="compareIds.includes(`${model.provider}:${model.id}`) ? 'm4 12 5 5L20 6' : 'M4 12h16M12 4v16'" />
+            </svg>
+            对比
+          </button>
         </div>
 
         <p class="mt-3 line-clamp-2 min-h-[2.5rem] text-[13px] leading-relaxed text-gray-500 dark:text-dark-300">
           {{ model.description }}
         </p>
 
-        <div class="mt-3 flex flex-wrap gap-1.5">
+        <div class="mb-4 mt-3 flex flex-wrap gap-1.5">
+          <span v-if="model.badge" class="shrink-0 rounded bg-primary-50 px-1.5 py-0.5 text-[10px] font-semibold text-primary-700">
+            {{ badgeLabel(model.badge) }}
+          </span>
           <span
             v-if="mediaBillingLabel(model)"
             class="rounded-md bg-primary-50 px-2 py-0.5 text-[11px] font-medium text-primary-600 dark:bg-primary-500/10 dark:text-primary-300"
@@ -376,7 +308,7 @@ function openDetail(model: PlazaModel) {
           </span>
         </div>
 
-        <div class="model-card-price mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-gray-100 pt-3 dark:border-dark-800">
+        <div class="model-card-price mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-gray-100 pt-3 dark:border-dark-800">
           <span class="text-[11px] text-gray-400 dark:text-dark-400">
             {{ model.video ? '时长' : model.image ? '输出边长' : '上下文' }} <strong class="text-gray-600 dark:text-dark-200">{{ model.context }}</strong>
           </span>
@@ -395,7 +327,7 @@ function openDetail(model: PlazaModel) {
             </span>
           </span>
         </div>
-      </div>
+      </article>
     </div>
 
     <div
@@ -404,6 +336,19 @@ function openDetail(model: PlazaModel) {
     >
       没有符合条件的模型，试试调整筛选或搜索词。
       <UiButton class="mt-3" secondary @click="search = ''; activeCategory = 'all'; activeProvider = 'all'">清空筛选</UiButton>
+    </div>
+
+    <div v-if="compareModels.length" class="compare-bar card">
+      <div class="flex min-w-0 flex-1 flex-wrap gap-2">
+        <button v-for="model in compareModels" :key="`${model.provider}:${model.id}`" type="button"
+          class="badge badge-primary min-w-0 max-w-full py-1.5 hover:bg-primary-100" :aria-label="`移除 ${model.name}`" @click="toggleCompare(model)">
+          <span class="truncate">{{ model.name }}</span> ×
+        </button>
+      </div>
+      <div class="flex shrink-0 items-center gap-1">
+        <UiButton size="small" quaternary @click="compareIds = []">清空</UiButton>
+        <UiButton size="small" type="primary" :disabled="compareModels.length < 2" @click="showCompare = true">对比模型（{{ compareModels.length }}/3）</UiButton>
+      </div>
     </div>
 
     <UiModal v-model:show="showCompare" title="模型对比" :width="900">
@@ -421,13 +366,8 @@ function openDetail(model: PlazaModel) {
       @update:show="(v: boolean) => { if (!v) selected = null }"
     >
       <div v-if="selected" class="space-y-5">
-        <div class="flex items-start gap-3">
-          <span
-            class="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-xl text-base font-bold"
-            :class="PROVIDERS[selected.provider].chipClass"
-          >
-            {{ PROVIDERS[selected.provider].initials }}
-          </span>
+        <div class="flex items-start gap-2.5">
+          <span class="model-logo"><img :src="providerIcons[selected.provider]" alt="" width="26" height="26" /></span>
           <div class="min-w-0 flex-1">
             <div class="text-sm font-medium text-gray-500 dark:text-dark-300">
               {{ PROVIDERS[selected.provider].label }}
@@ -538,6 +478,28 @@ function openDetail(model: PlazaModel) {
 </template>
 
 <style scoped>
+.catalog-head { @apply flex flex-col-reverse justify-between gap-3 border-b border-gray-100 pt-4 dark:border-dark-700 xl:flex-row xl:items-center xl:pt-0; }
+.categories { @apply flex gap-5 overflow-x-auto; scrollbar-width: thin; }
+.categories button { @apply shrink-0 border-b-2 border-transparent py-3 text-sm font-medium text-gray-600 hover:text-primary-600 focus-visible:outline-offset-[-2px] dark:text-dark-300 xl:py-5; }
+.categories button[aria-pressed="true"] { @apply border-primary-600 font-semibold text-primary-600 dark:text-primary-300; }
+.manufacturers { @apply mt-4 hidden flex-wrap gap-2 sm:flex; }
+.manufacturers button { @apply flex items-center gap-1.5 rounded-lg border border-transparent bg-gray-50 px-2.5 py-1.5 text-[13px] text-gray-700 transition-colors hover:border-primary-200 dark:bg-dark-800 dark:text-dark-300; }
+.manufacturers button[aria-pressed="true"] { @apply border-primary-200 bg-primary-50 font-medium text-primary-700 dark:bg-primary-900 dark:text-primary-300; }
+.model-card { @apply relative flex flex-col p-4 transition-shadow hover:border-primary-300 hover:shadow-card-hover sm:p-5; }
+.model-logo { @apply grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-gray-100 bg-white shadow-card; }
+.model-title { overflow-wrap: anywhere; @apply min-w-0 text-left text-[15px] font-semibold text-gray-900 hover:text-primary-700 dark:text-white; }
+.model-title::after { content: ''; position: absolute; inset: 0; }
+.model-card:has(.model-title:focus-visible) { @apply ring-2 ring-primary-400; }
+.copy-model, .compare-button { @apply relative flex shrink-0 items-center justify-center gap-1 rounded-md text-xs text-gray-500 hover:bg-primary-50 hover:text-primary-700 dark:text-dark-300; }
+.copy-model { @apply -my-1 h-6 w-6; }
+.compare-button { @apply border border-gray-200 px-2 py-1.5 dark:border-dark-700; }
+.compare-button[aria-pressed="true"] { @apply border-primary-200 bg-primary-50 text-primary-700; }
+.compare-bar { @apply sticky bottom-3 z-10 mt-4 flex flex-col gap-3 border-primary-200 p-3 shadow-lg sm:flex-row sm:items-center; }
+@media (max-width: 639px) {
+  .compare-bar { @apply items-end; }
+  .compare-bar > div:first-child { @apply w-full flex-nowrap; }
+}
+
 .model-card-price > span { font-size: 12px; color: #64748b; }
 .model-card-price strong { font-size: 14px; }
 </style>

@@ -4,6 +4,8 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useMessage } from '../composables/useMessage'
 import { api, errMsg } from '../api/client'
 import { formatTime, formatTokens, formatUsd } from '../utils'
+import MetricCard, { type Metric } from '../components/MetricCard.vue'
+import { menuIconPaths } from '../layouts/consoleMenu'
 import LazyEChart from '../components/LazyEChart.vue'
 
 interface DailyStat {
@@ -210,69 +212,10 @@ const providerColors: Record<string, string> = {
   grsai: '#0284c7',
 }
 
-interface ToneColor {
-  icon: string
-  iconBg: string
-  blob: string
-}
-
-const toneColors: Record<string, ToneColor> = {
-  blue: { icon: '#2563eb', iconBg: 'rgba(37, 99, 235, 0.13)', blob: '#2563eb' },
-  green: { icon: '#0d9488', iconBg: 'rgba(20, 184, 166, 0.14)', blob: '#14b8a6' },
-  violet: { icon: '#8b5cf6', iconBg: 'rgba(139, 92, 246, 0.14)', blob: '#8b5cf6' },
-  amber: { icon: '#d97706', iconBg: 'rgba(245, 158, 11, 0.17)', blob: '#f59e0b' },
-  teal: { icon: '#0d9488', iconBg: 'rgba(13, 148, 136, 0.14)', blob: '#0d9488' },
-  cyan: { icon: '#0891b2', iconBg: 'rgba(6, 182, 212, 0.14)', blob: '#06b6d4' },
-  indigo: { icon: '#4f46e5', iconBg: 'rgba(99, 102, 241, 0.15)', blob: '#6366f1' },
-  rose: { icon: '#e11d48', iconBg: 'rgba(244, 63, 94, 0.14)', blob: '#f43f5e' },
-}
-
-const statIconPaths: Record<string, string[]> = {
-  key: [
-    'M15.5 7.5a4.5 4.5 0 1 0-3.2 7.7l-1.8 1.8H8.5v2H6.5v2H3.5v-3.1l5.3-5.3a4.5 4.5 0 0 0 6.7-5.1Z',
-    'M14.6 7.4h.01',
-  ],
-  server: [
-    'M4 6.5h16v5H4z',
-    'M4 14.5h16v5H4z',
-    'M8 9h.01',
-    'M8 17h.01',
-    'M12 9h4',
-    'M12 17h4',
-  ],
-  chart: [
-    'M5 19V9',
-    'M12 19V5',
-    'M19 19v-8',
-    'M4 19h16',
-  ],
-  users: [
-    'M16 21v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2',
-    'M9.5 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z',
-    'M21 21v-2a4 4 0 0 0-3-3.87',
-    'M16 3.13a4 4 0 0 1 0 7.75',
-  ],
-  cube: [
-    'm21 16-9 5-9-5V8l9-5 9 5v8Z',
-    'm3.3 7.4 8.7 5 8.7-5',
-    'M12 22V12',
-  ],
-  database: [
-    'M12 5c4.4 0 8 1.57 8 3.5S16.4 12 12 12s-8-1.57-8-3.5S7.6 5 12 5Z',
-    'M4 8.5v7c0 1.93 3.6 3.5 8 3.5s8-1.57 8-3.5v-7',
-    'M4 12c0 1.93 3.6 3.5 8 3.5s8-1.57 8-3.5',
-  ],
-  zap: [
-    'm13 2-9 12h7l-1 8 9-12h-7l1-8Z',
-  ],
-  clock: [
-    'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z',
-    'M12 7v5l3 2',
-  ],
-}
-
 const totals = computed(() => dashboard.value?.totals ?? emptyTotals)
 const providerRows = computed(() => dashboard.value?.byProvider ?? [])
+
+const providerTotal = computed(() => providerRows.value.reduce((sum, row) => sum + row.requests, 0))
 
 const recentProviderOptions = computed(() => {
   const providers = new Set<string>(Object.keys(providerLabels))
@@ -300,74 +243,62 @@ const successRate24h = computed(() => {
   return (success24h / requests24h) * 100
 })
 
-const cards = computed(() => [
-  {
-    label: 'API Keys',
-    value: formatNumber(totals.value.keyCount),
-    hint: `${formatNumber(totals.value.enabledKeyCount)} 个启用`,
-    tone: 'blue',
-    icon: 'key',
-  },
-  {
-    label: '服务账号',
-    value: formatNumber(totals.value.accountCount),
-    hint: `${formatNumber(totals.value.activeAccountCount)} 正常 · ${formatNumber(totals.value.errorAccountCount)} 异常`,
-    tone: 'green',
-    icon: 'server',
-  },
+const cards = computed<Metric[]>(() => [
   {
     label: '今日请求',
     value: formatNumber(totals.value.requests24h),
     hint: `累计 ${formatNumber(totals.value.requestCount)} 次`,
-    tone: 'violet',
     icon: 'chart',
-  },
-  {
-    label: '用户',
-    value: formatNumber(totals.value.totalUsers),
-    hint: `今日新增 ${formatNumber(totals.value.newUsers24h)} · 活跃 ${formatNumber(totals.value.activeUsers24h)}`,
-    tone: 'cyan',
-    icon: 'users',
   },
   {
     label: '今日 Tokens',
     value: formatTokens(totals.value.tokens24h),
-    hint: `费用 ${formatCost(totals.value.cost24h)}`,
-    tone: 'amber',
+    hint: `今日费用 ${formatCost(totals.value.cost24h)}`,
     icon: 'cube',
   },
   {
-    label: '累计 Tokens',
-    value: formatTokens(totals.value.totalTokens),
-    hint: `累计费用 ${formatCost(totals.value.totalCost)}`,
-    tone: 'indigo',
-    icon: 'database',
-  },
-  {
-    label: '性能',
+    label: '请求速率',
     value: `${formatRate(totals.value.rpm5m)} RPM`,
     hint: `${formatRate(totals.value.tpm5m)} TPM · 近 5 分钟`,
-    tone: 'teal',
     icon: 'zap',
   },
   {
     label: '平均响应',
     value: formatDuration(totals.value.avgLatencyMs24h),
-    hint:
-      successRate24h.value == null
-        ? '暂无今日请求'
-        : `今日成功率 ${successRate24h.value.toFixed(1)}%`,
-    tone: 'rose',
+    hint: successRate24h.value == null ? '暂无今日请求' : `今日成功率 ${successRate24h.value.toFixed(1)}%`,
     icon: 'clock',
+  },
+])
+
+const resources = computed(() => [
+  {
+    label: 'API Keys', to: '/keys', icon: menuIconPaths.keys,
+    value: formatNumber(totals.value.keyCount),
+    hint: `${formatNumber(totals.value.enabledKeyCount)} 个启用`,
+  },
+  {
+    label: '上游账户', to: '/accounts', icon: menuIconPaths.accounts,
+    value: formatNumber(totals.value.accountCount),
+    hint: `${formatNumber(totals.value.activeAccountCount)} 正常 · ${formatNumber(totals.value.errorAccountCount)} 异常`,
+  },
+  {
+    label: '用户', to: '/users', icon: menuIconPaths.users,
+    value: formatNumber(totals.value.totalUsers),
+    hint: `今日新增 ${formatNumber(totals.value.newUsers24h)} · 活跃 ${formatNumber(totals.value.activeUsers24h)}`,
+  },
+  {
+    label: '累计 Tokens', to: '/stats', icon: menuIconPaths.stats,
+    value: formatTokens(totals.value.totalTokens),
+    hint: `累计费用 ${formatCost(totals.value.totalCost)}`,
   },
 ])
 
 const dailyOption = computed(() => {
   const series = dashboard.value?.daily ?? []
   return {
-    grid: { left: 42, right: 48, top: 34, bottom: 34 },
+    grid: { left: 6, right: 8, top: 44, bottom: 8, containLabel: true },
     tooltip: { trigger: 'axis' },
-    legend: { right: 0, top: 0, textStyle: { color: '#64748b' } },
+    legend: { left: 0, top: 0, icon: 'circle', itemGap: 18, itemWidth: 9, itemHeight: 9, textStyle: { color: '#52617b' } },
     xAxis: {
       type: 'category',
       data: series.map((d) => d.day.slice(5)),
@@ -377,12 +308,14 @@ const dailyOption = computed(() => {
     yAxis: [
       {
         type: 'value',
-        axisLabel: { color: '#64748b', fontSize: 11 },
-        splitLine: { lineStyle: { color: '#e2e8f0' } },
+        minInterval: 1,
+        axisLabel: { color: '#64748b', fontSize: 11, formatter: formatTokens },
+        splitLine: { lineStyle: { color: '#dfe5ef', type: 'dashed' } },
       },
       {
         type: 'value',
-        axisLabel: { color: '#64748b', fontSize: 11 },
+        minInterval: 1,
+        axisLabel: { color: '#64748b', fontSize: 11, formatter: formatTokens },
         splitLine: { show: false },
       },
     ],
@@ -391,8 +324,9 @@ const dailyOption = computed(() => {
         name: '请求',
         type: 'bar',
         data: series.map((d) => d.requests),
-        barWidth: 14,
-        itemStyle: { color: '#2563eb', borderRadius: [4, 4, 0, 0] },
+        barMaxWidth: 24,
+        barWidth: '48%',
+        itemStyle: { color: '#4776f8', borderRadius: [5, 5, 0, 0] },
       },
       {
         name: 'Tokens',
@@ -401,8 +335,8 @@ const dailyOption = computed(() => {
         symbol: 'none',
         yAxisIndex: 1,
         data: series.map((d) => d.inputTokens + d.outputTokens),
-        lineStyle: { color: '#14b8a6', width: 2 },
-        areaStyle: { color: '#14b8a6', opacity: 0.1 },
+        lineStyle: { color: '#0cb4a4', width: 2.5 },
+        itemStyle: { color: '#0cb4a4' },
       },
     ],
   }
@@ -417,17 +351,11 @@ const providerOption = computed(() => {
   }))
   return {
     tooltip: { trigger: 'item' },
-    legend: {
-      orient: 'vertical',
-      right: 0,
-      top: 'center',
-      textStyle: { color: '#475569' },
-    },
     series: [
       {
         type: 'pie',
-        radius: ['58%', '78%'],
-        center: ['34%', '52%'],
+        radius: ['69%', '96%'],
+        padAngle: rows.length > 1 ? 2 : 0,
         avoidLabelOverlap: true,
         label: { show: false },
         data,
@@ -632,86 +560,66 @@ function openRequestInput(row: DashboardRecentLog) {
 
 <template>
   <div class="overview-page grid min-w-0 grid-cols-1 gap-4">
-    <UiGrid :cols="4" :x-gap="16" :y-gap="16" responsive="screen" item-responsive>
-      <UiGi v-for="card in cards" :key="card.label" span="2 l:1">
-        <UiCard class="overview-metric surface-card relative overflow-hidden min-h-[116px]" :bordered="false">
-          <div
-            class="absolute -right-7 -top-7 h-24 w-24 rounded-full opacity-15"
-            :style="{ background: toneColors[card.tone].blob }"
-            aria-hidden="true"
-          />
-          <div class="metric-content relative z-[1] flex items-center gap-4 min-h-[80px]">
-            <div
-              class="metric-icon grid place-items-center shrink-0 w-12 h-12 rounded-xl"
-              :style="{ color: toneColors[card.tone].icon, background: toneColors[card.tone].iconBg }"
-              aria-hidden="true"
-            >
-              <svg
-                class="w-7 h-7"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2.35"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <path v-for="path in statIconPaths[card.icon]" :key="path" :d="path" />
-              </svg>
-            </div>
-            <div class="min-w-0">
-              <div class="text-accent-900/60 text-[13px] font-[760]">{{ card.label }}</div>
-              <div class="overflow-hidden text-accent-900 text-[clamp(26px,2.2vw,34px)] font-[820] leading-[1.05] truncate mt-1.5 mb-0.5">{{ loading ? '—' : card.value }}</div>
-              <div class="metric-hint text-accent-900/60 text-xs">{{ card.hint }}</div>
-            </div>
+    <div class="grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-4">
+      <MetricCard v-for="card in cards" :key="card.label" :metric="card" :loading="loading" />
+    </div>
+    <div class="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(292px,1fr)]">
+      <UiCard>
+        <div class="mb-4 flex items-start justify-between gap-3">
+          <div>
+            <h2 class="font-semibold">流量趋势</h2>
+            <p class="mt-1 text-xs text-gray-500">近 14 天请求与 Token 用量</p>
           </div>
-        </UiCard>
-      </UiGi>
-    </UiGrid>
+          <UiButton size="small" :loading="loading" @click="load">
+            <svg v-if="!loading" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M20 11a8 8 0 0 0-15-3m-1-5v6h6m-6 4a8 8 0 0 0 15 3m1 5v-6h-6"/>
+            </svg>
+            刷新
+          </UiButton>
+        </div>
+        <LazyEChart v-if="dashboard?.daily.some(day => day.requests > 0)" :option="dailyOption" height="286px" />
+        <div v-else class="grid h-72 place-items-center text-sm text-gray-500">{{ loading ? '正在加载…' : '近 14 天暂无请求' }}</div>
+      </UiCard>
 
-    <UiGrid :cols="12" :x-gap="16" :y-gap="16" responsive="screen" item-responsive>
-      <UiGi span="12 l:8">
-        <UiCard class="surface-card h-full" :bordered="false">
-          <div class="flex items-start justify-between gap-3.5 mb-4 max-md:flex-col max-md:items-start">
-            <div>
-              <h3 class="text-accent-900 text-base font-[820] m-0">流量趋势</h3>
-              <span class="block mt-1 text-accent-900/45 text-xs">近 14 天请求与 Token 走势</span>
-            </div>
-            <UiButton size="small" quaternary @click="load">刷新</UiButton>
-          </div>
-          <LazyEChart :option="dailyOption" height="282px" />
-        </UiCard>
-      </UiGi>
-
-      <UiGi span="12 l:4">
-        <UiCard class="surface-card h-full" :bordered="false">
-          <div class="flex items-start justify-between gap-3.5 mb-4 max-md:flex-col max-md:items-start">
-            <div>
-              <h3 class="text-accent-900 text-base font-[820] m-0">服务商占比</h3>
-              <span class="block mt-1 text-accent-900/60 text-xs">近 30 天 · 按请求数统计，包含文本、图片和视频</span>
+      <UiCard>
+        <h2 class="font-semibold">服务商占比</h2>
+        <p class="mt-1 text-xs text-gray-500">近 30 天 · 含文本、图片和视频请求</p>
+        <template v-if="providerTotal">
+          <div class="relative my-3">
+            <LazyEChart :option="providerOption" height="156px" />
+            <div class="pointer-events-none absolute inset-0 grid place-content-center text-center">
+              <strong class="text-lg font-semibold" :title="formatNumber(providerTotal)">{{ providerTotal >= 1000000 ? formatTokens(providerTotal) : formatNumber(providerTotal) }}</strong>
+              <span class="text-xs text-gray-500">请求总数</span>
             </div>
           </div>
-          <LazyEChart v-if="providerRows.some(row => row.requests > 0)" :option="providerOption" height="218px" />
-          <div v-else class="grid place-items-center min-h-[150px] border border-dashed border-accent-900/15 rounded-[14px] text-accent-900/40 bg-accent-50 text-[13px]">暂无用量数据</div>
-          <div class="grid gap-2.5 mt-1">
-            <div
-              v-for="row in providerRows"
-              :key="row.provider"
-              class="flex items-center justify-between gap-3 px-3 py-2.5 border border-accent-900/7 rounded-xl bg-accent-50"
-              :style="providerStyle(row.provider)"
-            >
-              <span class="flex items-center gap-2 text-accent-900/70 text-[13px] before:content-[''] before:h-2 before:w-2 before:shrink-0 before:rounded-full before:bg-[var(--provider-color)]">{{ providerLabel(row.provider) }}</span>
-              <strong class="text-accent-900 text-[13px]">{{ formatNumber(row.requests) }} 次</strong>
+          <div class="max-h-32 overflow-y-auto" aria-label="各服务商请求数">
+            <div v-for="row in providerRows" :key="row.provider" class="flex items-center gap-2 py-1.5 text-[13px] tabular-nums">
+              <span class="h-2 w-2 shrink-0 rounded-full" :style="{ background: providerColors[row.provider] ?? '#6366f1' }" />
+              <span class="mr-auto truncate text-gray-600 dark:text-dark-300">{{ providerLabel(row.provider) }}</span>
+              <strong class="font-medium">{{ formatNumber(row.requests) }}</strong>
+              <span class="w-14 text-right text-gray-500">{{ (row.requests / providerTotal * 100).toFixed(1) }}%</span>
             </div>
           </div>
-        </UiCard>
-      </UiGi>
-    </UiGrid>
+        </template>
+        <div v-else class="grid h-44 place-items-center text-sm text-gray-500 lg:h-72">{{ loading ? '正在加载…' : '近 30 天暂无请求' }}</div>
+      </UiCard>
+    </div>
+    <div class="resource-list card">
+      <router-link v-for="item in resources" :key="item.to" :to="item.to">
+        <div class="flex items-center gap-2 text-[13px] font-medium">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" aria-hidden="true"><path :d="item.icon"/></svg>
+          {{ item.label }}
+        </div>
+        <strong>{{ loading ? '—' : item.value }}</strong>
+        <small>{{ loading ? '正在加载…' : item.hint }}</small>
+      </router-link>
+    </div>
 
     <UiCard class="surface-card h-full" :bordered="false">
       <div class="flex items-start justify-between gap-3.5 mb-4 max-md:flex-col max-md:items-start">
         <div>
-          <h3 class="text-accent-900 text-base font-[820] m-0">使用记录</h3>
-          <span class="block mt-1 text-accent-900/45 text-xs">最近调用的 Key、账号、模型、Token、费用和耗时</span>
+          <h3 class="text-gray-900 text-base font-semibold m-0">使用记录</h3>
+          <span class="block mt-1 text-gray-500 text-xs">最近调用的 Key、账号、模型、Token、费用和耗时</span>
         </div>
         <div class="flex items-center gap-3 max-md:w-full max-md:justify-between">
           <UiButton size="small" quaternary :loading="recentLoading" @click="loadRecentLogs">刷新</UiButton>
@@ -796,7 +704,7 @@ function openRequestInput(row: DashboardRecentLog) {
                 </svg>
                 {{ formatNumber(row.outputTokens + (row.imageOutputTokens ?? 0)) }}
               </span>
-              <UiTooltip trigger="hover" placement="top">
+              <UiTooltip>
                 <template #trigger>
                   <button class="inline-grid w-[18px] h-[18px] p-0 place-items-center border-0 rounded-full text-accent-900/40 bg-accent-900/6 cursor-help hover:text-blue-600 hover:bg-blue-600/12" type="button" aria-label="Token 明细">
                     <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -841,7 +749,7 @@ function openRequestInput(row: DashboardRecentLog) {
             <div class="truncate text-accent-900/50 text-[11px] font-[650]">费用</div>
             <div class="flex items-center gap-2 min-w-0">
               <strong class="truncate text-green-600 text-[13px] font-extrabold">{{ formatLogCost(row.cost) }}</strong>
-              <UiTooltip trigger="hover" placement="top">
+              <UiTooltip>
                 <template #trigger>
                   <button class="inline-grid w-[18px] h-[18px] p-0 place-items-center border-0 rounded-full text-accent-900/40 bg-accent-900/6 cursor-help hover:text-blue-600 hover:bg-blue-600/12" type="button" aria-label="费用明细">
                     <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -977,10 +885,13 @@ function openRequestInput(row: DashboardRecentLog) {
 
 <style scoped>
 .overview-page > * { min-width: 0; }
-@media (max-width: 639px) {
-  .overview-metric :deep(.card-body) { padding: 12px; }
-  .metric-icon { display: none; }
-  .metric-content { min-height: 80px; gap: 0; }
-  .metric-hint { margin-top: 6px; overflow-wrap: anywhere; }
+.resource-list { @apply grid grid-cols-2 overflow-hidden lg:grid-cols-4; }
+.resource-list a { @apply min-w-0 p-4 text-gray-600 transition-colors hover:bg-primary-50 hover:text-primary-700 focus-visible:outline-offset-[-2px] dark:text-dark-300 dark:hover:bg-dark-800 sm:px-5; }
+.resource-list a + a { @apply border-gray-100 dark:border-dark-700 lg:border-l; }
+.resource-list strong { @apply my-1 block text-xl font-semibold tabular-nums text-gray-900 dark:text-white; overflow-wrap: anywhere; }
+.resource-list small { @apply block text-xs text-gray-500 dark:text-dark-400; }
+@media (max-width: 1023px) {
+  .resource-list a:nth-child(even) { border-left-width: 1px; }
+  .resource-list a:nth-child(n+3) { border-top-width: 1px; }
 }
 </style>

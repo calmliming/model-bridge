@@ -709,8 +709,8 @@ function selectSection(section: DocSection): void {
   activeSection.value = section
   docsSearch.value = ''
   if (mobileDirectory.value) mobileDirectory.value.open = false
-  window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#${section}`)
-  document.querySelector('.docs-article')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}#${section}`)
+  document.querySelector('.docs-article')?.scrollIntoView({ block: 'start' })
 }
 
 function openAuthorization(): void {
@@ -738,6 +738,7 @@ async function copy(text: string): Promise<void> {
 
 onMounted(() => {
   previousDocumentTitle = document.title
+  window.scrollTo({ top: 0, behavior: 'instant' })
   document.title = 'API 文档 | Model Bridge'
   syncSectionFromHash()
   window.addEventListener('hashchange', syncSectionFromHash)
@@ -754,7 +755,7 @@ onBeforeUnmount(() => {
     <header class="docs-topbar">
       <div class="docs-topbar-inner">
         <RouterLink to="/" class="docs-brand" aria-label="返回 Model Bridge 首页">
-          <BrandLogo :size="32" />
+          <BrandLogo :size="36" />
           <strong>Model Bridge</strong>
           <span>API 文档</span>
         </RouterLink>
@@ -799,6 +800,7 @@ onBeforeUnmount(() => {
               type="button"
               :class="['docs-nav-item', activeSection === item.id && 'docs-nav-item-active']"
               :aria-current="activeSection === item.id ? 'page' : undefined"
+              :aria-label="docsSidebarCollapsed ? item.label : undefined"
               :title="docsSidebarCollapsed ? item.label : undefined"
               @click="selectSection(item.id)"
             >
@@ -870,15 +872,14 @@ onBeforeUnmount(() => {
 
         <section v-if="activeSection === 'overview'" class="article-body">
           <div class="lead-copy">
-            <h2>一个 Base URL 调用文本、图片与视频模型</h2>
-            <p>Model Bridge 把多家上游聚合到同一套 HTTP 接口：文本走 OpenAI / Anthropic / Gemini 兼容协议，图片走 OpenAI Images 协议，视频走异步任务接口。账号调度、API Key 权限、额度与用量统计全部在转发前统一处理。</p>
+            <h2>接入文本、图片和视频模型</h2>
+            <p>文本请求兼容 OpenAI、Anthropic 和 Gemini 协议。生成或编辑图片时可使用 OpenAI Images 接口。视频生成采用异步任务，提交后通过任务 ID 查询结果。</p>
           </div>
 
           <div class="status-line">
-            <span class="status-dot" />
-            <strong>三类能力已就绪</strong>
-            <span>文本 · 图片 · 视频</span>
+            <strong>Base URL</strong>
             <code>{{ apiBaseUrl }}</code>
+            <UiButton size="small" secondary @click="copy(apiBaseUrl)">复制地址</UiButton>
           </div>
 
           <section class="article-section">
@@ -1524,19 +1525,19 @@ anthropic-version: 2023-06-01</code></pre>
 }
 
 .docs-topbar-inner {
-  @apply mx-auto flex min-h-[4.25rem] max-w-[1536px] items-center justify-between gap-5 px-4 sm:px-6 lg:px-8;
+  @apply mx-auto flex min-h-[4.25rem] max-w-[1504px] items-center justify-between gap-5 px-4 sm:px-6 lg:px-8;
 }
 
 .docs-brand {
   @apply flex min-w-0 items-center gap-2.5 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/30;
 }
 
-.docs-brand strong { @apply truncate text-sm font-extrabold tracking-tight text-gray-950 dark:text-white; }
+.docs-brand strong { @apply truncate text-base font-bold tracking-tight text-gray-950 sm:text-lg dark:text-white; }
 .docs-brand > span:last-child { @apply hidden border-l border-gray-200 pl-2.5 text-xs font-semibold text-gray-400 dark:border-dark-700 dark:text-dark-400 sm:block; }
 
 .docs-top-actions { @apply flex items-center gap-1; }
 .docs-top-actions a { @apply hidden rounded-lg px-3 py-2 text-xs font-semibold text-gray-500 transition hover:bg-gray-100 hover:text-gray-900 active:translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/30 dark:text-dark-400 dark:hover:bg-dark-800 dark:hover:text-white sm:block; }
-.docs-top-actions .docs-console-link { @apply block border border-gray-200 bg-white text-gray-800 shadow-sm hover:border-primary-300 hover:bg-primary-50 hover:text-primary-700 dark:border-dark-700 dark:bg-dark-800 dark:text-dark-100 dark:hover:border-primary-700 dark:hover:bg-primary-900/20 dark:hover:text-primary-300; }
+.docs-top-actions .docs-console-link { @apply block border border-primary-600 bg-primary-600 text-white shadow-sm hover:border-primary-700 hover:bg-primary-700 hover:text-white dark:border-dark-700 dark:bg-dark-800 dark:text-dark-100 dark:hover:border-primary-700 dark:hover:bg-primary-900/20 dark:hover:text-primary-300; }
 
 .docs-page-content {
   @apply px-4 pb-10 pt-6 sm:px-6 lg:px-8;
@@ -1547,7 +1548,7 @@ anthropic-version: 2023-06-01</code></pre>
   transition: grid-template-columns 240ms ease;
 }
 
-.docs-layout-expanded { @apply xl:grid-cols-[15rem_minmax(0,1fr)]; }
+.docs-layout-expanded { @apply xl:grid-cols-[17rem_minmax(0,1fr)]; }
 .docs-layout-collapsed { @apply xl:grid-cols-[3.75rem_minmax(0,1fr)]; }
 
 .docs-sidebar {
@@ -1575,14 +1576,14 @@ anthropic-version: 2023-06-01</code></pre>
 
 .docs-nav { @apply min-h-0 flex-1 space-y-6 overflow-y-auto pb-5; }
 .docs-nav-group > p { @apply mb-2 px-2 text-xs font-semibold text-gray-500 dark:text-dark-400; }
-.docs-nav-item { @apply mb-1 block w-full rounded-lg border-l-2 border-transparent px-2.5 py-2 text-left transition duration-200 hover:bg-gray-100/80 active:translate-y-px dark:hover:bg-dark-800; }
+.docs-nav-item { @apply mb-1 flex items-start gap-2 text-left w-full rounded-lg border-l-2 border-transparent px-2.5 py-2 transition duration-200 hover:bg-gray-100/80 active:translate-y-px dark:hover:bg-dark-800; }
 .docs-nav-item:focus-visible { @apply outline-none ring-2 ring-primary-500/30; }
 .docs-nav-item-active { @apply border-primary-500 bg-primary-50/80 dark:bg-primary-900/15; }
 .docs-nav-label { @apply flex items-center gap-1.5 text-[13px] font-semibold text-gray-700 dark:text-dark-200; }
 .docs-nav-item-active .docs-nav-label { @apply text-primary-700 dark:text-primary-300; }
 .docs-nav-item small { @apply mt-0.5 block truncate text-xs text-gray-500 dark:text-dark-400; }
-.docs-nav-copy { @apply block min-w-0; }
-.docs-nav-symbol { @apply hidden h-8 w-8 items-center justify-center rounded-lg text-gray-500 dark:text-dark-400; }
+.docs-nav-copy { @apply block min-w-0 flex-1 text-left; }
+.docs-nav-symbol { @apply mt-0.5 flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-lg text-gray-500 dark:text-dark-400; }
 .docs-nav-symbol svg { @apply h-[1.125rem] w-[1.125rem]; }
 .nav-method { @apply ml-auto shrink-0 font-mono text-[11px] font-bold text-emerald-700 dark:text-emerald-400; }
 .docs-empty { @apply px-2 py-8 text-center text-xs text-gray-400; }
@@ -1600,10 +1601,10 @@ anthropic-version: 2023-06-01</code></pre>
 .docs-layout-collapsed .docs-nav-copy,
 .docs-layout-collapsed .docs-base-url > span,
 .docs-layout-collapsed .docs-base-url code { @apply hidden; }
-.docs-layout-collapsed .docs-nav { @apply space-y-2 overflow-visible; }
+.docs-layout-collapsed .docs-nav { @apply space-y-2 overflow-y-auto; scrollbar-width: thin; }
 .docs-layout-collapsed .docs-nav-group { @apply space-y-1; }
 .docs-layout-collapsed .docs-nav-item { @apply flex items-center justify-center border-l-0 px-1 py-1.5; }
-.docs-layout-collapsed .docs-nav-symbol { @apply flex; }
+.docs-layout-collapsed .docs-nav-symbol { @apply mt-0 flex h-6 w-6; }
 .docs-layout-collapsed .docs-nav-item-active { @apply bg-primary-50 ring-1 ring-inset ring-primary-200 dark:bg-primary-900/20 dark:ring-primary-800; }
 .docs-layout-collapsed .docs-nav-item-active .docs-nav-symbol { @apply text-primary-700 dark:text-primary-300; }
 .docs-layout-collapsed .docs-base-url button { @apply justify-center px-2; }
@@ -1614,12 +1615,12 @@ anthropic-version: 2023-06-01</code></pre>
 .docs-mobile-nav summary strong { @apply ml-2 font-semibold text-gray-900 dark:text-white; }
 .docs-mobile-links { @apply mt-4 max-h-[50dvh] space-y-4 overflow-y-auto; }
 
-.docs-article { @apply min-w-0 rounded-2xl border border-gray-200 bg-white px-5 pb-6 pt-7 shadow-[0_12px_36px_rgba(15,23,42,0.04)] dark:border-dark-700 dark:bg-dark-900 sm:px-8 lg:px-10; scroll-margin-top: 5.25rem; overflow-wrap: anywhere; }
+.docs-article { @apply min-w-0 rounded-2xl border border-gray-200 bg-white px-5 pb-6 pt-7 shadow-card dark:border-dark-700 dark:bg-dark-900 sm:px-8 lg:px-10; scroll-margin-top: 5.25rem; overflow-wrap: anywhere; }
 .article-header { @apply border-b border-gray-200 pb-6 dark:border-dark-700; }
 .article-kicker { @apply mb-3 text-[11px] font-bold tracking-wide text-primary-600 dark:text-primary-300; }
 .article-kicker span { @apply mx-1 text-gray-300 dark:text-dark-600; }
 .article-title-row { @apply flex items-start justify-between gap-5; }
-.article-title-row h1 { @apply text-3xl font-black leading-tight tracking-[-0.035em] text-gray-950 dark:text-white sm:text-4xl; text-wrap: balance; }
+.article-title-row h1 { @apply text-2xl font-bold leading-tight tracking-tight text-gray-950 dark:text-white sm:text-3xl; text-wrap: balance; }
 .article-title-row p { @apply mt-2 text-sm leading-6 text-gray-500 dark:text-dark-400; }
 
 .article-body { @apply grid min-w-0 grid-cols-1 gap-7 py-7; }
@@ -1633,12 +1634,12 @@ anthropic-version: 2023-06-01</code></pre>
 
 .status-line { @apply flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-gray-50 px-4 py-3 text-xs text-gray-500 dark:bg-dark-800/70 dark:text-dark-400; }
 .status-line strong { @apply text-gray-800 dark:text-dark-100; }
-.status-line code { @apply ml-auto font-semibold text-gray-600 dark:text-dark-300; }
-.status-dot { @apply h-2 w-2 rounded-full bg-emerald-500 shadow-[0_0_0_4px_rgba(16,185,129,0.12)]; }
+.status-line code { @apply min-w-0 flex-1 break-all text-[13px] font-medium text-primary-700 dark:text-primary-300; }
+@media (max-width: 520px) { .status-line code { flex-basis: 100%; order: 1; } .status-line { justify-content: space-between; } }
 
 .start-list { @apply divide-y divide-gray-100 border-y border-gray-100 dark:divide-dark-800 dark:border-dark-800; }
 .start-list li { @apply grid grid-cols-[2rem_minmax(0,1fr)] gap-3 py-5 sm:gap-4; }
-.start-list li > span { @apply font-mono text-xs font-bold text-primary-500; }
+.start-list li > span { @apply grid h-8 w-8 place-items-center rounded-lg bg-primary-50 font-mono text-xs font-semibold text-primary-700; }
 .start-list strong { @apply text-sm font-bold text-gray-900 dark:text-white; }
 .start-list p { @apply mt-1 max-w-[68ch] text-[13px] leading-6 text-gray-500 dark:text-dark-400; }
 .start-list code { @apply font-semibold text-gray-700 dark:text-dark-200; }

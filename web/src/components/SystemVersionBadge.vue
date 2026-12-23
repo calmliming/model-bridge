@@ -141,6 +141,13 @@ function handleClickOutside(event: MouseEvent) {
   dropdownOpen.value = false
 }
 
+function closeOnEscape(event: KeyboardEvent) {
+  if (!dropdownOpen.value) return
+  event.stopPropagation()
+  dropdownOpen.value = false
+  rootEl.value?.querySelector('button')?.focus()
+}
+
 async function toggleDropdown() {
   dropdownOpen.value = !dropdownOpen.value
   if (!dropdownOpen.value) return
@@ -290,7 +297,7 @@ function confirmSystemUpdate() {
 </script>
 
 <template>
-  <div ref="rootEl" class="relative">
+  <div ref="rootEl" @keydown.esc="closeOnEscape">
     <button
       type="button"
       class="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium transition-colors"
@@ -300,6 +307,7 @@ function confirmSystemUpdate() {
           : 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-dark-800 dark:text-dark-300 dark:hover:bg-dark-700'
       "
       :title="versionTitle"
+      :aria-expanded="dropdownOpen"
       @click.stop="toggleDropdown"
     >
       <span>{{ versionLabel }}</span>
@@ -323,7 +331,7 @@ function confirmSystemUpdate() {
     <Transition name="version-dropdown">
       <div
         v-if="dropdownOpen"
-        class="absolute left-0 z-[70] mt-2 w-72 overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-xl dark:border-dark-700 dark:bg-dark-900"
+        class="absolute bottom-14 left-2 z-[70] max-h-[calc(100dvh-5rem)] w-72 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-2xl border border-gray-200 bg-white shadow-xl dark:border-dark-700 dark:bg-dark-900"
       >
         <div class="flex items-center justify-between border-b border-gray-100 px-4 py-3 dark:border-dark-800">
           <div>

@@ -14,10 +14,6 @@ export interface ProviderMeta {
   id: ProviderId
   /** Short label shown on cards (the upstream vendor brand). */
   label: string
-  /** 1–2 letter mark for the logo chip. */
-  initials: string
-  /** Tailwind classes for the logo chip background/text. */
-  chipClass: string
 }
 
 export interface CategoryMeta {
@@ -135,62 +131,42 @@ export const PROVIDERS: Record<ProviderId, ProviderMeta> = {
   claude: {
     id: 'claude',
     label: 'Anthropic',
-    initials: 'A',
-    chipClass: 'bg-orange-100 text-orange-600 dark:bg-orange-500/15 dark:text-orange-300'
   },
   openai: {
     id: 'openai',
     label: 'OpenAI',
-    initials: 'AI',
-    chipClass: 'bg-emerald-100 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-300'
   },
   gemini: {
     id: 'gemini',
     label: 'Google',
-    initials: 'G',
-    chipClass: 'bg-blue-100 text-blue-600 dark:bg-blue-500/15 dark:text-blue-300'
   },
   deepseek: {
     id: 'deepseek',
     label: 'DeepSeek',
-    initials: 'DS',
-    chipClass: 'bg-indigo-100 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-300'
   },
   xiaomi: {
     id: 'xiaomi',
     label: '小米 MiMo',
-    initials: 'Mi',
-    chipClass: 'bg-amber-100 text-amber-600 dark:bg-amber-500/15 dark:text-amber-300'
   },
   zhipu: {
     id: 'zhipu',
     label: '智谱 GLM',
-    initials: '智',
-    chipClass: 'bg-violet-100 text-violet-600 dark:bg-violet-500/15 dark:text-violet-300'
   },
   qwen: {
     id: 'qwen',
     label: '通义 Qwen',
-    initials: '通',
-    chipClass: 'bg-cyan-100 text-cyan-600 dark:bg-cyan-500/15 dark:text-cyan-300'
   },
   minimax: {
     id: 'minimax',
     label: 'MiniMax',
-    initials: 'M',
-    chipClass: 'bg-rose-100 text-rose-600 dark:bg-rose-500/15 dark:text-rose-300'
   },
   kimi: {
     id: 'kimi',
     label: 'Kimi 月之暗面',
-    initials: 'K',
-    chipClass: 'bg-slate-200 text-slate-700 dark:bg-slate-500/15 dark:text-slate-200'
   },
   grok: {
     id: 'grok',
     label: 'xAI Grok',
-    initials: 'X',
-    chipClass: 'bg-neutral-200 text-neutral-800 dark:bg-neutral-500/15 dark:text-neutral-200'
   }
 }
 

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiSearch from '../components/ui/UiSearch.vue'
 import { computed, h, onMounted, ref } from 'vue'
 import KeyAdvancedSettings from '../components/KeyAdvancedSettings.vue'
 import KeyProviderPicker from '../components/KeyProviderPicker.vue'
@@ -306,12 +307,20 @@ onMounted(() => {
 
 <template>
   <div>
-    <div class="page-head">
-      <UiInput v-model:value="search" aria-label="搜索 API Key" placeholder="搜索名称或密钥前缀" class="!w-full sm:!w-72" />
-      <UiButton type="primary" @click="showCreate = true">新建 Key</UiButton>
+    <div class="page-head max-sm:items-stretch max-sm:flex-col">
+      <div class="flex min-w-0 flex-1 flex-wrap items-center gap-3">
+        <UiSearch v-model="search" label="搜索 API Key" placeholder="搜索名称或密钥前缀" class="w-full sm:w-72" />
+        <span class="hidden text-sm text-gray-500 sm:block" aria-live="polite">{{ filteredKeys.length }} 个 Key</span>
+      </div>
+      <label class="hidden cursor-pointer items-center gap-2 text-[13px] text-gray-600 md:flex dark:text-dark-300">
+        <input v-model="showAllColumns" type="checkbox" />显示全部字段
+      </label>
+      <UiButton type="primary" @click="showCreate = true">
+        <svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 4v16M4 12h16" /></svg>
+        新建 Key
+      </UiButton>
     </div>
 
-    <div class="mb-3 hidden justify-end md:flex"><label class="flex items-center gap-2 text-sm text-gray-500"><input v-model="showAllColumns" type="checkbox" />显示全部字段</label></div>
     <UiCard class="table-card hidden md:block" :bordered="false">
       <UiDataTable :columns="visibleColumns" :data="filteredKeys" :loading="loading" :bordered="false" :scroll-x="showAllColumns ? 1440 : 740" empty-text="暂无符合条件的 API Key" />
     </UiCard>

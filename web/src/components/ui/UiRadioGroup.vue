@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, provide, ref, watch, type Ref } from 'vue'
+import { computed, provide, ref, useId, watch, type Ref } from 'vue'
 import { useFieldContext } from './fieldContext'
 
 const props = defineProps<{
@@ -27,9 +27,9 @@ function select(v: string | number) {
   emit('update:modelValue', v)
 }
 
-provide<{ current: Ref<string | number | undefined>; select: (v: string | number) => void }>(
+provide<{ name: string; current: Ref<string | number | undefined>; select: (v: string | number) => void }>(
   'uiRadioGroup',
-  { current, select },
+  { name: useId(), current, select },
 )
 
 const field = useFieldContext()

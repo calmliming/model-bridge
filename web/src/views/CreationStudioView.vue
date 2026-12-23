@@ -55,6 +55,11 @@ const storageKey = historyOwner ? `mb_creation_studio_v1:${historyOwner}` : null
 const lifetime = new AbortController()
 const mode = ref<Mode>('image')
 const prompts = ref({ image: '', video: '' })
+const promptExamples = [
+  { label: '山间湖泊', image: '晨雾中的山间湖泊，岸边一座亮着暖灯的木屋。广角构图，电影感光影。', video: '镜头缓慢掠过山间湖泊，晨雾散开，岸边木屋的灯光映在湖面上。' },
+  { label: '城市夜景', image: '雨后的城市街头，霓虹招牌倒映在积水里。低机位，蓝色调胶片摄影。', video: '镜头沿雨后的城市街头平移，雨滴落进水洼，倒映的霓虹灯光随波纹轻晃。' },
+  { label: '水彩插画', image: '红色小船停在芦苇丛边，两只白鹭飞过。水彩插画，留白，纸张纹理细腻。', video: '水彩画风，红色小船在芦苇间轻晃，两只白鹭从远处飞过，镜头固定。' },
+]
 const references = ref<Record<Mode, { file: File; preview: string } | null>>({ image: null, video: null })
 const referenceError = ref({ image: '', video: '' })
 const imageModel = ref('')
@@ -301,7 +306,7 @@ onBeforeUnmount(() => {
       </button>
     </div>
 
-    <div class="grid items-start gap-4 xl:grid-cols-[minmax(300px,1fr)_minmax(0,2fr)] xl:gap-5">
+    <div class="grid items-start gap-4 md:grid-cols-[minmax(300px,1fr)_minmax(0,1.8fr)] xl:gap-5">
       <form class="card min-w-0 space-y-4 p-4 sm:p-5" aria-labelledby="studio-settings" @submit.prevent="submit">
         <h2 id="studio-settings" class="text-lg font-bold text-gray-900 dark:text-white">创作设置</h2>
 
@@ -321,12 +326,21 @@ onBeforeUnmount(() => {
         </div>
 
         <div>
-          <label class="field-label" for="studio-prompt">提示词</label>
+          <div class="mb-1.5 flex items-center justify-between">
+            <label class="field-label !mb-0" for="studio-prompt">提示词</label>
+            <span v-if="prompts[mode]" class="text-xs tabular-nums text-gray-500">{{ prompts[mode].length.toLocaleString() }} / 100,000</span>
+          </div>
           <textarea
             id="studio-prompt" v-model="prompts[mode]" class="input min-h-28 resize-y leading-relaxed"
             rows="4" maxlength="100000" required
             :placeholder="mode === 'image' ? '例如：晨雾中的山间湖泊，一座暖灯木屋，电影感光影' : '例如：镜头缓慢推近晨雾中的木屋，湖面倒影随风摇曳'"
           />
+          <div v-if="!prompts[mode]" class="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-gray-500">
+            <span>试试</span>
+            <button v-for="example in promptExamples" :key="example.label" type="button"
+              class="rounded-md bg-gray-50 px-2 py-1.5 hover:bg-primary-50 hover:text-primary-700 dark:bg-dark-800"
+              :title="example[mode]" @click="prompts[mode] = example[mode]">{{ example.label }}</button>
+          </div>
         </div>
 
         <div v-if="mode === 'image'" class="grid grid-cols-2 gap-3">
@@ -384,7 +398,7 @@ onBeforeUnmount(() => {
         <p v-if="errors[mode]" class="break-words text-sm text-red-700 dark:text-red-300" role="alert">{{ errors[mode] }}</p>
       </form>
 
-      <section class="card min-w-0 p-4 sm:p-5" aria-labelledby="studio-result">
+      <section class="card flex min-w-0 flex-col self-stretch p-4 sm:p-5" aria-labelledby="studio-result">
         <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
           <div class="flex flex-wrap items-center gap-2.5">
             <h2 id="studio-result" class="text-lg font-bold text-gray-900 dark:text-white">生成结果</h2>
@@ -402,9 +416,23 @@ onBeforeUnmount(() => {
           <img v-if="mode === 'image'" :key="resultUrl" :src="resultUrl" alt="生成的图片" referrerpolicy="no-referrer" class="max-h-[50vh] w-full object-contain" @error="previewError = '图片无法加载，链接可能已过期。'" />
           <video v-else :key="resultUrl" :src="resultUrl" class="max-h-[50vh] w-full" controls playsinline preload="metadata" aria-label="生成的视频" @error="previewError = '视频无法加载，链接可能已过期。'" />
         </div>
-        <div v-else class="flex min-h-64 flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-gray-200 bg-gray-50 p-6 text-center sm:min-h-80 dark:border-dark-700 dark:bg-dark-950/50" aria-live="polite">
-          <span class="flex h-12 w-12 items-center justify-center rounded-2xl bg-primary-50 text-primary-700 dark:bg-primary-900/30 dark:text-primary-300">
-            <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="icons[mode]" /></svg>
+        <div v-else class="preview-stage flex min-h-64 flex-1 flex-col items-center justify-center gap-3 rounded-xl border border-gray-200 bg-gray-50 p-6 text-center sm:min-h-80 dark:border-dark-700 dark:bg-dark-950/50" aria-live="polite">
+          <span class="preview-icon">
+            <svg v-if="!result && !isSubmitting" width="104" height="78" viewBox="0 0 104 78" fill="none" aria-hidden="true">
+              <rect x="14" y="21" width="62" height="48" rx="9" transform="rotate(-13 14 21)" fill="#c4d8ff" stroke="#98b8ff"/>
+              <g transform="rotate(8 55 40)">
+                <rect x="24" y="13" width="66" height="51" rx="9" fill="white" stroke="#a2bffd" />
+                <rect x="30" y="19" width="54" height="39" rx="5" fill="#edf4ff"/>
+                <g v-if="mode === 'image'">
+                  <circle cx="69" cy="30" r="5" fill="#658fff"/>
+                  <path d="M30 49 45 34q3-3 6 0l10 10-13 14H35q-5 0-5-5Z" fill="#acc9ff"/>
+                  <path d="M43 58 64 40q3-3 7 0l13 9v4q0 5-5 5Z" fill="#5281fb"/>
+                </g>
+                <path v-else d="M51 28 68 39 51 50Z" fill="#5281fb"/>
+              </g>
+              <path d="M94 2v12m-6-6h12M8 51v8m-4-4h8" stroke="#4279fa" stroke-width="2" stroke-linecap="round" />
+            </svg>
+            <svg v-else class="h-7 w-7 text-primary-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="icons[mode]" /></svg>
           </span>
           <template v-if="isSubmitting">
             <p class="text-sm font-medium text-gray-700 dark:text-dark-200">{{ mode === 'image' ? '正在生成图片' : '正在提交任务' }}</p>
@@ -430,8 +458,8 @@ onBeforeUnmount(() => {
             <p class="text-sm text-gray-700 dark:text-dark-200">服务未返回可预览的文件。</p>
           </template>
           <template v-else>
-            <p class="text-sm font-medium text-gray-700 dark:text-dark-200">作品会显示在这里</p>
-            <p class="text-xs text-gray-500 dark:text-dark-400">填写提示词后，点击生成开始创作。</p>
+            <p class="text-sm font-medium text-gray-700 dark:text-dark-200">{{ mode === 'image' ? '生成的图片' : '生成的视频' }}会显示在这里</p>
+            <p class="text-xs text-gray-500 dark:text-dark-400">输入提示词，调整参数后开始生成。</p>
           </template>
         </div>
 
@@ -463,3 +491,12 @@ onBeforeUnmount(() => {
     </div>
   </div>
 </template>
+
+<style scoped>
+.preview-stage {
+  background-image: radial-gradient(ellipse at center, #f6f8fc 10%, transparent 80%),
+    radial-gradient(#ccdaef 1px, transparent 1px);
+  background-size: cover, 18px 18px;
+}
+.dark .preview-stage { background-image: radial-gradient(#263858 1px, transparent 1px); background-size: 18px 18px; }
+</style>

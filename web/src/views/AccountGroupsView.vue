@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiSearch from '../components/ui/UiSearch.vue'
 import { computed, h, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { UiButton, UiSpace, UiTag } from '../components/ui'
@@ -404,7 +405,7 @@ onMounted(() => {
 <template>
   <div>
     <div class="page-head">
-      <UiInput v-model:value="search" aria-label="搜索分组" placeholder="搜索分组名称或描述" class="!w-full sm:!w-72" />
+      <UiSearch v-model="search" label="搜索分组" placeholder="搜索分组名称或描述" class="w-full sm:w-72" />
       <UiButton type="primary" @click="openCreate">新建分组</UiButton>
     </div>
 

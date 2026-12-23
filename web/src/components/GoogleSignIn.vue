@@ -188,6 +188,6 @@ onBeforeUnmount(() => {
 .google-link { display: grid; gap: 10px; }
 .google-link label { font-size: 13px; color: #334155; }
 .google-link input { width: 100%; min-height: 42px; padding: 8px 12px; border: 1px solid #cbd5e1; border-radius: 8px; background: white; color: #0f172a; }
-.google-link input:focus-visible, .google-retry:focus-visible { outline: 2px solid #0d9488; outline-offset: 3px; }
-.google-retry { display: block; margin: 12px auto 0; border: 0; padding: 4px; background: transparent; color: #0f766e; font-size: 13px; cursor: pointer; }
+.google-link input:focus-visible, .google-retry:focus-visible { outline: 2px solid theme(colors.primary.500); outline-offset: 3px; }
+.google-retry { display: block; margin: 12px auto 0; border: 0; padding: 4px; background: transparent; color: theme(colors.primary.700); font-size: 13px; cursor: pointer; }
 </style>

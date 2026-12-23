@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import QRCode from 'qrcode'
 import { UiTag } from '../components/ui'
+import MetricCard, { type Metric } from '../components/MetricCard.vue'
 import LazyEChart from '../components/LazyEChart.vue'
 import { useBreakpoint } from '../composables/useBreakpoint'
 import { useMessage } from '../composables/useMessage'
@@ -215,7 +216,7 @@ const trendOption = computed(() => ({
     type: 'value',
     minInterval: trendMetric.value === 'requests' ? 1 : undefined,
     axisLabel: { show: !compactChart.value, color: '#64748b', fontSize: 11, formatter: (value: number) => trendMetric.value === 'cost' ? `$${value}` : formatNumber(value) },
-    splitLine: { lineStyle: { color: '#e2e8f0' } },
+    splitLine: { lineStyle: { color: '#dfe5ef', type: 'dashed' } },
   },
   series: [{
     type: 'line',
@@ -225,9 +226,11 @@ const trendOption = computed(() => ({
     symbolSize: trendDays.value === 7 ? 7 : 5,
     showSymbol: true,
     cursor: 'pointer',
-    lineStyle: { color: '#0d9488', width: 2 },
-    itemStyle: { color: '#0d9488' },
-    areaStyle: { color: 'rgba(20, 184, 166, 0.12)' },
+    lineStyle: { color: '#3166f4', width: 2.5 },
+    itemStyle: { color: '#fff', borderColor: '#3166f4', borderWidth: 2 },
+    areaStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
+      colorStops: [{ offset: 0, color: '#4274ff55' }, { offset: 1, color: '#4274ff04' }],
+    } },
   }],
 }))
 
@@ -296,24 +299,28 @@ function formatNumber(n: number): string {
   return Math.round(n).toLocaleString('en-US')
 }
 
-const metricCards = computed(() => [
+const metricCards = computed<Metric[]>(() => [
   {
     label: '今日请求',
+    icon: 'chart',
     value: formatNumber(stat.value.requests24h),
     hint: `累计 ${formatNumber(stat.value.requestsTotal)} 次`,
   },
   {
     label: '今日按量费用',
+    icon: 'dollar',
     value: formatUsd(stat.value.cost24h),
     hint: '订阅额度消耗另计',
   },
   {
-    label: '近30天按量费用',
+    label: '近 30 天按量费用',
+    icon: 'calendar',
     value: formatUsd(stat.value.cost30d),
     hint: `${formatNumber(stat.value.requests30d)} 次请求 · 包含图片与视频`,
   },
   {
-    label: '近30天成功率',
+    label: '近 30 天成功率',
+    icon: 'success',
     value: successRate30d.value == null ? '—' : `${successRate30d.value.toFixed(1)}%`,
     hint:
       successRate30d.value == null
@@ -588,30 +595,31 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="card mb-5 p-4"><a href="/app/mcp" class="font-medium text-primary-600">连接 MCP 应用 →</a><p class="mt-1 text-sm text-gray-500">授权应用只读查询自己的余额和用量。</p></div>
   <div class="user-overview">
     <UiSpin :show="loading">
       <div class="overview-hero">
         <UiCard class="wallet-card" :bordered="false">
-          <span class="wallet-label">钱包余额</span>
-          <strong :class="{ danger: (user?.balance ?? 0) <= 0 }">{{ formatUsd(user?.balance ?? 0) }}</strong>
+          <svg class="wallet-pattern" viewBox="0 0 380 250" fill="none" aria-hidden="true">
+            <path v-for="n in 24" :key="n" :d="`M60 ${265 + n*5}Q${300 + n*3} ${176 + n*6} ${320 + n*4} -15`" stroke="white" stroke-opacity=".18" />
+          </svg>
+          <span class="wallet-label">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+              <path d="M3 8V6q0-2 2-2h13v4M3 7v11q0 2 2 2h14q2 0 2-2v-8q0-2-2-2H5Q3 8 3 6m18 6h-5a2 2 0 0 0 0 4h5"/>
+            </svg>
+            钱包余额
+          </span>
+          <strong>{{ user ? formatUsd(user.balance) : '—' }}</strong>
           <small class="wallet-hint">{{ activeSubscriptions }} 个生效订阅 · 按量调用从钱包扣费</small>
           <UiSpace class="wallet-actions" :size="8">
-            <UiButton size="small" secondary type="primary" @click="showRecharge = true">充值</UiButton>
+            <UiButton size="small" secondary @click="showRecharge = true">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>
+              充值
+            </UiButton>
             <UiButton size="small" secondary @click="showRedeem = true">兑换码</UiButton>
           </UiSpace>
         </UiCard>
-        <div class="metric-grid">
-          <UiCard
-            v-for="card in metricCards"
-            :key="card.label"
-            class="metric-card"
-            :bordered="false"
-          >
-            <span>{{ card.label }}</span>
-            <strong>{{ loading ? '—' : card.value }}</strong>
-            <small class="metric-hint">{{ card.hint }}</small>
-          </UiCard>
+        <div class="grid grid-cols-2 gap-2.5 sm:gap-4">
+          <MetricCard v-for="card in metricCards" :key="card.label" :metric="card" :loading="loading" />
         </div>
       </div>
 
@@ -632,8 +640,7 @@ onUnmounted(() => {
           <UiSpace class="subscription-actions" :size="8"><UiButton size="small" quaternary :loading="refreshingUsage" @click="refreshSubscriptionUsage()">刷新用量</UiButton><UiButton size="small" secondary type="primary" @click="openStore">套餐商店</UiButton></UiSpace>
         </template>
         <div v-if="!subscriptions.length" class="subscription-empty">
-          <strong>还没有订阅套餐</strong>
-          <p>可在套餐商店选择合适的用量方案，或联系管理员分配。</p>
+          暂无订阅。可前往套餐商店选购，或联系管理员分配。
         </div>
         <div v-for="sub in subscriptions" :key="sub.id" class="sub-row" :class="{ 'sub-row--usage': sub.quotaMode === 'usage' }">
           <div class="sub-info">
@@ -661,39 +668,51 @@ onUnmounted(() => {
           </div>
           <div v-if="dailyLoading" class="insight-placeholder">正在加载趋势…</div>
           <div v-else-if="dailyError" class="insight-placeholder">趋势暂时无法加载。</div>
-          <div v-else-if="!dailyUsage.some((day) => day.requests > 0)" class="insight-placeholder">近 30 天暂无用量。</div>
+          <div v-else-if="!trendRows.some((day) => day.requests > 0)" class="insight-placeholder">近 {{ trendDays }} 天暂无用量。</div>
           <LazyEChart v-else :option="trendOption" :height="chartHeight" @item-click="openTrendDay" />
           <div class="trend-footer">
-            <span v-if="!dailyLoading && !dailyError && dailyUsage.some((day) => day.requests > 0)">点击数据点可查看当天明细</span>
+            <span v-if="!dailyLoading && !dailyError && trendRows.some((day) => day.requests > 0)">点击数据点可查看当天明细</span>
             <button type="button" @click="router.push({ name: 'user-usage' })">查看用量流水 →</button>
           </div>
         </UiCard>
-        <UiCard title="失败概览" :bordered="false">
-          <div v-if="dailyLoading" class="insight-placeholder short">正在加载失败统计…</div>
-          <div v-else-if="dailyError" class="insight-placeholder short">失败统计暂时无法加载。</div>
-          <div v-else class="failure-summary">
-            <strong>{{ todayFailures }}</strong>
-            <span>今日失败请求</span>
-            <small v-if="todayRequests">占今日请求的 {{ ((todayFailures / todayRequests) * 100).toFixed(1) }}%</small>
-          </div>
-          <div v-if="!dailyLoading && !dailyError && failureCategories.length" class="failure-top-category">
-            今日主要原因：{{ failureCategories[0]?.category }}（{{ failureCategories[0]?.count }} 次）
-          </div>
-          <div class="failure-list-head">最近失败</div>
-          <div v-if="failuresLoading" class="failure-empty">正在加载记录…</div>
-          <div v-else-if="failuresError" class="failure-empty">失败记录暂时无法加载。</div>
-          <div v-else-if="!recentFailures.length" class="failure-empty">暂无失败记录。</div>
-          <div v-else class="failure-list">
-            <div v-for="failure in recentFailures" :key="failure.id" class="failure-row">
-              <div>
-                <strong>{{ failure.errorCategory || '请求失败' }}</strong>
-                <span>{{ failure.model || failure.provider }}</span>
-              </div>
-              <time>{{ formatTime(failure.ts) }}</time>
+        <div class="grid min-w-0 content-start gap-4">
+          <router-link class="mcp-link card" to="/app/mcp">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+              <path d="m14 6 3-3a4 4 0 0 1 5 6l-4 4a4 4 0 0 1-6 0m-2 5-3 3a4 4 0 0 1-5-6l4-4a4 4 0 0 1 6 0M8 16l8-8"/>
+            </svg>
+            <div class="flex-1">
+              <strong class="text-sm font-semibold">连接 MCP 应用</strong>
+              <p class="mt-1 text-xs text-gray-500">授权应用只读查询余额和用量</p>
             </div>
-          </div>
-          <button type="button" class="failure-link" @click="openFailures">查看全部失败记录 →</button>
-        </UiCard>
+            <span aria-hidden="true">→</span>
+          </router-link>
+          <UiCard title="失败概览" :bordered="false">
+            <div v-if="dailyLoading" class="insight-placeholder short">正在加载失败统计…</div>
+            <div v-else-if="dailyError" class="insight-placeholder short">失败统计暂时无法加载。</div>
+            <div v-else class="failure-summary">
+              <strong :class="todayFailures ? 'text-red-600' : 'text-emerald-600'">{{ todayFailures }}</strong>
+              <span>今日失败请求</span>
+              <small v-if="todayRequests">占今日请求的 {{ ((todayFailures / todayRequests) * 100).toFixed(1) }}%</small>
+            </div>
+            <div v-if="!dailyLoading && !dailyError && failureCategories.length" class="failure-top-category">
+              今日主要原因：{{ failureCategories[0]?.category }}（{{ failureCategories[0]?.count }} 次）
+            </div>
+            <div class="failure-list-head">最近失败</div>
+            <div v-if="failuresLoading" class="failure-empty">正在加载记录…</div>
+            <div v-else-if="failuresError" class="failure-empty">失败记录暂时无法加载。</div>
+            <div v-else-if="!recentFailures.length" class="failure-empty">暂无失败记录。</div>
+            <div v-else class="failure-list">
+              <div v-for="failure in recentFailures" :key="failure.id" class="failure-row">
+                <div>
+                  <strong>{{ failure.errorCategory || '请求失败' }}</strong>
+                  <span>{{ failure.model || failure.provider }}</span>
+                </div>
+                <time>{{ formatTime(failure.ts) }}</time>
+              </div>
+            </div>
+            <button type="button" class="failure-link" @click="openFailures">查看全部失败记录 →</button>
+          </UiCard>
+        </div>
       </div>
 
       <UiCard title="最近记录" :bordered="false">
@@ -868,31 +887,27 @@ onUnmounted(() => {
 .dark .recent-summary-row { border-color: #334155; }
 
 .user-overview { width: 100%; max-width: 1440px; margin-inline: auto; }
-.overview-hero { display: grid; grid-template-columns: minmax(260px, .82fr) minmax(0, 2fr); gap: 16px; margin-bottom: 18px; }
-.wallet-card { display: flex; min-width: 0; flex-direction: column; background: linear-gradient(145deg, #e9f5ee, #f5faf6 68%, #fff); border-color: #d7e9dd; }
+.overview-hero { display: grid; grid-template-columns: minmax(268px, 1fr) minmax(0, 2fr); gap: 16px; margin-bottom: 16px; }
+.wallet-card {
+  position: relative; isolation: isolate; display: flex; flex-direction: column; overflow: hidden;
+  color: white; background: linear-gradient(115deg, #2048cf, #2c60f5 68%, #4b80ff); border: 0;
+}
+.wallet-pattern { position: absolute; right: 0; bottom: 0; height: 100%; z-index: -1; pointer-events: none; }
 .wallet-card :deep(.card-body) { display: flex; flex: 1; flex-direction: column; padding: 24px; }
-.wallet-label { color: #3e6b57; font-size: 12px; font-weight: 600; }
-.wallet-card strong { display: block; margin-top: 12px; color: #163b2b; font-size: clamp(30px, 3vw, 42px); line-height: 1.15; letter-spacing: -.04em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.wallet-card strong.danger { color: #b93838; }
-.wallet-hint { display: block; margin-top: 9px; color: #668373; font-size: 12px; line-height: 1.5; }
+.wallet-label { display: flex; gap: 8px; align-items: center; font-size: 14px; font-weight: 500; }
+.wallet-card strong { margin-top: 18px; font-size: clamp(30px, 3vw, 44px); line-height: 1.15; letter-spacing: -.04em; font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.wallet-hint { margin-top: 9px; color: #e3edff; font-size: 12px; line-height: 1.6; }
 .wallet-actions { margin-top: auto; padding-top: 22px; }
-.wallet-actions :deep(.btn) { min-height: 34px; }
-.subscription-card { margin-bottom: 18px; }
+.wallet-actions :deep(.btn) { @apply min-h-9 border-white px-4 text-[13px] text-primary-700; }
+.wallet-actions :deep(.btn:last-child) { @apply border-white/40 bg-white/10 text-white hover:bg-white/20; }
+.mcp-link { @apply flex items-center gap-3 p-5 text-primary-600 hover:border-primary-300 hover:shadow-card-hover; }
+.subscription-card { margin-bottom: 16px; }
 .subscription-card :deep(.card-header) { flex-wrap: wrap; }
 .subscription-actions { margin-left: auto; }
-.subscription-empty { padding: 18px 20px; border-radius: 12px; background: #f4f8f6; }
-.subscription-empty strong { color: #244b3e; font-size: 14px; }
-.subscription-empty p { margin-top: 5px; color: #657c70; font-size: 12px; line-height: 1.6; }
+.subscription-empty { @apply text-[13px] leading-relaxed text-gray-500 dark:text-dark-300; }
 .records-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 600px), 1fr)); gap: 18px; }
 .records-grid > .card { min-width: 0; }
 .records-usage { grid-column: 1 / -1; }
-.dark .wallet-card { border-color: #315848; background: linear-gradient(145deg, #1d3d31, #20362f 72%, #24332e); }
-.dark .wallet-label, .dark .wallet-hint { color: #a3c9b1; }
-.dark .wallet-card strong { color: #e0f4e7; }
-.dark .wallet-card strong.danger { color: #fca5a5; }
-.dark .subscription-empty { background: #1a3329; }
-.dark .subscription-empty strong { color: #d3eddd; }
-.dark .subscription-empty p { color: #a5c2af; }
 .store-intro { margin-bottom: 23px; }
 .store-intro p { font-size: 21px; font-weight: 600; letter-spacing: -.5px; margin-bottom: 8px; }
 .store-intro span, .store-footer p { font-size: 12px; color: #71837b; line-height: 1.8; }
@@ -900,7 +915,7 @@ onUnmounted(() => {
 .store-skeleton { height: 440px; border-radius: 18px; background: #ecf1ee; }
 .store-footer { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; padding-top: 20px; }
 .store-footer > div { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
-.store-footer a, .subscription-manage-link { color: #0f766e; font-size: 12px; text-decoration: underline; text-underline-offset: 3px; }
+.store-footer a, .subscription-manage-link { color: theme(colors.primary.600); font-size: 12px; text-decoration: underline; text-underline-offset: 3px; }
 .subscription-checkout { padding: 18px; border: 1px solid #98c4b8; border-radius: 12px; background: #f0faf5; margin-bottom: 20px; }
 .subscription-checkout strong { font-size: 14px; }
 .subscription-checkout p { margin-top: 6px; font-size: 12px; color: #5f7c71; }
@@ -951,7 +966,7 @@ onUnmounted(() => {
   padding: 0;
   border: 0;
   background: none;
-  color: #0f766e;
+  color: theme(colors.primary.600);
   cursor: pointer;
   font-size: 12px;
   font-weight: 700;
@@ -966,8 +981,8 @@ onUnmounted(() => {
 .insight-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.65fr) minmax(300px, 1fr);
-  gap: 18px;
-  margin-bottom: 18px;
+  gap: 16px;
+  margin-bottom: 16px;
 }
 
 .trend-controls {
@@ -1011,8 +1026,8 @@ onUnmounted(() => {
   justify-content: space-between;
   gap: 8px;
   margin-top: 4px;
-  color: #94a3b8;
-  font-size: 11px;
+  color: #64748b;
+  font-size: 12px;
 }
 
 .trend-footer button {
@@ -1040,7 +1055,6 @@ onUnmounted(() => {
 }
 
 .failure-summary strong {
-  color: #dc2626;
   font-size: 30px;
   line-height: 1;
 }
@@ -1053,8 +1067,8 @@ onUnmounted(() => {
 
 .failure-summary small {
   margin-left: auto;
-  color: #94a3b8;
-  font-size: 11px;
+  color: #64748b;
+  font-size: 12px;
 }
 
 .failure-list-head {
@@ -1087,8 +1101,8 @@ onUnmounted(() => {
 .failure-row span,
 .failure-row time,
 .failure-empty {
-  color: #94a3b8;
-  font-size: 11px;
+  color: #64748b;
+  font-size: 12px;
 }
 
 .failure-row time {
@@ -1212,66 +1226,11 @@ onUnmounted(() => {
   font-size: 11px;
 }
 
-.metric-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.metric-card {
-  min-width: 0;
-  border-radius: 14px;
-}
-
-.metric-card:nth-child(5) {
-  grid-column: span 2;
-}
-
-.metric-card :deep(.card-body) {
-  display: flex;
-  min-height: 122px;
-  flex-direction: column;
-  padding: 17px 19px;
-}
-
-.metric-card span,
-.metric-card strong {
-  display: block;
-}
-
-.metric-card span {
-  color: #60746b;
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.metric-card strong {
-  margin-top: 10px;
-  color: #1c3328;
-  font-size: clamp(22px, 2vw, 29px);
-  line-height: 1.2;
-  letter-spacing: -.025em;
-  font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
-}
-
-.metric-hint {
-  display: block;
-  margin-top: auto;
-  padding-top: 6px;
-  color: #84958b;
-  font-size: 11px;
-  line-height: 1.4;
-}
-
-.dark .metric-card span,
-.dark .metric-hint,
 .dark .subtext,
 .dark .sub-empty {
   color: #94a3b8;
 }
 
-.dark .metric-card strong,
 .dark .sub-info strong {
   color: #f8fafc;
 }
@@ -1491,7 +1450,7 @@ onUnmounted(() => {
   color: #94a3b8;
 }
 
-@media (max-width: 1280px) {
+@media (max-width: 920px), (min-width: 1024px) and (max-width: 1150px) {
   .overview-hero { grid-template-columns: minmax(0, 1fr); }
   .wallet-card :deep(.card-body) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: center; column-gap: 20px; }
   .wallet-label, .wallet-card strong, .wallet-hint { grid-column: 1; }
@@ -1503,45 +1462,14 @@ onUnmounted(() => {
   .usage-filter { flex-basis: 100%; justify-content: flex-start; }
 }
 
-@media (max-width: 860px) {
-  .metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-
 @media (max-width: 560px) {
   .overview-hero { gap: 10px; margin-bottom: 14px; }
-  .metric-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px;
-  }
-
-  .metric-card :deep(.card-body) {
-    min-height: 106px;
-    padding: 13px;
-  }
-
-  .wallet-card :deep(.card-body) {
-    display: flex;
-    padding: 19px;
-  }
-
-  .metric-card strong {
-    margin-top: 8px;
-    font-size: clamp(19px, 5.5vw, 24px);
-  }
-
-  .wallet-card strong {
-    margin-top: 12px;
-    font-size: 34px;
-  }
-  .wallet-actions { margin-top: auto; padding-top: 16px; }
-
-  .metric-hint {
-    font-size: 11px;
-    line-height: 1.35;
-  }
+  .wallet-card :deep(.card-body) { display: flex; padding: 19px; }
+  .wallet-card strong { margin-top: 12px; font-size: 34px; }
+  .wallet-actions { margin-top: auto; padding-top: 16px; align-self: flex-start; }
 
   .subscription-card { margin-bottom: 14px; }
-  .subscription-actions { width: 100%; margin-left: 0; }
+  .subscription-actions { margin-left: 0; }
   .subscription-actions :deep(.btn) { min-height: 34px; }
   .records-grid { gap: 14px; }
   .usage-card :deep(.card-header) { align-items: flex-start; }

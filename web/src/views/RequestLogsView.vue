@@ -147,9 +147,7 @@ onBeforeUnmount(() => { ++version; controller?.abort(); clearInterval(timer) })
   <div class="logs-page">
     <UiCard :bordered="false" class="surface-card">
       <div class="logs-heading">
-        <div>
-          <p>查看调用结果与生成进度</p>
-        </div>
+        <h2>筛选记录</h2>
         <div class="logs-actions">
           <label class="refresh-toggle"><input v-model="autoRefresh" type="checkbox" />自动刷新 · 5 秒</label>
           <UiButton size="small" :loading="loading" @click="load()">刷新</UiButton>
@@ -158,7 +156,10 @@ onBeforeUnmount(() => { ++version; controller?.abort(); clearInterval(timer) })
       <form class="logs-filters" @submit.prevent="applyFilters">
         <label><span>模型</span><UiInput v-model:value="model" placeholder="模型名称或调用别名" /></label>
         <label><span>状态</span><UiSelect v-model:value="status" :options="statusOptions" clearable aria-label="调用状态" placeholder="全部状态" /></label>
-        <div class="filter-actions"><UiButton type="primary" native-type="submit">查询</UiButton><UiButton @click="resetFilters">重置</UiButton><UiButton :aria-expanded="advanced" @click="advanced = !advanced">{{ advanced ? '收起筛选' : '高级筛选' }}</UiButton></div>
+        <div class="filter-actions"><UiButton type="primary" native-type="submit">查询</UiButton><UiButton @click="resetFilters">重置</UiButton><UiButton quaternary :aria-expanded="advanced" @click="advanced = !advanced">
+          {{ advanced ? '收起筛选' : '高级筛选' }}
+          <svg width="14" height="14" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2" :class="advanced && 'rotate-180'" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </UiButton></div>
         <div v-if="advanced" class="advanced-filters">
           <label><span>模型厂家</span><UiSelect v-model:value="manufacturer" :options="manufacturers" clearable aria-label="模型厂家" placeholder="全部厂家" /></label>
           <label><span>调用类型</span><UiSelect v-model:value="kind" :options="kindOptions" clearable aria-label="调用类型" placeholder="全部类型" /></label>
@@ -242,8 +243,7 @@ onBeforeUnmount(() => { ++version; controller?.abort(); clearInterval(timer) })
 .logs-page { display: grid; gap: 18px; min-width: 0; }
 .logs-page > .surface-card { min-width: 0; }
 .logs-heading, .logs-actions, .logs-count { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
-.logs-heading h2 { margin: 0; color: #182338; font-size: 18px; font-weight: 800; }
-.logs-heading p { margin: 6px 0 0; color: #64748b; font-size: 13px; }
+.logs-heading h2 { margin: 0; color: #182338; font-size: 16px; font-weight: 600; }
 .logs-actions { justify-content: flex-end; }
 .refresh-toggle { display: flex; align-items: center; gap: 7px; color: #64748b; font-size: 12px; cursor: pointer; }
 .logs-filters { margin-top: 16px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: end; }
@@ -255,15 +255,16 @@ onBeforeUnmount(() => { ++version; controller?.abort(); clearInterval(timer) })
 .mobile-log { min-width: 0; border: 1px solid #e2e8f0; border-radius: 12px; padding: 14px; }
 .dark .mobile-log { border-color: #334155; }
 .logs-count { margin-bottom: 18px; font-size: 13px; color: #334155; }
-.logs-count > span { font-size: 12px; color: #94a3b8; }
+.logs-count > span { font-size: 12px; color: #64748b; }
 .logs-table-wrap { min-width: 0; max-width: 100%; overflow-x: auto; }
 .logs-table { width: 100%; min-width: 1060px; border-collapse: collapse; text-align: left; font-size: 13px; }
 .logs-table th { padding: 11px 12px; font-weight: 650; color: #64748b; background: #f8fafc; border-bottom: 1px solid #e2e8f0; white-space: nowrap; }
-.logs-table td { padding: 16px 12px; color: #334155; border-bottom: 1px solid #f1f5f9; vertical-align: middle; }
+.logs-table td { padding: 12px; color: #334155; border-bottom: 1px solid #f1f5f9; vertical-align: middle; }
 .logs-table th:last-child, .logs-table td:last-child { position: sticky; right: 0; background: #fff; border-left: 1px solid #f1f5f9; }
 .logs-table th:last-child { background: #f8fafc; }
+.logs-table tbody tr:hover td { @apply bg-gray-50; }
 .logs-table tr.is-running { background: #f5faff; }
-.logs-table small { display: block; margin-top: 5px; font-size: 11px; color: #94a3b8; }
+.logs-table small { display: block; margin-top: 5px; font-size: 11px; color: #64748b; }
 .model-name { display: block; max-width: 260px; overflow-wrap: anywhere; color: #182338; }
 .time-cell, .cost-cell, .duration-cell { white-space: nowrap; }
 .time-cell { font-size: 12px; }
@@ -281,11 +282,11 @@ onBeforeUnmount(() => { ++version; controller?.abort(); clearInterval(timer) })
 .log-progress > div > span { display: block; height: 100%; background: #3b82f6; border-radius: 9px; }
 .log-progress small { margin: 0; color: #2563eb; }
 .logs-table .log-error { max-width: 170px; overflow-wrap: anywhere; color: #b91c1c; }
-.logs-table .logs-empty { padding: 48px; text-align: center; color: #94a3b8; }
+.logs-table .logs-empty { padding: 48px; text-align: center; color: #64748b; }
 .logs-pagination { margin-top: 18px; }
 .log-detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-bottom: 20px; }
 .log-detail-grid > div { display: grid; gap: 6px; min-width: 0; }
-.log-detail-grid span { color: #94a3b8; font-size: 12px; }
+.log-detail-grid span { color: #64748b; font-size: 12px; }
 .log-detail-grid strong { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; color: #334155; }
 .detail-error { margin-bottom: 18px; }
 .detail-title { margin: 18px 0 10px; font-size: 13px; font-weight: 700; color: #475569; }

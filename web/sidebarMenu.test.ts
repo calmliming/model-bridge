@@ -2,12 +2,13 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { parse as parseSfc } from '@vue/compiler-sfc'
 import { describe, expect, it } from 'vitest'
+import { consolePages, menuIconPaths, searchPages, type MenuGroup } from './src/layouts/consoleMenu'
 
 /**
- * The sidebars are static declarations inside `<script setup>`, so a typo in a
+ * The two menus are static declarations inside `<script setup>`, so a typo in a
  * group id, a duplicated route or an icon name that no longer exists in
  * `menuIconPaths` only shows up when someone opens that page. These checks keep
- * the two sidebars (admin and user) aligned with the router and with their own
+ * the two sidebars (admin and user) aligned with the router and with the shared
  * icon table without pulling Vue into the test.
  *
  * Grouping contract: the first group is always the dashboard/overview entry,
@@ -22,51 +23,6 @@ interface MenuItem {
 
 function readSource(relativePath: string): string {
   return readFileSync(fileURLToPath(new URL(relativePath, import.meta.url)), 'utf8')
-}
-
-/**
- * Read the flat `key: 'value'` tables declared in the layouts (icon keys, and
- * the icon `d` values themselves). Keys may be bare identifiers or quoted, so
- * both forms are collected while skipping comments.
- */
-function scanLiteral(source: string, start: number): Record<string, string> {
-  const result: Record<string, string> = {}
-  let depth = 0
-  let index = start
-  while (index < source.length) {
-    const char = source[index]
-    if (char === '/' && source[index + 1] === '/') {
-      index = source.indexOf('\n', index)
-      if (index === -1) break
-      continue
-    }
-    if (char === '/' && source[index + 1] === '*') {
-      index = source.indexOf('*/', index) + 2
-      continue
-    }
-    if (char === '{' || char === '[') {
-      depth += 1
-      index += 1
-      continue
-    }
-    if (char === '}' || char === ']') {
-      depth -= 1
-      if (depth === 0) break
-      index += 1
-      continue
-    }
-    if (depth === 1) {
-      const key = /^\s*(?:'([^']+)'|"([^"]+)"|([A-Za-z_$][\w$]*))\s*:/.exec(source.slice(index))
-      if (key) {
-        const name = key[1] ?? key[2] ?? key[3]
-        if (name !== undefined) result[name] = '1'
-        index += key[0].length
-        continue
-      }
-    }
-    index += 1
-  }
-  return result
 }
 
 /**
@@ -107,14 +63,6 @@ function readEntry(block: string): Record<string, string> {
     entry[name] = unquote(value) ?? value
   }
   return entry
-}
-
-/** Icon keys declared in the layout's `menuIconPaths` table. */
-function readIconKeys(relativePath: string): string[] {
-  const source = readSource(relativePath)
-  const table = source.indexOf('const menuIconPaths')
-  if (table === -1) throw new Error(`${relativePath} has no menuIconPaths table`)
-  return Object.keys(scanLiteral(source, source.indexOf('{', table)))
 }
 
 /** Read the balanced `[...]` / `{...}` block that starts at `start`. */
@@ -293,11 +241,15 @@ describe('sidebar menu grouping', () => {
     for (const layout of LAYOUTS) {
       const source = readSource(layout.path)
       expect(source, `${layout.name}仍有扁平 menu 声明`).not.toMatch(/const menu\s*:/)
-      const menuSections = source.match(/v-for="item in group\.items"/g) ?? []
-      expect(menuSections.length, `${layout.name}未按分组渲染菜单项`).toBe(1)
-      expect(source, `${layout.name}分组缺少标题`).toContain('v-for="group in menuGroups"')
-      expect(source, `${layout.name}分组标题未设置无障碍标注`).toContain('role="group"')
+      expect(source).toContain('<ConsoleLayout')
+      expect(source).toContain(':menu-groups="menuGroups"')
     }
+    const source = readSource('./src/layouts/ConsoleLayout.vue')
+    const menuSections = source.match(/v-for="item in group\.items"/g) ?? []
+    expect(menuSections).toHaveLength(1)
+    expect(source).toContain('v-for="group in menuGroups"')
+    expect(source).toContain('role="group"')
+    expect(source).toContain(':aria-label="group.label"')
   })
 
   it('keeps every item in exactly one group with its own route and icon', () => {
@@ -310,7 +262,7 @@ describe('sidebar menu grouping', () => {
 
     for (const layout of LAYOUTS) {
       const groups = readMenuGroups(layout.path)
-      const icons = readIconKeys(layout.path)
+      const icons = Object.keys(menuIconPaths)
       const entries = menuItems(layout.path)
       const items = entries.map(entry => entry.item)
 
@@ -370,12 +322,44 @@ describe('sidebar menu grouping', () => {
   })
 
   it('keeps the active-item marker and collapse behaviour on every item', () => {
-    for (const layout of LAYOUTS) {
-      const source = readSource(layout.path)
-      expect(source).toContain('activeKey === item.key')
-      // 收起态隐藏分组标题，菜单项居中显示。
-      expect(source).toContain("sidebarCollapsed && 'lg:hidden'")
-      expect(source).toContain('lg:justify-center')
-    }
+    const source = readSource('./src/layouts/ConsoleLayout.vue')
+    expect(source).toContain('activeKey === item.key')
+    expect(source).toContain("sidebarCollapsed && 'lg:hidden'")
+    expect(source).toContain('lg:justify-center')
+    expect(source).toContain(':aria-label="item.label"')
+    expect(source).toContain('mb_${props.role}_sidebar_collapsed')
+  })
+})
+
+describe('console page search', () => {
+  const groups: MenuGroup[] = [{
+    id: 'access',
+    label: '接入与用量',
+    items: [
+      { key: 'user-keys', label: 'API Keys', to: '/app/keys', icon: 'keys' },
+      { key: 'user-logs', label: '调用日志', to: '/app/logs', icon: 'logs' },
+    ],
+  }]
+
+  it('matches labels, group names, paths and aliases in menu order', () => {
+    const pages = consolePages(groups, 'user')
+    const find = (query: string) => searchPages(pages, query).map(item => item.key)
+    expect(find('  api KEY ')).toEqual(['user-keys'])
+    expect(find('密钥')).toEqual(['user-keys'])
+    expect(find('/app/logs')).toEqual(['user-logs'])
+    expect(find('接入与用量')).toEqual(['user-keys', 'user-logs', 'user-mcp'])
+    expect(find('')).toEqual(find('接入与用量'))
+    expect(find('没有这个页面')).toEqual([])
+  })
+
+  it('only includes the secondary route for the current role', () => {
+    const routes = readRoutes()
+    const users = consolePages(groups, 'user')
+    const admins = consolePages([], 'admin')
+    expect(searchPages(users, '管理访问')).toEqual([])
+    expect(searchPages(admins, 'MCP')).toEqual([])
+    expect(searchPages(users, 'MCP')[0]?.to).toBe('/app/mcp')
+    expect(searchPages(admins, '管理访问')[0]?.to).toBe('/management')
+    for (const page of [...users, ...admins]) expect(routes.get(page.to)).toContain(page.key)
   })
 })

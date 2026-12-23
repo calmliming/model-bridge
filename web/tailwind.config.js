@@ -5,19 +5,31 @@ export default {
   theme: {
     extend: {
       colors: {
-        // 主色调 - Teal/Cyan 青色系
         primary: {
-          50: '#f0fdfa',
-          100: '#ccfbf1',
-          200: '#99f6e4',
-          300: '#5eead4',
-          400: '#2dd4bf',
-          500: '#14b8a6',
-          600: '#0d9488',
-          700: '#0f766e',
-          800: '#115e59',
-          900: '#134e4a',
-          950: '#042f2e',
+          50: '#eef4ff',
+          100: '#dee9ff',
+          200: '#c3d6ff',
+          300: '#97b7ff',
+          400: '#658fff',
+          500: '#3c6af7',
+          600: '#2856ed',
+          700: '#1e44ce',
+          800: '#1e3ba7',
+          900: '#203785',
+          950: '#142252',
+        },
+        gray: {
+          50: '#f6f8fc',
+          100: '#edf1f7',
+          200: '#dfe5ef',
+          300: '#c9d2e1',
+          400: '#7d8ba2',
+          500: '#606f88',
+          600: '#485772',
+          700: '#34425c',
+          800: '#212e48',
+          900: '#152039',
+          950: '#0c162e',
         },
         // 辅助色 - 深蓝灰
         accent: {
@@ -65,20 +77,8 @@ export default {
         mono: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', 'monospace'],
       },
       boxShadow: {
-        glass: '0 8px 32px rgba(0, 0, 0, 0.08)',
-        'glass-sm': '0 4px 16px rgba(0, 0, 0, 0.06)',
-        glow: '0 0 20px rgba(20, 184, 166, 0.25)',
-        'glow-lg': '0 0 40px rgba(20, 184, 166, 0.35)',
-        card: '0 1px 3px rgba(0, 0, 0, 0.04), 0 1px 2px rgba(0, 0, 0, 0.06)',
-        'card-hover': '0 10px 40px rgba(0, 0, 0, 0.08)',
-        'inner-glow': 'inset 0 1px 0 rgba(255, 255, 255, 0.1)',
-      },
-      backgroundImage: {
-        'gradient-radial': 'radial-gradient(var(--tw-gradient-stops))',
-        'gradient-primary': 'linear-gradient(135deg, #14b8a6 0%, #0d9488 100%)',
-        'gradient-dark': 'linear-gradient(135deg, #1e293b 0%, #0f172a 100%)',
-        'mesh-gradient':
-          'radial-gradient(at 40% 20%, rgba(20, 184, 166, 0.12) 0px, transparent 50%), radial-gradient(at 80% 0%, rgba(6, 182, 212, 0.08) 0px, transparent 50%), radial-gradient(at 0% 50%, rgba(20, 184, 166, 0.08) 0px, transparent 50%)',
+        card: '0 2px 4px rgba(27, 46, 89, .035), 0 1px 2px rgba(27, 46, 89, .025)',
+        'card-hover': '0 6px 18px rgba(27, 61, 135, .09)',
       },
       animation: {
         'fade-in': 'fadeIn 0.3s ease-out',
@@ -111,6 +111,8 @@ export default {
         },
       },
       borderRadius: {
+        xl: '0.625rem',
+        '2xl': '0.875rem',
         '4xl': '2rem',
       },
     },

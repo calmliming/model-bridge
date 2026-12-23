@@ -432,13 +432,15 @@ function confirmSystemUpdate() {
 </script>
 
 <template>
-  <div class="card mb-5 p-4"><a href="/management" class="font-medium text-primary-600">管理访问与策略 →</a><p class="mt-1 text-sm text-gray-500">管理受限 API Key、MCP、邮箱黑名单和生图策略。</p></div>
   <div class="settings-page">
     <nav class="settings-nav" aria-label="设置分类">
       <button v-for="section in settingSections" :key="section.id" type="button" :aria-current="activeSection === section.id ? 'page' : undefined"
         :class="activeSection === section.id && 'is-active'" @click="activeSection = section.id">{{ section.label }}</button>
+      <router-link to="/management" class="policy-link" title="管理受限 API Key、MCP、邮箱黑名单和生图策略">
+        管理访问与策略 <span aria-hidden="true">→</span>
+      </router-link>
     </nav>
-    <div class="min-w-0 space-y-5">
+    <div class="grid min-w-0 grid-cols-1 gap-5">
     <UiCard v-show="activeSection === 'maintenance'" id="system-update" class="scroll-mt-6" title="系统更新">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -521,7 +523,7 @@ function confirmSystemUpdate() {
     </UiCard>
 
     <UiCard v-show="activeSection === 'account'" title="管理员账户">
-      <UiForm label-placement="top" @submit="changePassword">
+      <UiForm label-placement="top" class="password-form" @submit="changePassword">
         <UiFormItem label="当前用户">
           <UiInput :value="auth.username ?? ''" readonly />
         </UiFormItem>
@@ -692,13 +694,19 @@ function confirmSystemUpdate() {
 
 <style scoped>
 .settings-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; max-width: 1100px; margin: 0 auto; }
-.settings-nav { display: flex; flex-wrap: wrap; gap: 6px; align-content: start; }
+.settings-nav { @apply flex flex-wrap content-start gap-1 rounded-2xl border border-gray-200 bg-white p-2 shadow-card dark:border-dark-700 dark:bg-dark-900; }
+.policy-link { @apply flex items-center justify-between gap-1 rounded-lg px-3 py-2 text-sm text-primary-600 hover:bg-primary-50 xl:mt-2 xl:border-t xl:border-gray-100 xl:pt-3; }
+@media (min-width: 768px) {
+  .password-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; justify-items: start; }
+  .password-form > * { margin: 0 !important; min-width: 0; }
+  .password-form > div { width: 100%; }
+}
 .settings-nav button { @apply rounded-lg px-3 py-2 text-left text-sm font-medium text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-dark-800; }
 .settings-nav button.is-active { @apply bg-primary-50 text-primary-700 dark:bg-primary-900/20 dark:text-primary-300; }
 .settings-nav button:focus-visible { @apply outline-none ring-2 ring-primary-500; }
 .setting-control { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
 .settings-page :deep(.card) { min-width: 0; }
-@media (min-width: 1280px) { .settings-page { grid-template-columns: 150px minmax(0, 1fr); } .settings-nav { flex-direction: column; position: sticky; top: 0; align-self: start; } }
+@media (min-width: 1280px) { .settings-page { grid-template-columns: 186px minmax(0, 1fr); } .settings-nav { flex-direction: column; position: sticky; top: 0; align-self: start; } }
 .update-version-grid {
   display: grid;
   grid-template-columns: repeat(1, minmax(0, 1fr));

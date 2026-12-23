@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiSearch from '../components/ui/UiSearch.vue'
 import { computed, h, onMounted, ref, watch } from 'vue'
 import KeyAdvancedSettings from '../components/KeyAdvancedSettings.vue'
 import KeyProviderPicker from '../components/KeyProviderPicker.vue'
@@ -985,13 +986,19 @@ onMounted(() => {
 
 <template>
   <div>
-    <div class="page-head">
+    <div class="page-head max-sm:items-stretch max-sm:flex-col">
       <div class="flex min-w-0 flex-1 flex-wrap items-center gap-3">
-        <UiInput v-model:value="search" aria-label="搜索密钥或用户" placeholder="搜索名称、用户邮箱或密钥前缀" class="!w-full sm:!w-72" />
+        <UiSearch v-model="search" label="搜索密钥或用户" placeholder="搜索名称、用户邮箱或密钥前缀" class="w-full sm:w-72" />
         <UiSelect v-model:value="statusFilter" class="w-32" :options="statusOptions" aria-label="密钥状态" />
         <span class="text-sm text-gray-500">{{ filteredKeys.length }} 个 Key</span>
       </div>
-      <UiButton type="primary" @click="openCreate">新建 Key</UiButton>
+      <label class="hidden cursor-pointer items-center gap-2 text-[13px] text-gray-600 md:flex dark:text-dark-300">
+        <input v-model="showAllColumns" type="checkbox" />显示全部字段
+      </label>
+      <UiButton type="primary" @click="openCreate">
+        <svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 4v16M4 12h16" /></svg>
+        新建 Key
+      </UiButton>
     </div>
 
     <Transition name="fade">
@@ -1009,7 +1016,6 @@ onMounted(() => {
       </div>
     </Transition>
 
-    <div class="mb-3 hidden justify-end md:flex"><label class="flex items-center gap-2 text-sm text-gray-500"><input v-model="showAllColumns" type="checkbox" />显示全部字段</label></div>
     <UiCard class="table-card hidden md:block" :bordered="false">
       <UiDataTable
         selectable

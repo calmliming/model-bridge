@@ -10,7 +10,7 @@ function focusable(root: HTMLElement): HTMLElement[] {
 }
 
 function focusFirst(root: HTMLElement) {
-  const body = root.querySelector<HTMLElement>('.modal-body')
+  const body = root.querySelector<HTMLElement>('.modal-body, [data-modal-body]')
   ;(body && focusable(body)[0] || focusable(root)[0] || root).focus({ preventScroll: true })
 }
 

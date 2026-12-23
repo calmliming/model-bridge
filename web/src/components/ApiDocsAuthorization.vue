@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useModalFocus } from '../composables/useModalFocus'
 import { useMessage } from '../composables/useMessage'
 
 const STORAGE_KEY = 'mb_api_docs_api_key'
@@ -9,6 +10,8 @@ const emit = defineEmits<{ (event: 'update:apiKey', value: string): void }>()
 const message = useMessage()
 
 const dialogOpen = ref(false)
+const overlay = ref<HTMLElement | null>(null)
+useModalFocus(() => dialogOpen.value, overlay)
 const draftKey = ref('')
 const keyVisible = ref(false)
 const inputRef = ref<HTMLInputElement | null>(null)
@@ -111,7 +114,7 @@ defineExpose({ open })
 
     <Teleport to="body">
       <Transition name="modal-fade">
-        <div v-if="dialogOpen" class="authorization-backdrop">
+        <div v-if="dialogOpen" ref="overlay" class="authorization-backdrop" tabindex="-1">
           <section class="authorization-dialog" role="dialog" aria-modal="true" aria-labelledby="authorization-title">
             <header>
               <span class="dialog-icon">
@@ -130,7 +133,7 @@ defineExpose({ open })
               </button>
             </header>
 
-            <div class="dialog-body">
+            <div class="dialog-body" data-modal-body>
               <label for="api-docs-key">API Key（Bearer Token）</label>
               <div class="key-input-group">
                 <span>Bearer</span>
@@ -184,7 +187,7 @@ defineExpose({ open })
 .authorization-trigger-active { @apply border-emerald-200 bg-emerald-50/70 text-emerald-700 hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-800 dark:border-emerald-900/50 dark:bg-emerald-900/15 dark:text-emerald-300; }
 
 .authorization-backdrop { @apply fixed inset-0 z-50 flex items-center justify-center bg-gray-950/25 p-4 backdrop-blur-[2px] dark:bg-black/50; }
-.authorization-dialog { @apply w-full max-w-md overflow-hidden rounded-xl border border-gray-200 bg-white shadow-2xl shadow-gray-900/15 dark:border-dark-700 dark:bg-dark-900 dark:shadow-black/40; }
+.authorization-dialog { @apply max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto rounded-2xl border border-gray-200 bg-white shadow-2xl shadow-gray-900/15 dark:border-dark-700 dark:bg-dark-900 dark:shadow-black/40; }
 .authorization-dialog > header { @apply grid grid-cols-[auto_minmax(0,1fr)_auto] gap-3 px-5 pb-3 pt-5; }
 .dialog-icon { @apply flex h-9 w-9 items-center justify-center rounded-lg bg-primary-50 text-primary-600 dark:bg-primary-900/25 dark:text-primary-300; }
 .dialog-icon svg { @apply h-5 w-5; }
@@ -202,12 +205,12 @@ defineExpose({ open })
 .key-input-group button svg { @apply h-4 w-4; }
 .authorization-success { @apply flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] font-semibold text-emerald-700 dark:border-emerald-900/50 dark:bg-emerald-900/15 dark:text-emerald-300; }
 .authorization-success svg { @apply h-3.5 w-3.5 flex-shrink-0; }
-.storage-warning { @apply text-[10px] leading-4 text-gray-400 dark:text-dark-500; }
+.storage-warning { @apply text-xs leading-5 text-gray-500 dark:text-dark-500; }
 
 .authorization-dialog > footer { @apply flex items-center justify-between gap-3 border-t border-gray-100 px-5 py-4 dark:border-dark-800; }
 .authorization-dialog footer button { @apply rounded-lg px-4 py-2 text-xs font-bold transition active:translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/30 disabled:cursor-not-allowed disabled:opacity-40; }
 .clear-button { @apply border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 hover:text-gray-900 dark:border-dark-700 dark:bg-dark-800 dark:text-dark-300 dark:hover:text-white; }
-.save-button { @apply bg-gray-950 text-white shadow-sm hover:bg-gray-800 dark:bg-white dark:text-dark-950 dark:hover:bg-gray-100; }
+.save-button { @apply bg-primary-600 text-white shadow-sm hover:bg-primary-700 dark:bg-white dark:text-dark-950 dark:hover:bg-gray-100; }
 
 @media (max-width: 639px) {
   .authorization-trigger { @apply w-9 px-0; }

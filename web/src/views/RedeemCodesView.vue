@@ -204,7 +204,7 @@ onMounted(load)
 
 <template>
   <div>
-    <form class="redeem-filters" @submit.prevent="applyFilters">
+    <form class="redeem-filters card p-4 sm:p-5" @submit.prevent="applyFilters">
       <label><span class="field-label">批次</span><UiInput v-model:value="batchFilter" placeholder="输入完整批次 ID" /></label>
       <div class="min-w-0">
         <span class="field-label">状态</span>
@@ -267,6 +267,9 @@ onMounted(load)
 .redeem-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: 12px; margin-bottom: 16px; }
 .redeem-filters > label { min-width: 0; }
 @media (min-width: 1280px) { .redeem-filters { grid-template-columns: minmax(0, 1.5fr) repeat(2, minmax(0, 1fr)) auto; } }
+@media (max-width: 420px) {
+  .redeem-filters { grid-template-columns: minmax(0, 1fr); }
+}
 .toolbar {
   display: flex;
   justify-content: flex-end;

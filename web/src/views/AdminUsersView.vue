@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiSearch from '../components/ui/UiSearch.vue'
 import { computed, h, onMounted, ref } from 'vue'
 import { UiButton, UiSpace, UiTag, UiTooltip } from '../components/ui'
 import { useMessage } from '../composables/useMessage'
@@ -477,7 +478,7 @@ onMounted(load)
   <div>
     <div class="page-head">
       <div class="flex min-w-0 flex-1 flex-wrap gap-3">
-        <UiInput v-model:value="search" aria-label="搜索用户" placeholder="搜索名称或邮箱" class="!w-full sm:!w-72" />
+        <UiSearch v-model="search" label="搜索用户" placeholder="搜索名称或邮箱" class="w-full sm:w-72" />
         <UiSelect v-model:value="statusFilter" class="w-32" :options="statusOptions" aria-label="用户状态" />
       </div>
       <UiButton type="primary" @click="showInvite = true">邀请用户</UiButton>

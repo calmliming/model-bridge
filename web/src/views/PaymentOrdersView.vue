@@ -135,7 +135,7 @@ onMounted(load)
 
 <template>
   <div>
-    <form class="order-filters" @submit.prevent="applyFilters">
+    <form class="order-filters card p-4 sm:p-5" @submit.prevent="applyFilters">
       <label class="min-w-0"><span class="field-label">订单 / 用户</span><UiInput v-model:value="search" placeholder="订单号、名称或邮箱" /></label>
       <div class="min-w-0">
         <span class="field-label">状态</span>
@@ -174,8 +174,11 @@ onMounted(load)
   margin-bottom: 14px;
 }
 .order-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: end; margin-bottom: 18px; }
-@media (min-width: 1280px) { .order-filters { grid-template-columns: minmax(0, 1.5fr) repeat(3, minmax(0, 1fr)); } }
+@media (min-width: 1280px) { .order-filters { grid-template-columns: minmax(0, 1.5fr) repeat(3, minmax(0, 1fr)) auto; } }
 
+@media (max-width: 1279px) {
+  .order-filters > div:last-child { grid-column: 1 / -1; }
+}
 .amount {
   color: #16a34a;
 }

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, useId } from 'vue'
+import { providerIcons as icons } from '../catalog/providerIcons'
 
 const props = defineProps<{ options: { label: string; value: string }[] }>()
 const selection = defineModel<string[]>('value', { required: true })
@@ -12,23 +13,6 @@ const cards = [
 ] as const
 type Card = typeof cards[number]
 type GroupId = Extract<Card, { group: true }>['id']
-
-const iconDir = '/brand/provider-icons'
-const icons: Partial<Record<string, string>> = {
-  claude: `${iconDir}/claude-color.svg`,
-  openai: `${iconDir}/openai.svg`,
-  gemini: `${iconDir}/gemini-color.svg`,
-  antigravity: `${iconDir}/antigravity-color.svg`,
-  deepseek: `${iconDir}/deepseek-color.svg`,
-  xiaomi: `${iconDir}/xiaomimimo.svg`,
-  zhipu: `${iconDir}/zhipu-color.svg`,
-  qwen: `${iconDir}/qwen-color.svg`,
-  kimi: `${iconDir}/kimi-color.svg`,
-  minimax: `${iconDir}/minimax-color.svg`,
-  grok: `${iconDir}/grok.svg`,
-  media: '/brand/model-bridge-mark-192-v2.png',
-  sub2api: `${iconDir}/sub2api-color.svg`,
-}
 
 const domesticProviders = new Set(['deepseek', 'xiaomi', 'zhipu', 'qwen', 'kimi', 'minimax'])
 const groupedOptions = computed(() => ({

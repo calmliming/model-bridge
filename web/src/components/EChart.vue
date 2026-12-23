@@ -34,6 +34,7 @@ const emit = defineEmits<{ (e: 'item-click', dataIndex: number): void }>()
 
 const root = ref<HTMLDivElement | null>(null)
 let instance: echarts.ECharts | null = null
+let observer: ResizeObserver | undefined
 
 function resize() {
   instance?.resize()
@@ -41,15 +42,20 @@ function resize() {
 
 onMounted(() => {
   if (!root.value) return
-  instance = echarts.init(root.value)
+  instance = echarts.init(root.value, { animation: !window.matchMedia('(prefers-reduced-motion: reduce)').matches })
   instance.setOption(props.option)
   instance.on('click', (params) => {
     if (typeof params.dataIndex === 'number') emit('item-click', params.dataIndex)
   })
-  window.addEventListener('resize', resize)
+  // Sidebar transitions and changes in grid columns can resize the chart without a window resize.
+  if (typeof ResizeObserver !== 'undefined') {
+    observer = new ResizeObserver(resize)
+    observer.observe(root.value)
+  } else window.addEventListener('resize', resize)
 })
 
 onBeforeUnmount(() => {
+  observer?.disconnect()
   window.removeEventListener('resize', resize)
   instance?.dispose()
   instance = null
