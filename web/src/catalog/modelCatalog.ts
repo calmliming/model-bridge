@@ -264,6 +264,20 @@ export const MODEL_CATALOG: PlazaModel[] = ([
     videoSecond480Price: 0.007, videoSecond768Price: 0.0098, videoSecond1080Price: 0.021, badge: 'new' },
   // --- Anthropic / Claude --------------------------------------------------
   {
+    id: 'claude-opus-5-6', name: 'Claude Opus 5.6', provider: 'claude',
+    categories: ['chat', 'reasoning', 'code', 'multimodal'],
+    tags: ['长程 Agent', '自适应思考', 'Fast'],
+    description: '适合长时间编码和多步知识工作，支持五档推理强度，默认 medium。Fast 模式按标准价的 2 倍计费。',
+    context: '1M', inputPrice: 4, outputPrice: 20, cacheReadPrice: 0.2, badge: 'new'
+  },
+  {
+    id: 'claude-sonnet-5-6', name: 'Claude Sonnet 5.6', provider: 'claude',
+    categories: ['chat', 'reasoning', 'code', 'multimodal'],
+    tags: ['自适应思考', '视觉', '工具调用'],
+    description: '适合日常编码、文档理解和交互式工具调用。支持 low 到 max 五档推理强度，默认 medium。',
+    context: '1M', inputPrice: 2, outputPrice: 10, cacheReadPrice: 0.1, badge: 'new'
+  },
+  {
     id: 'claude-fable-5-2',
     name: 'Claude Fable 5.2',
     provider: 'claude',
@@ -293,7 +307,7 @@ export const MODEL_CATALOG: PlazaModel[] = ([
     name: 'Claude Opus 5.5',
     provider: 'claude',
     categories: ['chat', 'reasoning', 'code'],
-    tags: ['新旗舰档', '能力接近 Fable 5.1', '缓存极便宜'],
+    tags: ['长程 Agent', '代码迁移', '提示词缓存'],
     description: '首款 Claude 5.5 家族模型，能力接近 Fable 5.1 而成本显著更低；缓存读取仅 $0.20/百万，适合长程 Agent 与整库迁移类任务。',
     context: '1M',
     inputPrice: 4,
@@ -825,6 +839,43 @@ export const MODEL_CATALOG: PlazaModel[] = ([
     inputPrice: 1.12,
     outputPrice: 3.92,
     cacheReadPrice: 0.28
+  },
+
+  {
+    id: 'glm-5.3-flashx-legal', name: 'GLM-5.3-FlashX-Legal', provider: 'zhipu',
+    categories: ['chat', 'reasoning', 'multimodal'], tags: ['法律文档', '长上下文'],
+    description: '面向合同审阅、跨文档比对与法律资料整理。', context: '1M',
+    inputPrice: 0.28, outputPrice: 0.98, cacheReadPrice: 0.0798,
+  },
+  {
+    id: 'glm-4.6v', name: 'GLM-4.6V', provider: 'zhipu', categories: ['chat', 'multimodal'],
+    tags: ['视觉', '文档理解'], description: '支持图文混合输入，适合分析截图、表格与文档。', context: '128K',
+    inputPrice: 0.3, outputPrice: 0.9, cacheReadPrice: 0.05,
+  },
+  {
+    id: 'glm-4.6v-flash', name: 'GLM-4.6V-Flash', provider: 'zhipu', categories: ['chat', 'multimodal'],
+    tags: ['视觉', '免费'], description: '轻量图文理解模型，默认输入、输出与缓存均免费。', context: '128K',
+    inputPrice: 0, outputPrice: 0, cacheReadPrice: 0,
+  },
+  {
+    id: 'glm-4.6v-flashx', name: 'GLM-4.6V-FlashX', provider: 'zhipu', categories: ['chat', 'multimodal'],
+    tags: ['视觉', '高速'], description: '适合低延迟图文交互和批量识别。', context: '128K',
+    inputPrice: 0.04, outputPrice: 0.4, cacheReadPrice: 0.004,
+  },
+  {
+    id: 'glm-4.5v', name: 'GLM-4.5V', provider: 'zhipu', categories: ['chat', 'multimodal'],
+    tags: ['视觉'], description: '用于图片理解、图表分析与多模态对话。', context: '64K',
+    inputPrice: 0.6, outputPrice: 1.8, cacheReadPrice: 0.11,
+  },
+  {
+    id: 'glm-4.5-airx', name: 'GLM-4.5-AirX', provider: 'zhipu', categories: ['chat', 'reasoning'],
+    tags: ['高速'], description: 'GLM-4.5 Air 的高速版本，适合交互式应用。', context: '128K',
+    inputPrice: 1.1, outputPrice: 4.5, cacheReadPrice: 0.22,
+  },
+  {
+    id: 'glm-4-32b-0414-128k', name: 'GLM-4-32B-0414-128K', provider: 'zhipu', categories: ['chat'],
+    tags: ['长文本'], description: '用于文本问答与长文档处理。', context: '128K',
+    inputPrice: 0.1, outputPrice: 0.1, cacheReadPrice: 0,
   },
 
   // --- 通义 Qwen -----------------------------------------------------------

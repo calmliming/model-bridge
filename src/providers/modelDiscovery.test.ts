@@ -10,6 +10,19 @@ const nativeImageModels = [
 ]
 
 describe('model discovery', () => {
+  it('discovers Claude 5.6 through permitted catalogs and keeps Antigravity account-scoped', () => {
+    const ids = ['claude-opus-5-6', 'claude-sonnet-5-6']
+    const key = { allowedProviders: ['claude'], allowedModels: null }
+    const models = listOpenAIStyleModels(key)
+    for (const id of ids) {
+      const item = models.find(entry => entry.id === id)!
+      expect(item).toMatchObject({ context_window: 1_000_000, input_modalities: ['text', 'image'] })
+      expect(item.supported_reasoning_levels?.map(l => l.effort)).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
+      expect(listModelIdsForKey({ ...key, allowedProviders: ['sub2api'] })).toContain(id)
+      expect(listModelIdsForKey({ ...key, allowedProviders: ['antigravity'] })).not.toContain(id)
+    }
+    expect(listModelIdsForKey({ ...key, groupAllowedModels: [ids[0]!] })).toEqual([ids[0]])
+  })
   it('defaults Gemini pages to 50 and caps requested page sizes at 1000', () => {
     const models = listGeminiModels({ allowedProviders: ['gemini'], allowedModels: null,
       providerModels: { gemini: Array.from({ length: 1001 }, (_, i) => 'gemini-' + i) } })

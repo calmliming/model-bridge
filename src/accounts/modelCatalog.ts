@@ -4,7 +4,7 @@ import { getAccount, ensureFreshToken, updateAccountMetadata } from './manager'
 import { fetchWithConnectTimeout } from '../http/upstream'
 import { CODEX_CLIENT_VERSION, CODEX_ORIGINATOR, CODEX_USER_AGENT } from '../providers/openai/constants'
 import { normalizeSub2ApiBaseUrl } from '../providers/sub2api/relay'
-import { minimaxBaseUrl } from '../providers/minimax/relay'
+import { isOfficialMiniMax, minimaxBaseUrl } from '../providers/minimax/relay'
 import { mergeCatalogModels, parseModelCatalog, readCatalogSnapshot, type CatalogModel } from '../providers/modelCatalog'
 import type { ProviderId } from '../providers/types'
 
@@ -85,29 +85,38 @@ async function sync(id: string) {
 
 export async function cachedAccountCatalogs(groupId: string | null, providers: readonly string[]) {
   const eligible = providers.filter(p => (CATALOG_PROVIDERS as readonly string[]).includes(p))
-  if (!eligible.length) return { providerModels: {}, catalogModels: {} }
+  const providerModels: Partial<Record<ProviderId, string[]>> = {}
+  const catalogModels: Partial<Record<ProviderId, Record<string, CatalogModel>>> = {}
+  const miniMaxVision = new Set<string>()
+  if (!eligible.length) return { providerModels, catalogModels, miniMaxVision }
   const { rows } = await pool.query(`SELECT provider, proxy_url, metadata FROM accounts a
     WHERE provider = ANY($1::text[]) AND status <> 'disabled'
       AND (($2::text IS NULL AND NOT EXISTS (SELECT 1 FROM account_group_members m WHERE m.account_id = a.id))
         OR ($2::text IS NOT NULL AND EXISTS (SELECT 1 FROM account_group_members m WHERE m.account_id = a.id AND m.group_id = $2)))`, [eligible, groupId])
-  const providerModels: Partial<Record<ProviderId, string[]>> = {}
-  const catalogModels: Partial<Record<ProviderId, Record<string, CatalogModel>>> = {}
   for (const provider of eligible as ProviderId[]) {
     const members = rows.filter(row => row.provider === provider)
     if (!members.length) { providerModels[provider] = []; continue }
     const models: Record<string, CatalogModel> = Object.create(null)
+    if (provider === 'minimax' && members.every(row => isOfficialMiniMax(row.proxy_url))) {
+      for (const id of ['minimax-m3', 'minimax-m3.1-flash', 'minimax-m4', 'minimax-m4-highspeed']) miniMaxVision.add(id)
+    }
     let complete = true
     for (const row of members) {
       const snapshot = readCatalogSnapshot(row.metadata, catalogSourceKey(provider, row.proxy_url))
       if (!snapshot) { complete = false; continue }
-      for (const model of snapshot.models) models[model.id] = models[model.id] ? mergeCatalogModels(models[model.id]!, model) : model
+      for (const model of snapshot.models) {
+        if (provider === 'minimax' && model.input_modalities && !model.input_modalities.includes('image')) {
+          miniMaxVision.delete(model.id.toLowerCase())
+        }
+        models[model.id] = models[model.id] ? mergeCatalogModels(models[model.id]!, model) : model
+      }
     }
     // Unobserved accounts retain static discovery. Do not claim shared
     // capabilities while one of the eligible accounts has no snapshot.
     if (complete) { providerModels[provider] = Object.keys(models); catalogModels[provider] = models }
     else if (Object.keys(models).length) catalogModels[provider] = Object.fromEntries(Object.keys(models).map(id => [id, { id }]))
   }
-  return { providerModels, catalogModels }
+  return { providerModels, catalogModels, miniMaxVision }
 }
 
 export function startModelCatalogJob(): () => Promise<void> {

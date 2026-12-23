@@ -8,6 +8,7 @@ import { isGpt61SolModel, isGpt62Model, usesCacheableCodexDeveloperPrefix } from
 import { ProviderRequestError } from '../requestError'
 import { fetchWithConnectTimeout } from '../../http/upstream'
 import { normalizeCodexPageContext } from './pageContext'
+import { removePlaceholderTools } from './responseFields'
 
 const CODEX_RESPONSES_URL = 'https://chatgpt.com/backend-api/codex/responses'
 
@@ -16,7 +17,7 @@ const CODEX_RESPONSES_URL = 'https://chatgpt.com/backend-api/codex/responses'
 //   - supports `max_output_tokens`, but rejects `parallel_tool_calls`, `stop`, and `prompt_cache_breakpoint`
 // Reverse-engineered; update here if OpenAI changes the requirements.
 const DEFAULT_OPENAI_BETA = 'responses=experimental'
-const FORBIDDEN_FIELDS = ['parallel_tool_calls', 'stop', 'prompt_cache_breakpoint'] as const
+const FORBIDDEN_FIELDS = ['parallel_tool_calls', 'stop', 'prompt_cache_breakpoint', 'max_tool_calls'] as const
 const INPUT_FORBIDDEN_FIELDS = ['internal_chat_message_metadata_passthrough', 'prompt_cache_breakpoint'] as const
 const EXPLICIT_SESSION_HEADERS = [
   'session-id', 'session_id', 'conversation_id', 'x-session-id', 'x-conversation-id', 'x-claude-code-session-id',
@@ -299,6 +300,7 @@ export function normalizeOpenaiResponsesBody(
   }
   for (const field of FORBIDDEN_FIELDS) delete out[field]
   if (out.max_output_tokens === null) delete out.max_output_tokens
+  removePlaceholderTools(out)
   normalizeResponseTools(out)
   normalizeResponseInputItemIds(out)
   stripInputCompatibilityFields(out)

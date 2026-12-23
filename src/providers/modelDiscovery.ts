@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { isAllowedModel, isGroupModelAllowed } from '../keys/modelAllowlist'
 import { mapRequestedModel } from '../keys/modelMapping'
-import type { ProviderId } from './types'
+import { PROVIDER_IDS, type ProviderId } from './types'
 import type { CatalogModel } from './modelCatalog'
 import { NATIVE_IMAGE_MODELS } from './openai/imageModels'
 import { GPT63_ASTRA, GPT63_EFFORTS, isRetiredOpenAISubscriptionModel, parseGpt63Astra } from './openai/models'
@@ -9,7 +9,7 @@ import { isForwardableDeepseekModel } from './deepseek/converter'
 import { isRetiredXiaomiModel } from './xiaomi/converter'
 import { GRSAI_MODELS } from './grsai/models'
 import { publicModelProvider } from './publicIdentity'
-import { CLAUDE_FABLE_52 } from './claude/models'
+import { CLAUDE_56, CLAUDE_56_EFFORTS, CLAUDE_FABLE_52, CLAUDE_OPUS_56, CLAUDE_SONNET_56 } from './claude/models'
 import { isKimiK31Model, KIMI_K31_PRO, KIMI_K31_PRO_BARE, KIMI_K31_PRO_HIGHSPEED, KIMI_K31_PRO_HIGHSPEED_BARE } from './kimi/models'
 import { isMiniMaxImageModel, MINIMAX_IMAGE_MODELS } from './minimax/images'
 
@@ -20,6 +20,7 @@ export interface ModelDiscoveryKey {
   groupAllowedModels?: string[] | null
   providerModels?: Partial<Record<ProviderId, string[]>>
   catalogModels?: Partial<Record<ProviderId, Record<string, CatalogModel>>>
+  miniMaxVision?: ReadonlySet<string>
 }
 
 export interface ModelItem extends CatalogModel {
@@ -47,7 +48,7 @@ const CREATED_AT = 1_704_067_200
 // each tier here; pricing.ts resolves any other version via substring tiers.
 // Native upstreams each surface their own tier flagships.
 const NATIVE_MODELS: Record<Exclude<ProviderId, 'sub2api' | 'antigravity' | 'grsai'>, string[]> = {
-  claude: [CLAUDE_FABLE_52, 'claude-opus-5-5', 'claude-fable-5-1', 'claude-opus-5', 'claude-opus-4-8', 'claude-sonnet-5-5', 'claude-sonnet-5', 'claude-haiku-5-5', 'claude-haiku-4-5', 'claude-fable-5'],
+  claude: [CLAUDE_FABLE_52, CLAUDE_OPUS_56, CLAUDE_SONNET_56, 'claude-opus-5-5', 'claude-fable-5-1', 'claude-opus-5', 'claude-opus-4-8', 'claude-sonnet-5-5', 'claude-sonnet-5', 'claude-haiku-5-5', 'claude-haiku-4-5', 'claude-fable-5'],
   openai: [
     GPT63_ASTRA,
     'gpt-6.2-astra',
@@ -90,7 +91,10 @@ const NATIVE_MODELS: Record<Exclude<ProviderId, 'sub2api' | 'antigravity' | 'grs
   deepseek: ['deepseek-flash', 'deepseek-v4-pro'],
   // MiMo V2.5 is retired (see isRetiredXiaomiModel); V2.6 replaces it.
   xiaomi: ['mimo-v2.6-pro', 'mimo-v2.6-flash', 'mimo-v2.6-pro-ultraspeed'],
-  zhipu: ['glm-5.4', 'glm-5.3', 'glm-5.3-flash', 'glm-5.3-flashx', 'glm-5.2'],
+  zhipu: [
+    'glm-5.4', 'glm-5.3', 'glm-5.3-flash', 'glm-5.3-flashx', 'glm-5.3-flashx-legal', 'glm-5.2',
+    'glm-4.6v', 'glm-4.6v-flash', 'glm-4.6v-flashx', 'glm-4.5v', 'glm-4.5-airx', 'glm-4-32b-0414-128k',
+  ],
   qwen: ['qwen4-max', 'qwen3.8-max', 'qwen3.8-flash', 'qwen3.7-plus', 'qwen3.7-flash'],
   // Kimi Code exposes the K3 model under short aliases as well as the
   // provider-qualified name. Keep them discoverable so a Composite-style key
@@ -125,27 +129,11 @@ const DEFAULT_MODELS: Record<ProviderId, string[]> = {
   ...NATIVE_MODELS,
   grsai: GRSAI_MODELS,
   // Claude API availability does not imply availability in Antigravity.
-  antigravity: [...NATIVE_MODELS.gemini, ...NATIVE_MODELS.claude.filter(model => model !== CLAUDE_FABLE_52)],
+  antigravity: [...NATIVE_MODELS.gemini, ...NATIVE_MODELS.claude.filter(model => model !== CLAUDE_FABLE_52 && !CLAUDE_56.test(model))],
   // Use the native provider lists as a fallback for the aggregator. Discovery
   // filters out MiniMax image models, which have their own Images routes.
   sub2api: [...new Set(Object.values(NATIVE_MODELS).flat())]
 }
-
-const PROVIDERS: ProviderId[] = [
-  'claude',
-  'openai',
-  'gemini',
-  'antigravity',
-  'deepseek',
-  'xiaomi',
-  'zhipu',
-  'qwen',
-  'kimi',
-  'minimax',
-  'grok',
-  'sub2api',
-  'grsai'
-]
 
 function inferProvider(model: string): ProviderId | null {
   const lower = model.toLowerCase()
@@ -170,6 +158,8 @@ export function inferProviderForModel(model: string): ProviderId | null {
 }
 
 function displayName(model: string): string {
+  if (model === CLAUDE_OPUS_56) return 'Claude Opus 5.6'
+  if (model === CLAUDE_SONNET_56) return 'Claude Sonnet 5.6'
   return model
     .split('-')
     .filter(Boolean)
@@ -178,8 +168,8 @@ function displayName(model: string): string {
 }
 
 function providerScope(key: ModelDiscoveryKey, requested?: ProviderId): ProviderId[] {
-  const allowed = (key.allowedProviders ?? PROVIDERS).filter((provider): provider is ProviderId =>
-    PROVIDERS.includes(provider as ProviderId)
+  const allowed = (key.allowedProviders ?? PROVIDER_IDS).filter((provider): provider is ProviderId =>
+    PROVIDER_IDS.includes(provider as ProviderId)
   )
   if (!requested) return allowed
   return allowed.includes(requested) ? [requested] : []
@@ -297,7 +287,15 @@ export function listOpenAIStyleModels(key: ModelDiscoveryKey, requested?: Provid
     // Respect explicit account capabilities. Third-party gateways can have
     // different audio support and must declare it themselves.
     const levels = astra?.effort ? [astra.effort] : GPT63_EFFORTS
+    const claude56 = routeProvider === 'claude' && CLAUDE_56.test(target)
+    const vision = (routeProvider === 'minimax' && key.miniMaxVision?.has(target.toLowerCase())) ||
+      (routeProvider === 'zhipu' && /^glm-4\.[56]v(?:$|-)/i.test(target))
     return {
+      ...(claude56 ? {
+        context_window: 1_000_000,
+        supported_reasoning_levels: CLAUDE_56_EFFORTS.map(effort => ({ effort, description: effort })),
+      } : {}),
+      ...(vision || claude56 ? { input_modalities: ['text', 'image'] } : {}),
       ...(astra && !capability ? { input_modalities: ['text', 'image', 'audio'] } : {}),
       ...capability,
       ...(astra && (!capability || astra.effort) ? {

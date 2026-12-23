@@ -2,6 +2,8 @@ import { eq } from 'drizzle-orm'
 import { db } from './index'
 import { settings } from './schema'
 import { config } from '../config'
+import { z } from 'zod'
+import { PROVIDER_IDS } from '../providers/types'
 
 /** Reads a value from the key/value settings table. */
 export async function getSetting(key: string): Promise<string | undefined> {
@@ -14,6 +16,22 @@ export async function setSetting(key: string, value: string): Promise<void> {
   await db.insert(settings)
     .values({ key, value })
     .onConflictDoUpdate({ target: settings.key, set: { value } })
+}
+
+const GROUP_UNAVAILABLE_KEY = 'group_unavailable_responses'
+export const groupUnavailableSchema = z.record(z.enum(PROVIDER_IDS), z.object({
+  status: z.number().int().min(400).max(599),
+  message: z.string().trim().min(1).max(300),
+}).strict())
+
+export async function getGroupUnavailableResponses(): Promise<z.infer<typeof groupUnavailableSchema>> {
+  const value = await getSetting(GROUP_UNAVAILABLE_KEY)
+  if (!value) return {}
+  try { return groupUnavailableSchema.parse(JSON.parse(value)) } catch { return {} }
+}
+
+export async function setGroupUnavailableResponses(rules: z.infer<typeof groupUnavailableSchema>): Promise<void> {
+  await setSetting(GROUP_UNAVAILABLE_KEY, JSON.stringify(groupUnavailableSchema.parse(rules)))
 }
 
 const REGISTRATION_ENABLED_KEY = 'registration_enabled'

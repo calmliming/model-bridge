@@ -25,6 +25,18 @@ describe('codexBetaHeader', () => {
 })
 
 describe('normalizeOpenaiResponsesBody', () => {
+  it('removes only top-level Codex-incompatible fields and placeholder tool declarations', () => {
+    const valid = [{ type: 'web_search' }, { type: 'future_tool' }, { name: 'legacy' },
+      { type: 'function', name: 'test', parameters: { type: 'object', properties: { max_tool_calls: { type: 'integer' } } } }]
+    const request = { tools: [null, ...valid, { type: ' None ' }, { type: 'NULL' }, { type: null }, { type: ' ' }],
+      tool_choice: 'none', max_tool_calls: 3, max_output_tokens: 512 }
+    const result = normalizeOpenaiResponsesBody(request)
+    expect(result).not.toHaveProperty('max_tool_calls')
+    expect(result).toMatchObject({ tools: valid, tool_choice: 'none', max_output_tokens: 512 })
+    expect(result.tools).toEqual(valid)
+    expect(request.tools).toHaveLength(9)
+    expect(normalizeOpenaiResponsesBody({ tools: [{ type: 'null' }] })).not.toHaveProperty('tools')
+  })
   it.each(['ccswitch-openai-reasoning-v1:eyJ0ZXh0IjoieCJ9', '  ccswitch-openai-reasoning-v1:bad-payload  '])(
     'does not forward a foreign CC Switch reasoning envelope as native ciphertext', encrypted_content => {
       const native = { type: 'reasoning', encrypted_content: 'gAAAA-native', summary: [] }

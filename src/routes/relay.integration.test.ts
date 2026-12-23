@@ -1,4 +1,5 @@
 import { upstreamSignal } from '../http/cancellation'
+import * as settings from '../db/settings'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import Fastify from 'fastify'
 
@@ -1328,6 +1329,20 @@ describe('Codex remote model catalog', () => {
     }
   }
   const manifest = { models: [{ slug: 'gpt-6-sol', display_name: 'GPT-6 Sol', priority: 1 }, { slug: 'gpt-5.4', priority: 2 }, { name: 'no-slug' }], etag: 'v1' }
+
+  it.each(['/api/minimax/v1/models?format=codex', '/v1/models?client_version=0.177.3'])('exposes MiniMax vision only for permitted targets at %s', async url => {
+    mocks.key.allowedProviders = ['minimax']
+    mocks.key.modelMappings = { coding: 'MiniMax-M4' }
+    mocks.key.groupAllowedModels = ['coding', 'MiniMax-M2.5', 'MiniMax-H3-Image']
+    mocks.cachedAccountCatalogs.mockResolvedValue({ providerModels: {}, catalogModels: {}, miniMaxVision: new Set(['minimax-m4']) })
+    const reply = await get(url)
+    expect(reply.statusCode).toBe(200)
+    expect(reply.json().models).toEqual([
+      expect.objectContaining({ slug: 'MiniMax-M2.5', input_modalities: ['text'] }),
+      expect.objectContaining({ slug: 'coding', input_modalities: ['text', 'image'] }),
+    ])
+    expect(mocks.fetch).not.toHaveBeenCalled()
+  })
 
   it('downloads a scoped Codex manifest without pinning a client version and supports fixed-effort aliases', async () => {
     mocks.key.modelMappings = { coding: 'gpt-6.3-astra-max' }
@@ -2753,14 +2768,14 @@ describe('native Antigravity relay', () => {
     expect(mocks.fetch).not.toHaveBeenCalled()
     expect(mocks.pickAccount).not.toHaveBeenCalled()
   }))
-  function nativeResponse() {
-    return sse([{ response: { candidates: [{ content: { parts: [{ text: 'Native answer' }] }, finishReason: 'STOP' }],
+  function nativeResponse(modelVersion?: string) {
+    return sse([{ response: { modelVersion, candidates: [{ content: { parts: [{ text: 'Native answer' }] }, finishReason: 'STOP' }],
       usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 20, thoughtsTokenCount: 5, cachedContentTokenCount: 30 } } }])
   }
   it.each([true, false])('serves Messages directly from Google (stream=%s)', stream => withRelay(async request => {
     mocks.key.allowedProviders = ['antigravity']
     mocks.accounts[0]!.metadata = { project: 'google-project' }
-    mocks.fetch.mockResolvedValueOnce(nativeResponse())
+    mocks.fetch.mockResolvedValueOnce(nativeResponse('claude-sonnet-5'))
     const response = await request({ model: 'claude-sonnet-5', messages: [{ role: 'user', content: 'Hello' }], stream }, '/api/antigravity/v1/messages')
     expect(response.status).toBe(200)
     expect(response.body).toContain('Native answer')
@@ -2769,6 +2784,7 @@ describe('native Antigravity relay', () => {
     expect(mocks.fetch.mock.calls[0]?.[0]).toBe('https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse')
     expect(JSON.parse(mocks.fetch.mock.calls[0]?.[1].body)).toMatchObject({ project: 'google-project', model: 'claude-sonnet-5', request: { contents: [{ role: 'user', parts: [{ text: 'Hello' }] }] } })
     expect(mocks.logs[0]?.[4]).toBe('antigravity')
+    expect(mocks.logs[0]?.slice(27, 29)).toEqual(['claude-sonnet-5', false])
     expect(mocks.logs[0]?.slice(9, 12)).toEqual([70, 25, 5])
   }))
 
@@ -3488,6 +3504,91 @@ describe('Sub2API v0.2.22-v0.2.24 security and failover regressions', () => {
     expect(response.status).toBe(200)
     expect(mocks.logs).toHaveLength(1)
     expect(mocks.logs[0]?.[33]).toBe('xhigh')
+  }))
+})
+
+describe('Sub2API v0.2.32 relay regressions', () => {
+  it.each([true, false])('records the upstream declaration before Claude Chat conversion (stream=%s)', stream => withRelay(async request => {
+    mocks.fetch.mockResolvedValueOnce(claudeResponse())
+    const result = await request({ model: 'claude-sonnet-5-6', stream,
+      messages: [{ role: 'user', content: 'Hi' }] }, '/v1/chat/completions')
+    expect(result.status).toBe(200)
+    expect(mocks.logs[0]?.slice(27, 29)).toEqual(['claude-sonnet-5', true])
+  }))
+
+  it('retains the actual model on buffered OpenAI Responses to Chat conversion', () => withRelay(async request => {
+    mocks.fetch.mockResolvedValueOnce(openaiResponse())
+    const result = await request({ model: 'gpt-6.2-sol', stream: false,
+      messages: [{ role: 'user', content: 'Hi' }] }, '/v1/chat/completions')
+    expect(result.status).toBe(200)
+    expect(mocks.logs[0]?.slice(27, 29)).toEqual(['gpt-5.4', true])
+  }))
+
+  it('limits custom errors to grouped requests and retains the original reason for operators', () => withRelay(async request => {
+    const rules = vi.spyOn(settings, 'getGroupUnavailableResponses').mockResolvedValue({
+      openai: { status: 429, message: '账号池繁忙，请稍后再试' },
+    })
+    try {
+      mocks.accounts = []
+      mocks.cost = 0 // An empty pool never produced billable tokens.
+      const body = { model: 'gpt-6.2-sol', input: 'hello' }
+      expect((await request(body)).status).toBe(503)
+      expect(rules).not.toHaveBeenCalled()
+      mocks.key.accountGroupId = 'group-a'
+      const response = await request(body)
+      expect(response.status).toBe(429)
+      expect(JSON.parse(response.body)).toEqual({ error: '账号池繁忙，请稍后再试' })
+      expect(mocks.logs.at(-1)?.[23]).toBe('no_available_account')
+      expect(mocks.logs.at(-1)?.[25]).toBe(503)
+      expect((await request({ model: 'claude-opus-5-6', messages: [] }, '/v1/messages')).status).toBe(503)
+    } finally { rules.mockRestore() }
+  }))
+
+  it.each(['/api/claude/v1/messages', '/api/sub2api/v1/messages'])('keeps Claude 5.6 signed turns, effort and billed speed on %s', url => withRelay(async request => {
+    if (url.includes('sub2api')) mocks.accounts[0]!.proxyUrl = 'https://relay.example'
+    const model = 'claude-opus-5-6'
+    const messages = [
+      { role: 'assistant', content: [{ type: 'thinking', signature: 'signed', thinking: 'prior' }] },
+      { role: 'user', content: 'next' },
+    ]
+    mocks.fetch.mockResolvedValueOnce(Response.json({ id: 'msg', model, type: 'message', role: 'assistant',
+      content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: 20, output_tokens: 5, speed: 'fast' } }))
+    const response = await request({ model, messages, max_tokens: 100, output_config: { effort: 'xhigh' },
+      temperature: null, speed: 'fast', thinking: { type: 'disabled' }, tool_choice: { type: 'any' } }, url,
+      { 'user-agent': 'claude-cli/2.1.0' })
+    expect(response.status, response.body).toBe(200)
+    const sent = JSON.parse(mocks.fetch.mock.calls[0]![1].body)
+    expect(sent).toMatchObject({ model, messages, speed: 'fast', output_config: { effort: 'xhigh' }, tool_choice: { type: 'auto' } })
+    expect(sent).not.toHaveProperty('temperature')
+    expect(sent).not.toHaveProperty('thinking')
+    expect(mocks.logs[0]?.[27]).toBe(model)
+    expect(mocks.logs[0]?.slice(32, 34)).toEqual(['fast', 'xhigh'])
+  }))
+
+  it.each(['unknown_parameter', 'unsupported_parameter'])('retries an explicit %s on the same relay without max_tool_calls', code => withRelay(async request => {
+    mocks.accounts[0]!.proxyUrl = 'https://relay.example'
+    mocks.fetch.mockResolvedValueOnce(Response.json({ error: { code, param: 'max_tool_calls' } }, { status: 400 }))
+      .mockResolvedValueOnce(openaiResponse())
+    const result = await request({ ...prompt, max_tool_calls: 4, tools: [{ type: 'none' }, { type: 'web_search' }],
+      tool_choice: 'none' }, '/api/sub2api/v1/responses')
+    expect(result.body).toContain('Paid answer')
+    expect(mocks.fetch).toHaveBeenCalledTimes(2)
+    expect(mocks.pickAccount).toHaveBeenCalledTimes(1)
+    const [original, retry] = mocks.fetch.mock.calls.map(call => JSON.parse(call[1].body))
+    expect(original).toMatchObject({ max_tool_calls: 4, tools: [{ type: 'web_search' }], tool_choice: 'none' })
+    expect(retry).not.toHaveProperty('max_tool_calls')
+    expect({ ...retry, max_tool_calls: 4 }).toEqual(original)
+    expect(mocks.logs).toHaveLength(1)
+    expect(mocks.logs[0]?.[26]).toBe(2)
+    expect(mocks.penalizeAccount).not.toHaveBeenCalled()
+  }))
+
+  it('does not replay a nested or unrelated rejection', () => withRelay(async request => {
+    mocks.accounts[0]!.proxyUrl = 'https://relay.example'
+    const error = { code: 'unsupported_parameter', param: 'tools[0].max_tool_calls', message: 'Unsupported parameter: max_tool_calls' }
+    mocks.fetch.mockResolvedValueOnce(Response.json({ error }, { status: 400 }))
+    await request({ ...prompt, max_tool_calls: 4 }, '/api/sub2api/v1/responses')
+    expect(mocks.fetch).toHaveBeenCalledOnce()
   }))
 })
 

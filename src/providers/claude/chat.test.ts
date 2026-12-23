@@ -8,6 +8,13 @@ import {
 } from './chat'
 
 describe('chatCompletionsToClaudeMessages', () => {
+  it('maps Claude 5.6 effort, speed and an explicit no-tools policy', () => {
+    const input = { model: 'claude-opus-5-6', speed: 'fast', reasoning_effort: 'high', tool_choice: 'none', messages: [] }
+    expect(chatCompletionsToClaudeMessages(input)).toMatchObject({ speed: 'fast', output_config: { effort: 'high' }, tool_choice: { type: 'none' } })
+    const sonnet = chatCompletionsToClaudeMessages({ ...input, model: 'claude-sonnet-5-6', output_config: { effort: 'low' } })
+    expect(sonnet.output_config).toEqual({ effort: 'low' })
+    expect(sonnet).not.toHaveProperty('speed')
+  })
   it('hoists system/developer turns into system and keeps max_tokens', () => {
     const out = chatCompletionsToClaudeMessages({
       model: 'claude-opus-4',

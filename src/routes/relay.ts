@@ -35,7 +35,7 @@ import { admitRelayRequest, acquireAdmittedAccount, releaseAdmittedAccount, Requ
 import { accountConcurrencyKey, ensureFreshToken, reloadRotatedAccessToken, updateAccountQuota } from '../accounts/manager'
 import { PermanentRefreshError } from '../accounts/refreshErrors'
 import { extractAccountQuota, isQuotaWindowRecovered, quotaPauseUntil, resolveAutopausePercent } from '../accounts/quota'
-import { getQuotaAutopausePercent } from '../db/settings'
+import { getGroupUnavailableResponses, getQuotaAutopausePercent } from '../db/settings'
 import {
   accountAvailability,
   poolCooldownUntil,
@@ -66,7 +66,7 @@ import {
 import { relayOpenaiChatCompletions, relayOpenaiResponses } from '../providers/openai/relay'
 import { isRetiredOpenAISubscriptionModel, normalizeOpenAITextRequest, validateOpenAISubscriptionModel } from '../providers/openai/models'
 import { CODEX_CLIENT_VERSION } from '../providers/openai/constants'
-import { createResponsesFieldNormalizer, publicResponsesPayload, withResponsesFrameType } from '../providers/openai/responseFields'
+import { createResponsesFieldNormalizer, publicResponsesPayload, rejectedMaxToolCalls, withResponsesFrameType } from '../providers/openai/responseFields'
 import { buildLocalCodexManifest, codexClientVersion, fetchCodexManifest, lastGoodCodexManifest, projectCodexManifest } from '../providers/openai/codexCatalog'
 import { openAIAccountIdFromMetadata } from '../providers/openai/quota'
 import {
@@ -149,6 +149,7 @@ import {
   buildMiniMaxImageRequest,
   createMiniMaxImagesStreamParser,
   hasMiniMaxImageBillableWork,
+  isMiniMaxImageModel,
   MINIMAX_IMAGE_MODEL,
   parseMiniMaxImageUsage,
   relayMiniMaxImages,
@@ -201,6 +202,8 @@ export function extractRequestedReasoningEffort(body: Record<string, unknown>): 
     }
     if (latest) return latest
   }
+  const outputEffort = jsonRecord(body.output_config)?.effort
+  if (typeof outputEffort === 'string' && outputEffort.trim()) return outputEffort.trim()
   const topReasoning = jsonRecord(body.reasoning)?.effort
   if (typeof topReasoning === 'string' && topReasoning.trim()) return topReasoning.trim()
   if (typeof body.reasoning_effort === 'string' && body.reasoning_effort.trim()) return body.reasoning_effort.trim()
@@ -298,7 +301,7 @@ interface StreamTransform {
 }
 
 interface ProviderHandler {
-  id: string
+  id: ProviderId
   /** Always stream the response regardless of the client's stream flag (Codex backend). */
   forceStream: boolean
   /**
@@ -2365,6 +2368,13 @@ async function sendOpenAIStyleModelList(
   const query = request.query as Record<string, unknown> | undefined
   const clientVersion = codexClientVersion(query?.client_version) ?? (query?.format === 'codex' ? CODEX_CLIENT_VERSION : null)
   const modelId = (request.params as { model?: string })?.model
+  if (clientVersion && !modelId && (provider === 'minimax' ||
+      (!provider && apiKey.allowedProviders?.length === 1 && apiKey.allowedProviders[0] === 'minimax'))) {
+    const models = listOpenAIStyleModels(await modelDiscoveryKey(request, 'minimax'), 'minimax')
+      .filter(model => !isMiniMaxImageModel(mapRequestedModel(model.id, apiKey.modelMappings)))
+    void reply.header('cache-control', 'no-store').send(buildLocalCodexManifest(models, apiKey.modelMappings))
+    return
+  }
   if (clientVersion && !modelId && (!provider || provider === 'openai')) {
     await sendCodexModelsManifest(request, reply, clientVersion)
     return
@@ -2806,7 +2816,8 @@ async function runRelayLoop(
   const streamStartVerdict = canReplayOpenAi ? openAIResponsesStreamStartVerdict : provider.streamStartVerdict
   const acceptsResponsesJson = provider.responsesProtocol === true || provider.bufferedResponsesProtocol === true
   let connectionResetRetried = false
-  const upstreamAttemptCount = () => Math.max(1, attempts + Number(connectionResetRetried))
+  let maxToolCallsRetried = false
+  const upstreamAttemptCount = () => Math.max(1, attempts + Number(connectionResetRetried) + Number(maxToolCallsRetried))
   const poolAvailability = () => accountAvailability(provider.id, tried, parsed.model, apiKey.accountGroupId ?? null, Date.now(), imageTier)
   while (attempts < maxAttempts) {
     // The previous attempt's finally has already released its account slots.
@@ -2870,8 +2881,11 @@ async function runRelayLoop(
         sessionKeyHash: session?.hash ?? null,
         sessionSource: session?.source ?? null,
       })
-      await reply.code(503).send({
-        error: publicMediaError(unavailableMessage),
+      // Preserve the underlying 503 and reason in usage logs. Only a grouped
+      // request with no selected account can have its public response customized.
+      const rule = apiKey.accountGroupId ? (await getGroupUnavailableResponses())[provider.id] : undefined
+      await reply.code(rule?.status ?? 503).send({
+        error: publicMediaError(rule?.message ?? unavailableMessage),
       })
       return
     }
@@ -2942,8 +2956,8 @@ async function runRelayLoop(
       }
 
       const startedAt = Date.now()
-      const callUpstream = (accessToken: string): Promise<Response> =>
-        provider.callUpstream(accessToken, body, {
+      const callUpstream = (accessToken: string, payload = body): Promise<Response> =>
+        provider.callUpstream(accessToken, payload, {
           apiKeyId: apiKey.id,
           headers: request.headers,
           sessionKeyHash: session?.hash ?? null,
@@ -2982,6 +2996,16 @@ async function runRelayLoop(
       let upstream: Response
       try {
         upstream = await invokeUpstream(token)
+        // Compatible API-key gateways may support this limit. Preserve it on
+        // first send and remove it only for one same-account schema retry.
+        if (provider === PROVIDERS['sub2api-responses'] && upstream.status === 400 &&
+            !maxToolCallsRetried && Object.hasOwn(body, 'max_tool_calls') &&
+            rejectedMaxToolCalls(await readErrorText(upstream)) && !upstreamSignal()?.aborted) {
+          await cancelUpstreamResponse(upstream)
+          maxToolCallsRetried = true
+          const { max_tool_calls: _, ...retryBody } = body
+          upstream = await callUpstream(token, retryBody)
+        }
         // If a background refresh or another replica rotated this OAuth token
         // while our request was in flight, replay once with the freshly stored
         // token before applying 401 cooldown/disable side effects.
@@ -4115,6 +4139,8 @@ async function sendBuffered(
   }
   if (bufferResponse) {
     const sseText = bufferedText
+    const audit: ModelAuditState = { upstreamModel: null }
+    const observe = (event: unknown) => noteDeclaredModel(event, audit)
     let responseText = sseText
     let usage: UsageData = { ...emptyUsage(), usageSource: 'missing' }
     let responseContentType = contentType
@@ -4124,7 +4150,7 @@ async function sendBuffered(
     if (upstream.ok) {
       const converted = bufferResponse(sseText, meta)
       responseText = JSON.stringify(converted.body)
-      usage = { ...converted.usage, usageSource: bufferedUsageSource(sseText, isSse) }
+      usage = { ...converted.usage, usageSource: bufferedUsageSource(sseText, isSse, observe) }
       responseContentType = 'application/json'
       convertedStatus = converted.status
       convertedHttpStatus = converted.httpStatus
@@ -4142,7 +4168,7 @@ async function sendBuffered(
       }
     } else {
       errorDetails = extractUpstreamError(sseText, upstream.status)
-      if (provider.bufferJsonResponse) usage = { ...bufferResponse(sseText, meta).usage, usageSource: bufferedUsageSource(sseText, false) }
+      if (provider.bufferJsonResponse) usage = { ...bufferResponse(sseText, meta).usage, usageSource: bufferedUsageSource(sseText, false, observe) }
     }
     const recorded = await recordUsage({
       apiKeyId: meta.apiKeyId,
@@ -4155,6 +4181,8 @@ async function sendBuffered(
       subscriptionId: meta.subscriptionId, subscriptionQuotaMode: meta.subscriptionQuotaMode,
       usage: withReportedTier(usage, meta),
       status: convertedStatus ?? (upstream.ok ? 'success' : 'error'),
+      upstreamModel: audit.upstreamModel,
+      modelMismatch: audit.upstreamModel != null && !upstreamModelsMatchForAudit(meta.model, audit.upstreamModel),
       errorCode: errorDetails?.code ?? (convertedStatus ? 'upstream_response_failed' : null),
       errorMessage: errorDetails ? redactUpstreamError(errorDetails.message) : null,
       upstreamStatus: upstream.status,
@@ -4256,10 +4284,15 @@ async function sendBuffered(
 }
 
 function extractDeclaredModel(value: unknown): string | null {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
-  const object = value as Record<string, unknown>
-  if (typeof object.model === 'string' && object.model.trim()) return object.model.trim()
-  return extractDeclaredModel(object.response)
+  const root = jsonRecord(value)
+  if (!root) return null
+  const nested = jsonRecord(root.type === 'message_start' ? root.message : root.response)
+  // Only inspect protocol envelopes. A name in tool arguments or generated
+  // content is not evidence of which model served the request.
+  for (const model of [root.model, root.modelVersion, root.model_version, nested?.model, nested?.modelVersion, nested?.model_version]) {
+    if (typeof model === 'string' && model.trim()) return model.trim()
+  }
+  return null
 }
 
 interface ModelAuditState {

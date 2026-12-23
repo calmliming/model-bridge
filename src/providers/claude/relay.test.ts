@@ -15,6 +15,26 @@ const BILLING_BLOCK = {
 }
 
 describe('normalizeClaudeMessagesBody', () => {
+  it.each(['claude-opus-5-6', 'claude-sonnet-5.6'])('normalizes legacy controls without editing signed history on %s', model => {
+    const messages = [
+      { role: 'assistant', content: [{ type: 'thinking', signature: 'signed', thinking: 'preserve' }] },
+      { role: 'user', content: 'next' },
+    ]
+    const tools = [{ name: 'read', input_schema: { type: 'object' } }]
+    for (const type of ['enabled', 'disabled', 'between_tools']) {
+      const result = normalizeClaudeMessagesBody({ model, messages, tools,
+        temperature: null, top_k: 1, top_p: 0.8, thinking: { type, budget_tokens: 2500 },
+        output_config: { effort: 'max' }, tool_choice: { type: 'tool', name: 'read', disable_parallel_tool_use: true } })
+      expect(result).toMatchObject({ model: model.replace('5.6', '5-6'), output_config: { effort: 'max' },
+        tool_choice: { type: 'auto', disable_parallel_tool_use: true } })
+      expect(result.messages).toBe(messages)
+      expect(result.tools).toBe(tools)
+      for (const field of ['temperature', 'top_p', 'top_k', 'thinking']) expect(result).not.toHaveProperty(field)
+    }
+    const adaptive = normalizeClaudeMessagesBody({ model, thinking: { type: 'adaptive', display: 'omitted', budget_tokens: 100 } })
+    expect(adaptive.thinking).toEqual({ type: 'adaptive', display: 'omitted' })
+    expect(() => normalizeClaudeMessagesBody({ model, output_config: { effort: 'none' } })).toThrow('Claude 5.6')
+  })
   it('passes real Claude Code bodies through untouched (billing block first)', () => {
     const system = [
       BILLING_BLOCK,

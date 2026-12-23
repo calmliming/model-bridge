@@ -32,7 +32,7 @@ const registrationEnabled = ref(false)
 const emailRegistrationReady = ref(false)
 const togglingRegistration = ref(false)
 const onlinePaymentsEnabled = ref(false)
-const paymentSettingsLoaded = ref(false)
+const settingsLoaded = ref(false)
 const togglingOnlinePayments = ref(false)
 const turnstileEnabled = ref(false)
 const turnstileConfigured = ref(false)
@@ -46,6 +46,40 @@ const autopauseDirty = computed(() => autopauseInput.value !== quotaAutopausePer
 type OpenAiSchedulingStrategy = 'weighted_lru' | 'prefer_soonest_reset'
 const openaiSchedulingStrategy = ref<OpenAiSchedulingStrategy>('weighted_lru')
 const savingSchedulingStrategy = ref(false)
+type GroupError = { status: number; message: string }
+const groupErrors = ref<Record<string, GroupError>>({})
+const errorProvider = ref('openai')
+const errorProviderOptions = [
+  ['openai', 'OpenAI'], ['claude', 'Claude'], ['gemini', 'Gemini'], ['antigravity', 'Antigravity'],
+  ['deepseek', 'DeepSeek'], ['xiaomi', '小米'], ['zhipu', '智谱'], ['qwen', '通义千问'], ['kimi', 'Kimi'],
+  ['minimax', 'MiniMax'], ['grok', 'Grok'], ['sub2api', 'Sub2API'], ['grsai', '生成服务'],
+].map(([value, label]) => ({ value, label }))
+const groupErrorStatus = ref<number | null>(503)
+const groupErrorMessage = ref('')
+const savingGroupError = ref(false)
+watch([errorProvider, groupErrors], () => {
+  const rule = groupErrors.value[errorProvider.value]
+  groupErrorStatus.value = rule?.status ?? 503
+  groupErrorMessage.value = rule?.message ?? ''
+})
+
+async function saveGroupError() {
+  const rules = { ...groupErrors.value }
+  const status = groupErrorStatus.value
+  const text = groupErrorMessage.value.trim()
+  if (!text) delete rules[errorProvider.value]
+  else if (status == null || !Number.isInteger(status) || status < 400 || status > 599) {
+    message.warning('请输入 400 到 599 之间的整数状态码')
+    return
+  } else rules[errorProvider.value] = { status, message: text }
+  savingGroupError.value = true
+  try {
+    const { data } = await api.patch('/admin/settings', { groupUnavailableResponses: rules })
+    groupErrors.value = data.groupUnavailableResponses
+    message.success(text ? '已保存分组提示' : '已恢复默认提示')
+  } catch (e) { message.error(errMsg(e, '保存失败')) }
+  finally { savingGroupError.value = false }
+}
 const schedulingStrategyOptions = [
   { label: '权重 + 最近最少使用（默认）', value: 'weighted_lru' },
   { label: '优先最快重置', value: 'prefer_soonest_reset' },
@@ -152,10 +186,11 @@ onUnmounted(() => {
 async function loadSettings() {
   try {
     const { data } = await api.get('/admin/settings')
+    groupErrors.value = data.groupUnavailableResponses ?? {}
     registrationEnabled.value = !!data.registrationEnabled
     emailRegistrationReady.value = !!data.emailRegistrationReady
     onlinePaymentsEnabled.value = data.onlinePaymentsEnabled !== false
-    paymentSettingsLoaded.value = true
+    settingsLoaded.value = true
     turnstileEnabled.value = !!data.turnstileEnabled
     turnstileConfigured.value = !!data.turnstileConfigured
     securityHeadersEnabled.value = !!data.securityHeadersEnabled
@@ -221,7 +256,7 @@ async function toggleRegistration(value: boolean) {
 }
 
 async function toggleOnlinePayments(value: boolean) {
-  if (!paymentSettingsLoaded.value || togglingOnlinePayments.value) return
+  if (!settingsLoaded.value || togglingOnlinePayments.value) return
   togglingOnlinePayments.value = true
   try {
     const { data } = await api.patch('/admin/settings', { onlinePaymentsEnabled: value })
@@ -541,11 +576,11 @@ function confirmSystemUpdate() {
         </div>
         <div class="flex shrink-0 items-center gap-3">
           <span class="text-sm text-gray-500 dark:text-dark-400">
-            {{ paymentSettingsLoaded ? (onlinePaymentsEnabled ? '已开启' : '已关闭') : '加载中' }}
+            {{ settingsLoaded ? (onlinePaymentsEnabled ? '已开启' : '已关闭') : '加载中' }}
           </span>
           <UiSwitch
             :value="onlinePaymentsEnabled"
-            :disabled="!paymentSettingsLoaded || togglingOnlinePayments"
+            :disabled="!settingsLoaded || togglingOnlinePayments"
             aria-label="在线支付开关"
             @update:value="toggleOnlinePayments"
           />
@@ -604,6 +639,24 @@ function confirmSystemUpdate() {
             @update:value="saveSchedulingStrategy"
           />
         </div>
+      </div>
+    </UiCard>
+
+    <UiCard v-show="activeSection === 'scheduling'" title="分组无可用账号时的提示">
+      <p class="mb-4 text-[13px] text-gray-500 dark:text-dark-400">
+        仅影响绑定账号分组的 Key。按服务商设置返回给客户端的状态码和提示，日志仍记录原始原因。清空提示并保存可恢复默认的 503 响应。
+      </p>
+      <div class="flex flex-wrap items-end gap-3">
+        <label class="grid gap-1 text-sm">服务商
+          <UiSelect v-model:value="errorProvider" :options="errorProviderOptions" :disabled="savingGroupError" class="w-44" aria-label="分组提示服务商" />
+        </label>
+        <label class="grid gap-1 text-sm">HTTP 状态码
+          <UiInputNumber v-model:value="groupErrorStatus" :min="400" :max="599" :disabled="savingGroupError" class="w-28" aria-label="HTTP 状态码" />
+        </label>
+        <label class="grid min-w-48 flex-1 gap-1 text-sm">客户端提示
+          <UiInput v-model:value="groupErrorMessage" :maxlength="300" :disabled="savingGroupError" placeholder="留空使用默认提示" />
+        </label>
+        <UiButton type="primary" :disabled="!settingsLoaded" :loading="savingGroupError" @click="saveGroupError">保存</UiButton>
       </div>
     </UiCard>
 

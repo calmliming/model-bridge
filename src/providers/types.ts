@@ -1,16 +1,8 @@
-export type ProviderId =
-  | 'claude'
-  | 'openai'
-  | 'gemini' | 'antigravity'
-  | 'deepseek'
-  | 'xiaomi'
-  | 'zhipu'
-  | 'qwen'
-  | 'kimi'
-  | 'minimax'
-  | 'grok'
-  | 'sub2api'
-  | 'grsai'
+export const PROVIDER_IDS = [
+  'claude', 'openai', 'gemini', 'antigravity', 'deepseek', 'xiaomi', 'zhipu',
+  'qwen', 'kimi', 'minimax', 'grok', 'sub2api', 'grsai',
+] as const
+export type ProviderId = typeof PROVIDER_IDS[number]
 
 /** OAuth credentials for one upstream subscription account. */
 export interface TokenSet {

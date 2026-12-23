@@ -24,15 +24,19 @@ export function trimGeminiThinkingTierSuffix(model: string): { base: string; str
   return { base: trimmed, stripped: false }
 }
 
-/**
- * Antigravity reports the base Gemini model (e.g. `gemini-4-carbon`) when a
- * request sent a thinking-tier variant (`gemini-4-carbon-high`). Treat that
- * exact base declaration as matching for mismatch auditing only.
- */
+function auditModel(id: string): string {
+  return id.trim().toLowerCase().replace(/^models\//, '')
+    .replace(/^(claude-(?:opus|sonnet)-5)\.6(?=$|-)/, '$1-6')
+}
+
+/** Permit a base model declaration for a requested thinking tier, never a different tier. */
 export function upstreamModelsMatchForAudit(sentModel: string, responseModel: string): boolean {
-  const sent = sentModel.trim().toLowerCase().replace(/^models\//, '')
-  const response = responseModel.trim().toLowerCase().replace(/^models\//, '')
+  const sent = auditModel(sentModel)
+  const response = auditModel(responseModel)
   if (sent === response) return true
+  if (/^claude-(?:opus|sonnet)-5-6-(?:low|medium|high|xhigh|max)$/.test(sent)) {
+    return sent.slice(0, sent.lastIndexOf('-')) === response
+  }
   if (!sent.startsWith('gemini-')) return false
   const { base, stripped } = trimGeminiThinkingTierSuffix(sent)
   return stripped && base !== 'gemini' && response === base

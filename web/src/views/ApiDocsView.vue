@@ -332,14 +332,15 @@ const chatResponse = `{
 const chatStreamCurl = computed(() => `curl -N ${apiBaseUrl.value}/chat/completions \\
   -H "Authorization: Bearer mb-xxxxxxxx" \\
   -H "Content-Type: application/json" \\
-  -d '{"model":"claude-sonnet-5","messages":[{"role":"user","content":"写一句诗"}],"stream":true}'`)
+  -d '{"model":"claude-sonnet-5-6","reasoning_effort":"medium","messages":[{"role":"user","content":"写一句诗"}],"stream":true}'`)
 
 const messagesCurl = computed(() => `curl ${apiBaseUrl.value}/messages \\
   -H "x-api-key: mb-xxxxxxxx" \\
   -H "anthropic-version: 2023-06-01" \\
   -H "Content-Type: application/json" \\
   -d '{
-    "model": "claude-sonnet-5",
+    "model": "claude-sonnet-5-6",
+    "output_config": { "effort": "medium" },
     "max_tokens": 1024,
     "messages": [{"role": "user", "content": "用一句话解释什么是反向代理"}]
   }'`)
@@ -348,7 +349,7 @@ const messagesResponse = `{
   "id": "msg_01XyZ",
   "type": "message",
   "role": "assistant",
-  "model": "claude-sonnet-5",
+  "model": "claude-sonnet-5-6",
   "content": [{ "type": "text", "text": "反向代理是位于客户端与真实服务器之间的中间层…" }],
   "stop_reason": "end_turn",
   "usage": { "input_tokens": 24, "output_tokens": 118 }
@@ -437,7 +438,7 @@ interface IntegrationRow {
 
 const integrationRows: IntegrationRow[] = [
   { tool: 'OpenAI 兼容客户端（ChatGPT 类、Cherry Studio、Open WebUI、Dify 等）', baseUrl: 'https://your-host/v1', model: 'gpt-6.2-sol、claude-sonnet-5 等', note: '填 OpenAI 协议即可，平台按模型自动路由到对应上游。' },
-  { tool: 'Claude Code / Anthropic SDK', baseUrl: 'https://your-host', model: 'claude-sonnet-5、claude-opus-5', note: 'ANTHROPIC_BASE_URL 指向本平台，Key 用 ANTHROPIC_AUTH_TOKEN 传入。' },
+  { tool: 'Claude Code / Anthropic SDK', baseUrl: 'https://your-host', model: 'claude-sonnet-5-6、claude-opus-5-6', note: 'ANTHROPIC_BASE_URL 指向本平台，Key 用 ANTHROPIC_AUTH_TOKEN 传入。5.6 使用 output_config.effort，支持 low、medium（默认）、high、xhigh、max。' },
   { tool: 'Codex CLI / OpenAI Responses 客户端', baseUrl: 'https://your-host/v1', model: 'gpt-6.2-sol、gpt-6.3-astra', note: '使用 /v1/responses，兼容 Codex 的模型清单请求。' },
   { tool: 'Gemini SDK / google-genai', baseUrl: 'https://your-host', model: 'gemini-helium、gemini-4-neon、gemini-3.8-flash', note: '走 /v1beta/models/{model}:generateContent 或 /v1beta/interactions，用 x-goog-api-key 鉴权。' },
   { tool: '图片客户端（Python OpenAI SDK、绘图前端、ComfyUI 图像节点）', baseUrl: 'https://your-host/api/media/v1', model: 'gpt-image-2.5 等', note: '需开通图片 / 视频权限，也可使用标准 /v1。' },
@@ -447,6 +448,8 @@ const integrationRows: IntegrationRow[] = [
 
 /** Text models that callers ask about most; the plaza lists the full catalog. */
 const textModelRows = [
+  { model: 'claude-opus-5-6', vendor: 'Anthropic', context: '1M', tools: 'auto / none', reasoning: '自适应，五档', vision: '支持', price: '$4 / $20（Fast 双倍）' },
+  { model: 'claude-sonnet-5-6', vendor: 'Anthropic', context: '1M', tools: 'auto / none', reasoning: '自适应，五档', vision: '支持', price: '$2 / $10' },
   { model: 'claude-sonnet-5', vendor: 'Anthropic', context: '1M', tools: '支持', reasoning: '思考预算', vision: '支持', price: '$2 / $10' },
   { model: 'claude-opus-5', vendor: 'Anthropic', context: '1M', tools: '支持', reasoning: '思考预算', vision: '支持', price: '$5 / $25' },
   { model: 'gpt-6.2-sol', vendor: 'OpenAI', context: '1.05M', tools: '支持', reasoning: 'reasoning_effort', vision: '支持', price: '$2 / $10' },
@@ -1071,7 +1074,7 @@ anthropic-version: 2023-06-01</code></pre>
                 <td><code>{{ row.model }}</code></td><td>{{ row.vendor }}</td><td>{{ row.context }}</td><td>{{ row.tools }}</td><td>{{ row.reasoning }}</td><td>{{ row.vision }}</td><td>{{ row.price }}</td>
               </tr>
             </tbody></table></div>
-            <p class="doc-note">价格为平台参考价（USD / 百万 Token），实际以模型广场和调用记录为准；<code>GET /v1/models</code> 能拿到当前 Key 真正可用的完整列表。</p>
+            <p class="doc-note">表中价格以美元计，每百万 Token 分别列出输入和输出价。Kimi 直连按国内价折算，Sub2API 渠道使用独立美元价。实际扣费以调用记录为准。通过 <code>GET /v1/models</code> 查看当前 Key 的模型目录。</p>
           </section>
 
           <section class="article-section">
@@ -1087,7 +1090,7 @@ anthropic-version: 2023-06-01</code></pre>
           <section class="article-section">
             <h2>选用建议</h2>
             <div class="security-list">
-              <div><strong>日常对话与代码</strong><p><code>claude-sonnet-5-5</code>、<code>gpt-6.2-sol</code>、<code>gemini-helium</code>：1M 上下文、速度与智能均衡，适合绝大多数请求。</p></div>
+              <div><strong>日常对话与代码</strong><p><code>claude-sonnet-5-6</code>、<code>gpt-6.2-sol</code> 和 <code>gemini-helium</code> 支持 1M 上下文，适合日常问答和代码任务。</p></div>
               <div><strong>复杂推理与 Agent</strong><p><code>gpt-6.3-astra</code>、<code>claude-fable-5-2</code>、<code>gemini-4-neon</code>、<code>glm-5.4</code>、<code>MiniMax-M4</code> 和 <code>grok-4.7</code> 适合多步工具调用和长链路任务。</p></div>
               <div><strong>音频理解</strong><p>使用 <code>gpt-6.3-astra</code> 时，可在 Responses 的 <code>input_audio</code> 中传入音频数据地址 <code>audio_url</code>。模型广场提供 MP3 示例。Fast 档按标准价的 2 倍计费，不支持 Ultrafast 和 Flex。</p></div>
               <div><strong>成本敏感</strong><p><code>MiniMax-M3.1-Flash</code>、<code>deepseek-flash</code>、<code>claude-haiku-5-5</code>：单价最低，适合批量处理与高并发任务。</p></div>

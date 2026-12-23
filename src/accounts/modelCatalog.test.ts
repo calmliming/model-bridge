@@ -11,6 +11,18 @@ beforeEach(() => {
   mocks.update.mockResolvedValue(undefined)
 })
 describe('account catalog synchronization', () => {
+  it('limits MiniMax image inference to official pools and respects text-only declarations', async () => {
+    const row = { provider: 'minimax', proxy_url: 'https://api.minimax.cn/v1', metadata: {
+      modelCatalog: { version: 1, sourceKey: catalogSourceKey('minimax', 'https://api.minimax.cn/v1'), syncedAt: 1,
+        models: [{ id: 'MiniMax-M4', input_modalities: ['text'] }, { id: 'MiniMax-M3' }] },
+    } }
+    mocks.query.mockResolvedValue({ rows: [row, { provider: 'minimax', proxy_url: null }] })
+    const result = await cachedAccountCatalogs(null, ['minimax'])
+    expect(result.miniMaxVision.has('minimax-m3')).toBe(true)
+    expect(result.miniMaxVision.has('minimax-m4')).toBe(false)
+    mocks.query.mockResolvedValue({ rows: [row, { provider: 'minimax', proxy_url: 'https://proxy.example/v1' }] })
+    expect((await cachedAccountCatalogs(null, ['minimax'])).miniMaxVision.size).toBe(0)
+  })
   it('shares concurrent sync and persists only normalized data without changing account state', async () => {
     mocks.fetch.mockResolvedValue(new Response(JSON.stringify({ models: [{ slug: 'gpt-new', token: 'secret' }] })))
     await Promise.all([syncAccountCatalog('a'), syncAccountCatalog('a')])

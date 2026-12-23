@@ -3,7 +3,7 @@ import { pool } from '../db/index'
 import { resolvePricingOverride } from './pricingOverrides'
 import { NATIVE_IMAGE_MODELS, isNativeImageModel } from '../providers/openai/imageModels'
 import { GPT63_ASTRA, isGpt61SolModel, isGpt61TerraModel, isGpt62AstraModel, isGpt62SolModel, parseGpt63Astra } from '../providers/openai/models'
-import { CLAUDE_FABLE_52, CLAUDE_FABLE_MYTHOS_52 } from '../providers/claude/models'
+import { canonicalClaude56, CLAUDE_OPUS_56, CLAUDE_SONNET_56, CLAUDE_FABLE_52, CLAUDE_FABLE_MYTHOS_52 } from '../providers/claude/models'
 import { canonicalKimiK31Model, isKimiK31Model, KIMI_K31_PRO, KIMI_K31_PRO_HIGHSPEED } from '../providers/kimi/models'
 import {
   canonicalMiniMaxImageModel,
@@ -123,6 +123,10 @@ const CLAUDE_FABLE_52_PRICE: TierPrice = {
   input: 8, output: 40, cacheWrite: 10, cacheWrite1h: 16, cacheRead: 0.2,
 }
 const CLAUDE_PRICE_PROVIDERS = new Set(['claude', 'sub2api', 'antigravity'])
+const CLAUDE_56_PRICES = new Map<string, TierPrice>([
+  [CLAUDE_OPUS_56, { ...CLAUDE_OPUS_55, cacheWrite1h: 8 }],
+  [CLAUDE_SONNET_56, { ...CLAUDE_SONNET_5, cacheRead: 0.1, cacheWrite1h: 4 }],
+])
 
 /** True for Opus versions that still bill at the legacy 15/75 rate (4.1 and earlier). */
 function isLegacyOpus(model: string): boolean {
@@ -628,6 +632,17 @@ const ZHIPU_TIERS: Record<'balanced' | 'legacy' | 'turbo' | 'flash53' | 'flashx5
   }
 }
 
+// Exact cards: Flash is free, but FlashX and the base model are both paid.
+const GLM_EXACT_PRICES = new Map<string, TierPrice>([
+  ['glm-4.5v', { input: 0.6, output: 1.8, cacheRead: 0.11, cacheWrite: 0 }],
+  ['glm-4.6v', { input: 0.3, output: 0.9, cacheRead: 0.05, cacheWrite: 0 }],
+  ['glm-4.6v-flash', { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }],
+  ['glm-4.6v-flashx', { input: 0.04, output: 0.4, cacheRead: 0.004, cacheWrite: 0 }],
+  ['glm-4.5-airx', { input: 1.1, output: 4.5, cacheRead: 0.22, cacheWrite: 0 }],
+  ['glm-4-32b-0414-128k', { input: 0.1, output: 0.1, cacheRead: 0, cacheWrite: 0 }],
+  ['glm-5.3-flashx-legal', ZHIPU_TIERS.flashx53],
+])
+
 function zhipuTier(model: string): keyof typeof ZHIPU_TIERS {
   const m = model.toLowerCase()
   if (m.includes('5.4')) return 'flagship'
@@ -708,6 +723,17 @@ const KIMI_TIERS: Record<'k31' | 'k31Highspeed' | 'k3' | 'k2' | 'k2Highspeed', T
   k2: { input: cny(6.5), output: cny(27), cacheWrite: 0, cacheRead: cny(1.3) },
   k2Highspeed: { input: cny(13), output: cny(54), cacheWrite: 0, cacheRead: cny(2.6) }
 }
+
+// Sub2API bills these models using the international USD table. Keep the
+// domestic Moonshot channel and its existing admin-edited cards independent.
+const SUB2API_KIMI_PRICES = new Map<string, TierPrice>([
+  [KIMI_K31_PRO, { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2, cacheWrite1h: 4 }],
+  [KIMI_K31_PRO_HIGHSPEED, { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 4, cacheWrite1h: 8 }],
+  ['kimi-k3', { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3, cacheWrite1h: 6 }],
+  ['kimi-k2.7-code', { input: 0.95, output: 4, cacheRead: 0.19, cacheWrite: 0 }],
+  ['kimi-k2.7-code-highspeed', { input: 1.9, output: 8, cacheRead: 0.38, cacheWrite: 0 }],
+  ['kimi-k2.6', { input: 0.95, output: 4, cacheRead: 0.16, cacheWrite: 0 }],
+])
 
 function kimiTier(model: string): keyof typeof KIMI_TIERS {
   // kimi-k3 (incl. the kimi-k3[1m] 1M-context form) → flagship; the k2
@@ -842,8 +868,7 @@ function sub2apiPrice(model: string, atMs: number): TierPrice {
   // Sub2API v0.1.182 accepts Kimi Code's bare Composite aliases. They are
   // still K3-tier requests and must not fall through to the Claude default
   // price when the relay preserves the original model name for auditing.
-  if (isKimiK31Model(m)) return KIMI_TIERS[kimiTier(m)]
-  if (m.startsWith('kimi') || m.startsWith('moonshot') || m === 'k3' || m === 'k3-256k' || m === 'kimi-code/k3') return KIMI_TIERS.k3
+  if (m.startsWith('kimi') || m.startsWith('moonshot')) return KIMI_TIERS[kimiTier(m)]
   if (m.startsWith('minimax-') || isMiniMaxDedicatedTextModel(model)) return minimaxPrice(model)
   if (m.startsWith('grok') || m.startsWith('xai/grok')) return grokPrice(model)
   return CLAUDE_SONNET
@@ -886,7 +911,27 @@ interface SeedRow {
   price: TierPrice
 }
 
+// Resolve these cards before bidirectional substring matching, even on
+// installations that have not yet seeded the current version's prices.
+function dedicatedCard(provider: string, model: string): SeedRow | null {
+  const claude = CLAUDE_PRICE_PROVIDERS.has(provider) && canonicalClaude56(model)
+  if (claude) return { provider, model: claude, price: CLAUDE_56_PRICES.get(claude)! }
+  if (provider !== 'sub2api' && provider !== 'zhipu') return null
+  const segment = model.slice(model.lastIndexOf('/') + 1).trim().toLowerCase()
+  const glm = GLM_EXACT_PRICES.get(segment)
+  if (glm) return { provider, model: segment, price: glm }
+  if (provider === 'zhipu') return null
+  let id = canonicalKimiK31Model(segment) ?? segment
+  if (id === 'k3' || id === 'k3-256k' || id === 'kimi-k3[1m]') id = 'kimi-k3'
+  if (id === 'kimi-for-coding') id = 'kimi-k2.6'
+  if (id === 'kimi-for-coding-highspeed') id = 'kimi-k2.7-code-highspeed'
+  const price = SUB2API_KIMI_PRICES.get(id)
+  return price ? { provider, model: id, price } : null
+}
+
 const SEED_ROWS: SeedRow[] = [
+  ...[...CLAUDE_PRICE_PROVIDERS].flatMap(provider => Array.from(CLAUDE_56_PRICES, ([model, price]) => ({ provider, model, price }))),
+  ...['zhipu', 'sub2api'].flatMap(provider => Array.from(GLM_EXACT_PRICES, ([model, price]) => ({ provider, model, price }))),
   ...['gemini-3.1-flash-lite-image', 'gemini-3.1-flash-image-preview', 'gemini-3-pro-image-preview', 'gemini-nano-banana-3'].map(model => ({ provider: 'gemini', model, price: geminiImagePrice(model) })),
   ...GRSAI_MODELS.map(model => ({ provider: 'grsai', model, price: builtinPrice('grsai', model, Date.now())! })),
   // Claude — generic tiers + the legacy Opus 4.1 exception.
@@ -1062,6 +1107,7 @@ const SEED_ROWS: SeedRow[] = [
   // Exact row: the DB substring pass would otherwise bill it as kimi-k2.7-code.
   { provider: 'kimi', model: 'kimi-k2.7-code-highspeed', price: KIMI_TIERS.k2Highspeed },
   { provider: 'kimi', model: 'kimi-k2.6', price: KIMI_TIERS.k2 },
+  ...Array.from(SUB2API_KIMI_PRICES, ([model, price]) => ({ provider: 'sub2api', model, price })),
   // Grok (xAI) — exact rows for the discoverable models; grokPrice() covers
   // other grok-* variants via substring tiers.
   { provider: 'grok', model: 'grok-4.7', price: GROK_47 },
@@ -1292,6 +1338,10 @@ export async function loadPricing(): Promise<void> {
     }
     // Existing catalog rows store the flat rate. Only rows matching the
     // built-in card inherit its extended rate. Custom cards retain their flat rate.
+    const card = dedicatedCard(row.provider, row.model)
+    if (card?.price.cacheWrite1h !== undefined && sameTokenPrice(price, card.price)) {
+      price.cacheWrite1h = card.price.cacheWrite1h
+    }
     if (CLAUDE_PRICE_PROVIDERS.has(row.provider) && CLAUDE_FABLE_MYTHOS_52.test(row.model)
         && sameTokenPrice(price, CLAUDE_FABLE_52_PRICE)) {
       price.cacheWrite1h = CLAUDE_FABLE_52_PRICE.cacheWrite1h
@@ -1302,7 +1352,7 @@ export async function loadPricing(): Promise<void> {
         price.cacheWrite12h = catalog.cacheWrite12h
       }
     }
-    if (row.provider === 'kimi' || row.provider === 'sub2api') {
+    if (row.provider === 'kimi') {
       const catalog = KIMI_TIERS[kimiTier(row.model)]
       if (row.model === 'kimi-k3' && sameTokenPrice(price, { ...catalog, cacheWrite: 0 })) {
         price.cacheWrite = catalog.cacheWrite
@@ -1331,7 +1381,8 @@ export async function reloadPricing(): Promise<void> {
  */
 export async function initPricing(): Promise<void> {
   for (const row of SEED_ROWS) {
-    const matchModel = MINIMAX_CANONICAL_MODELS.has(row.model) || row.model === GPT63_ASTRA ? 'lower(model) = $3' : 'model = $3'
+    const matchModel = MINIMAX_CANONICAL_MODELS.has(row.model) || row.model === GPT63_ASTRA || dedicatedCard(row.provider, row.model)
+      ? 'lower(model) = $3' : 'model = $3'
     await pool.query(
       `INSERT INTO model_pricing
          (id, provider, model, input_price, output_price, cache_write_price, cache_read_price,
@@ -1402,11 +1453,12 @@ const FAST_LANE_MODEL = /^(?:mimo-v2[.-]6-pro-ultraspeed|glm-5[.-]3-flashx|kimi-
 export function resolvePrice(provider: string, model: string, atMs = Date.now()): TierPrice | null {
   const override = resolvePricingOverride(provider, model)
   if (override?.price) return { ...override.price }
-  if (!loaded) return builtinPrice(provider, model, atMs)
-
   // 1) exact match
-  const exact = priceCache.get(cacheKey(provider, model))
+  const exact = loaded && priceCache.get(cacheKey(provider, model))
   if (exact && !isManagedScheduledDefault(provider, model, exact)) return exact
+  const card = dedicatedCard(provider, model)
+  if (card) return priceCache.get(cacheKey(provider, card.model)) ?? card.price
+  if (!loaded) return builtinPrice(provider, model, atMs)
   // Supplier media variants have independent flat rates; sibling substring
   // matches must never turn a basic request into a VIP charge.
   if (provider === 'grsai') return builtinPrice(provider, model, atMs)
@@ -1417,7 +1469,7 @@ export function resolvePrice(provider: string, model: string, atMs = Date.now())
   // above remains an administrator override; only the fallback lookup is
   // short-circuited here.
   const normalizedModel = model.toLowerCase()
-  if ((provider === 'kimi' || provider === 'sub2api') && isKimiK31Model(normalizedModel)) {
+  if (provider === 'kimi' && isKimiK31Model(normalizedModel)) {
     const canonical = canonicalKimiK31Model(normalizedModel)!
     return (
       priceCache.get(cacheKey(provider, normalizedModel)) ??
@@ -1495,7 +1547,8 @@ export function resolvePrice(provider: string, model: string, atMs = Date.now())
     if (p !== provider) continue
     if ((provider === 'openai' || provider === 'sub2api') && dbModel === GPT63_ASTRA) continue
     if ((provider === 'zhipu' || provider === 'sub2api') && dbModel === 'glm-5.4') continue
-    if ((provider === 'kimi' || provider === 'sub2api') && isKimiK31Model(dbModel)) continue
+    if (CLAUDE_56_PRICES.has(dbModel) || GLM_EXACT_PRICES.has(dbModel) || (provider === 'sub2api' && SUB2API_KIMI_PRICES.has(dbModel))) continue
+    if (provider === 'kimi' && isKimiK31Model(dbModel)) continue
     if ((provider === 'minimax' || provider === 'sub2api') && (isMiniMaxImageModel(dbModel) || isMiniMaxDedicatedTextModel(dbModel))) continue
     if (CLAUDE_PRICE_PROVIDERS.has(provider) && CLAUDE_FABLE_MYTHOS_52.test(dbModel)) continue
     if (isManagedScheduledDefault(provider, dbModel, price)) continue
@@ -1560,7 +1613,8 @@ export function resolveUsagePrice(provider: string, model: string, usage: UsageD
   const bareGeminiModel = model.trim().replace(/^models\//i, '')
   const geminiPriority = (GEMINI_4_MODEL.test(bareGeminiModel) || NEON_MODEL.test(bareGeminiModel) || HYDROGEN_MODEL.test(bareGeminiModel) || HELIUM_MODEL.test(bareGeminiModel)) && ['gemini', 'antigravity', 'sub2api'].includes(provider)
   const priorityMultiplier = tier === 'priority' ? (geminiPriority ? 1.8 : minimaxM3 ? 1.5 : undefined) : undefined
-  const doublePrice = (gpt6 && (tier === 'fast' || tier === 'priority')) || (claude52 && tier === 'fast')
+  const opus56 = CLAUDE_PRICE_PROVIDERS.has(provider) && canonicalClaude56(model) === CLAUDE_OPUS_56
+  const doublePrice = (gpt6 && (tier === 'fast' || tier === 'priority')) || ((claude52 || opus56) && tier === 'fast')
   const gpt6Ultrafast6x =
     (provider === 'openai' || provider === 'sub2api') &&
     (/^gpt-6-astra(?:$|-)/i.test(model.trim()) || isGpt61SolModel(model))

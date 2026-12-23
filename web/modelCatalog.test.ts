@@ -76,6 +76,12 @@ describe('DeepSeek catalog pricing schedule', () => {
 })
 
 describe('current provider model catalog', () => {
+  it('lists Claude 5.6 and separates free GLM vision from FlashX', () => {
+    expect(model('claude-opus-5-6')).toMatchObject({ context: '1M', inputPrice: 4, outputPrice: 20, cacheReadPrice: 0.2 })
+    expect(model('claude-sonnet-5-6')).toMatchObject({ context: '1M', inputPrice: 2, outputPrice: 10, cacheReadPrice: 0.1 })
+    expect(model('glm-4.6v-flash')).toMatchObject({ inputPrice: 0, outputPrice: 0, cacheReadPrice: 0 })
+    expect(model('glm-4.6v-flashx')).toMatchObject({ inputPrice: 0.04, outputPrice: 0.4, cacheReadPrice: 0.004 })
+  })
   it('shows Haiku 5.5, Hydrogen, and scheduled Argon/Carbon pricing consistently with the backend', () => {
     expect(model('claude-haiku-5-5')).toMatchObject({ context: '1M', inputPrice: 0.1, outputPrice: 0.5, cacheReadPrice: 0.01 })
     expect(model('gemini-4-hydrogen')).toMatchObject({ context: '1M', inputPrice: 1.5, outputPrice: 7.5, cacheReadPrice: 0.075 })
@@ -93,7 +99,7 @@ describe('current provider model catalog', () => {
     expect(model('minimax-h3').provider).toBe('minimax')
     expect(MODEL_CATALOG.filter(model => model.provider === 'openai')).toHaveLength(20)
     expect(MODEL_CATALOG.filter(model => model.provider === 'minimax')).toHaveLength(10)
-    expect(MODEL_CATALOG).toHaveLength(86)
+    expect(MODEL_CATALOG).toHaveLength(95)
     const nativeImages = MODEL_CATALOG.filter(model => model.image && model.provider === 'openai' && !model.channel)
     expect(nativeImages.map(model => model.id)).toEqual(['gpt-image-2.6-flare', 'gpt-image-2.6-sunburst'])
     expect(nativeImages.every(model => model.imageRequestPrice == null && model.imageOutputPrice === 30 && model.imageCacheReadPrice === 2)).toBe(true)

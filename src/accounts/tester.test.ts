@@ -188,6 +188,38 @@ describe('testAccountConnectivity (OpenAI probe model)', () => {
     settings.getQuotaAutopausePercent.mockResolvedValue(100)
   })
 
+  it.each([
+    '', 'data: {}\n\n', 'data: [DONE]\n\n',
+    'data: {"type":"response.completed","response":{"output":[]}}',
+    'data: {"type":"response.output_text.delta","delta":"ok"}\n\n',
+    'data: {"type":"response.output_text.delta","delta":"ok"}\n\nevent: response.failed\ndata: {}',
+    'data: {"type":"response.completed","response":{"status":"incomplete","output_text":"partial"}}',
+    'data: {"type":"response.done","response":{"output_text":"  "}}',
+    'data: {"choices":[{"delta":{"role":"assistant"},"finish_reason":"stop"}]}\n\ndata: [DONE]',
+    '{"status":"failed","output_text":"ok"}', '{"error":{"message":"private"}}',
+  ])('never restores an account on an empty, failed or truncated probe %s', async transcript => {
+    upstream.fetchWithConnectTimeout.mockResolvedValueOnce(manifest([{ slug: 'gpt-6.2-sol' }]))
+      .mockResolvedValueOnce(new Response(transcript))
+    await expect(testAccountConnectivity('acct-oa')).rejects.toThrow('OpenAI 测试')
+    expect(scheduler.clearAccountCooldown).not.toHaveBeenCalled()
+    expect(scheduler.markAccountUsed).not.toHaveBeenCalled()
+    expect(manager.updateAccountQuota).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    'data: {"type":"response.output_text.delta","delta":"ok"}\r\n\r\nevent: response.completed\r\ndata: {}',
+    'data: {"type":"response.output_item.done","item":{"content":[{"type":"output_text","text":"ok"}]}}\n\ndata: {"type":"response.done"}',
+    'data: {"type":"response.output_text.done","text":"ok"}\n\ndata: {"type":"response.completed"}',
+    'data: {"type":"response.completed","response":{"output":[{"type":"message","content":[{"type":"output_text","text":"ok"}]}]}}',
+    'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]',
+    '{"status":"completed","output_text":"ok"}',
+    '{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}',
+  ])('accepts visible completed responses including terminal-only text %s', async transcript => {
+    upstream.fetchWithConnectTimeout.mockResolvedValueOnce(manifest([{ slug: 'gpt-6.2-sol' }]))
+      .mockResolvedValueOnce(new Response(transcript))
+    await expect(testAccountConnectivity('acct-oa')).resolves.toMatchObject({ success: true })
+  })
+
   it('probes the newest model the account catalog offers', async () => {
     upstream.fetchWithConnectTimeout
       .mockResolvedValueOnce(manifest([
@@ -197,7 +229,7 @@ describe('testAccountConnectivity (OpenAI probe model)', () => {
         { slug: 'gpt-6.2-sol' },
         { slug: 'gpt-5.4', visibility: 'hide' },
       ]))
-      .mockResolvedValueOnce(new Response('data: {}\n\n', { status: 200 }))
+      .mockResolvedValueOnce(new Response('data: {"type":"response.completed","response":{"status":"completed","output_text":"ok"}}\n\n'))
 
     const result = await testAccountConnectivity('acct-oa')
 
@@ -212,7 +244,7 @@ describe('testAccountConnectivity (OpenAI probe model)', () => {
   it('steps down to the newest model a plan without gpt-6.2-sol carries', async () => {
     upstream.fetchWithConnectTimeout
       .mockResolvedValueOnce(manifest([{ slug: 'gpt-6-luna' }, { slug: 'gpt-6-sol' }]))
-      .mockResolvedValueOnce(new Response('data: {}\n\n', { status: 200 }))
+      .mockResolvedValueOnce(new Response('data: {"type":"response.completed","response":{"status":"completed","output_text":"ok"}}\n\n'))
 
     await testAccountConnectivity('acct-oa')
 
@@ -222,7 +254,7 @@ describe('testAccountConnectivity (OpenAI probe model)', () => {
   it('falls back to the first catalog model when none of the preferred ones is offered', async () => {
     upstream.fetchWithConnectTimeout
       .mockResolvedValueOnce(manifest([{ slug: 'gpt-7-nova' }, { slug: 'gpt-7-mini' }]))
-      .mockResolvedValueOnce(new Response('data: {}\n\n', { status: 200 }))
+      .mockResolvedValueOnce(new Response('data: {"type":"response.completed","response":{"status":"completed","output_text":"ok"}}\n\n'))
 
     await testAccountConnectivity('acct-oa')
 
@@ -232,7 +264,7 @@ describe('testAccountConnectivity (OpenAI probe model)', () => {
   it('still probes with the default model when the catalog is unreadable', async () => {
     upstream.fetchWithConnectTimeout
       .mockResolvedValueOnce(new Response('busy', { status: 503 }))
-      .mockResolvedValueOnce(new Response('data: {}\n\n', { status: 200 }))
+      .mockResolvedValueOnce(new Response('data: {"type":"response.completed","response":{"status":"completed","output_text":"ok"}}\n\n'))
 
     const result = await testAccountConnectivity('acct-oa')
 

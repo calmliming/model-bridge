@@ -517,26 +517,40 @@ describe('Kimi Code pricing', () => {
     })
   })
 
-  it('prices Kimi Code K3 aliases as the Kimi K3 tier', () => {
-    for (const model of ['k3', 'k3-256k', 'kimi-code/k3']) {
-      expect(resolvePrice('sub2api', model)).toMatchObject({
-        input: 2.8,
-        output: 14
-      })
+  it('uses international rates only for Sub2API, including bare and qualified aliases', () => {
+    for (const model of ['k3', 'k3-256k', 'kimi-code/k3', 'kimi-k3', 'kimi-k3[1m]']) {
+      expect(resolvePrice('sub2api', model)).toMatchObject({ input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3, cacheWrite1h: 6 })
+      expect(resolvePrice('kimi', model)).toMatchObject({ input: 2.8, output: 14, cacheWrite: 2.8, cacheWrite1h: 5.6 })
     }
+    for (const model of ['k3.1-pro', 'kimi-code/k3.1-pro', 'kimi-k3.1-pro']) {
+      expect(resolvePrice('kimi', model)).toEqual(resolvePrice('kimi', 'kimi-k3.1-pro'))
+      expect(resolvePrice('kimi', model + '-highspeed')).toEqual(resolvePrice('kimi', 'kimi-k3.1-pro-highspeed'))
+      expect(resolvePrice('sub2api', model)).toMatchObject({ input: 2, output: 10, cacheWrite: 2, cacheWrite1h: 4 })
+      expect(resolvePrice('sub2api', model + '-highspeed')).toMatchObject({ input: 4, output: 20, cacheWrite: 4, cacheWrite1h: 8 })
+    }
+    expect(resolvePrice('sub2api', 'moonshot/kimi-k2.7-code')).toMatchObject({ input: 0.95, output: 4, cacheRead: 0.19 })
+    expect(resolvePrice('sub2api', 'kimi-k2.7-code-highspeed')).toMatchObject({ input: 1.9, output: 8, cacheRead: 0.38 })
+    expect(resolvePrice('sub2api', 'kimi-k2.6')).toMatchObject({ input: 0.95, output: 4, cacheRead: 0.16 })
   })
+})
 
-  it('prices bare and provider-qualified K3.1 Pro aliases at K3.1 Pro tiers on kimi and sub2api', () => {
-    const k31Pro = resolvePrice('kimi', 'kimi-k3.1-pro')
-    const k31High = resolvePrice('kimi', 'kimi-k3.1-pro-highspeed')
-    for (const provider of ['kimi', 'sub2api'] as const) {
-      for (const model of ['k3.1-pro', 'kimi-code/k3.1-pro']) {
-        expect(resolvePrice(provider, model)).toEqual(k31Pro)
-      }
-      for (const model of ['k3.1-pro-highspeed', 'kimi-code/k3.1-pro-highspeed']) {
-        expect(resolvePrice(provider, model)).toEqual(k31High)
-      }
+describe('Sub2API v0.2.32 price isolation', () => {
+  it.each(['claude', 'antigravity', 'sub2api'])('bills both cache TTLs and doubles only Opus Fast on %s', provider => {
+    const usage = { ...emptyUsage(), inputTokens: 600_000, outputTokens: 100_000, cacheReadTokens: 100_000,
+      cacheCreateTokens: 200_000, cacheCreate1hTokens: 100_000 }
+    for (const model of ['claude-opus-5-6', 'claude-opus-5.6-high', 'anthropic/claude-opus-5-6', 'global.anthropic.claude-opus-5-6']) {
+      expect(estimateCost(provider, model, usage)).toBe(5.72)
+      expect(estimateCost(provider, model, { ...usage, serviceTier: 'fast' })).toBe(11.44)
     }
+    expect(estimateCost(provider, 'claude-sonnet-5.6-low', { ...usage, serviceTier: 'fast' })).toBe(2.86)
+    expect(resolvePrice(provider, 'claude-opus-5')).toMatchObject({ input: 5, output: 25 })
+  })
+  it.each(['zhipu', 'sub2api'])('isolates GLM vision variants on %s', provider => {
+    expect(estimateCost(provider, 'glm-4.6v-flash', { ...emptyUsage(), inputTokens: 1000000, outputTokens: 1000 })).toBe(0)
+    expect(resolvePrice(provider, 'z-ai/glm-4.6v-flashx')).toMatchObject({ input: 0.04, output: 0.4, cacheRead: 0.004 })
+    expect(resolvePrice(provider, 'GLM-4.6V')).toMatchObject({ input: 0.3, output: 0.9, cacheRead: 0.05 })
+    expect(resolvePrice(provider, 'glm-4.5v')).toMatchObject({ input: 0.6, output: 1.8, cacheRead: 0.11 })
+    expect(resolvePrice(provider, 'glm-5.3-flashx-legal')).toEqual(resolvePrice(provider, 'glm-5.3-flashx'))
   })
 })
 

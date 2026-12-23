@@ -1,4 +1,5 @@
 import { anthropicContent } from '../toolMedia'
+import { CLAUDE_56, CLAUDE_OPUS_56, canonicalClaude56 } from './models'
 /**
  * OpenAI Chat Completions ⇄ Anthropic Messages semantic conversion.
  *
@@ -176,6 +177,14 @@ export function chatCompletionsToClaudeMessages(
     stream: body.stream === true,
   }
   if (systemParts.length) out.system = systemParts.join('\n\n')
+  if (typeof body.model === 'string' && CLAUDE_56.test(body.model)) {
+    const config = body.output_config && typeof body.output_config === 'object' && !Array.isArray(body.output_config)
+      ? body.output_config as Record<string, unknown> : {}
+    const effort = config.effort ?? (body.reasoning as { effort?: unknown })?.effort ?? body.reasoning_effort
+    if (effort != null || Object.keys(config).length) out.output_config = { ...config, effort }
+    if (body.speed === 'fast' && canonicalClaude56(body.model) === CLAUDE_OPUS_56) out.speed = 'fast'
+    if (body.tool_choice === 'none') out.tool_choice = { type: 'none' }
+  }
   const tools = convertTools(body.tools)
   if (tools) out.tools = tools
   const toolChoice = convertToolChoice(body.tool_choice)

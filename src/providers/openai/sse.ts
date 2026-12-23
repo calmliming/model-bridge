@@ -50,7 +50,9 @@ export function isResponsesTerminalBlock(block: string): boolean {
 }
 
 /** Buffer through the terminal event; some upstreams keep HTTP open indefinitely. */
-export async function readResponsesSse(response: Response): Promise<string> {
+export async function readResponsesSse(response: Response, options?: {
+  maxBytes: number; extraTerminal: (block: string) => boolean
+}): Promise<string> {
   if (!response.body) return ''
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
@@ -68,7 +70,7 @@ export async function readResponsesSse(response: Response): Promise<string> {
         break
       }
       bytes += value.byteLength
-      if (bytes > config.UPSTREAM_BUFFER_MAX_BYTES) throw new UpstreamResourceError('response_too_large', 'Buffered response is too large.')
+      if (bytes > Math.min(options?.maxBytes ?? Infinity, config.UPSTREAM_BUFFER_MAX_BYTES)) throw new UpstreamResourceError('response_too_large', 'Buffered response is too large.')
       const text = decoder.decode(value, { stream: true })
       if (jsonBody === undefined) {
         const first = text.trimStart()[0]
@@ -86,7 +88,7 @@ export async function readResponsesSse(response: Response): Promise<string> {
         const block = buffer.slice(0, sep)
         transcript += `${block}\n\n`
         buffer = buffer.slice(sep + 2)
-        if (isResponsesTerminalBlock(block)) {
+        if (isResponsesTerminalBlock(block) || options?.extraTerminal(block)) {
           terminal = true
           break
         }

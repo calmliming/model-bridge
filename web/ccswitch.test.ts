@@ -72,7 +72,7 @@ describe('CC Switch import links', () => {
     expect(ids(null, ['claude', 'openai'])).toEqual(['claude', 'codex'])
   })
 
-  it('defaults new sessions to Opus 5.5 and keeps Fable 5.2 selectable', () => {
+  it('defaults new sessions to Opus 5.6 and keeps Fable 5.2 selectable', () => {
     const target = CC_SWITCH_TARGETS.find((t) => t.id === 'claude')
     expect(target).toBeDefined()
 
@@ -81,11 +81,11 @@ describe('CC Switch import links', () => {
     expect(params.get('app')).toBe('claude')
     expect(params.get('endpoint')).toBe(`${baseOpts.origin}/api/claude`)
     expect(params.has('model')).toBe(false)
-    expect(params.get('opusModel')).toBe('claude-opus-5-5')
-    expect(params.get('sonnetModel')).toBe('claude-sonnet-5-5')
+    expect(params.get('opusModel')).toBe('claude-opus-5-6')
+    expect(params.get('sonnetModel')).toBe('claude-sonnet-5-6')
     expect(params.get('haikuModel')).toBe('claude-haiku-5-5')
     expect(JSON.parse(atob(params.get('config')!))).toEqual({ env: {
-      ANTHROPIC_DEFAULT_MODEL: 'claude-opus-5-5',
+      ANTHROPIC_DEFAULT_MODEL: 'claude-opus-5-6',
       ANTHROPIC_DEFAULT_FABLE_MODEL: 'claude-fable-5-2',
     } })
   })
@@ -94,7 +94,7 @@ describe('CC Switch import links', () => {
     const claude = paramsFromCcSwitchUrl(buildCcSwitchUrl(ccSwitchTarget('claude-sub2api')!, baseOpts))
     expect(claude.get('endpoint')).toBe(`${baseOpts.origin}/api/sub2api`)
     expect(JSON.parse(atob(claude.get('config')!))).toEqual({ env: {
-      ANTHROPIC_DEFAULT_MODEL: 'claude-opus-5-5',
+      ANTHROPIC_DEFAULT_MODEL: 'claude-opus-5-6',
     } })
     for (const id of ['gemini', 'gemini-sub2api']) {
       const target = ccSwitchTarget(id)!

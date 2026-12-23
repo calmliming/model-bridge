@@ -7,6 +7,7 @@ const LEGACY_ROLE_KEY = 'mb_role'
 const LAST_SESSION_ROLE_KEY = 'mb_last_session_role'
 
 export type SessionRole = 'admin' | 'user'
+export interface UserProfile { id: string; name: string; email: string; balance: number }
 
 const TOKEN_KEY: Record<SessionRole, string> = {
   admin: 'mb_admin_token',
@@ -70,6 +71,27 @@ export const useAuthStore = defineStore('auth', () => {
   const activeRole = ref<SessionRole>(initialRole())
   const token = ref<string | null>(localStorage.getItem(TOKEN_KEY[activeRole.value]))
   const username = ref<string | null>(localStorage.getItem(USERNAME_KEY[activeRole.value]))
+  const sessionVersion = ref(0)
+  const profile = ref<UserProfile | null>(null)
+  let requested = 0
+  let applied = 0
+
+  function resetProfile(): void {
+    sessionVersion.value++
+    profile.value = null
+  }
+
+  /** Wallet and header requests share one ordering, including across route changes. */
+  function beginProfileRead() {
+    const version = sessionVersion.value
+    const sequence = ++requested
+    return (user: UserProfile) => {
+      if (version !== sessionVersion.value || !isUser.value || sequence <= applied ||
+          (userId.value && userId.value !== user.id)) return
+      applied = sequence
+      profile.value = user
+    }
+  }
 
   const isAuthenticated = computed(() => !!token.value)
   const isAdmin = computed(() => activeRole.value === 'admin' && !!token.value)
@@ -81,8 +103,10 @@ export const useAuthStore = defineStore('auth', () => {
   })
 
   function activateRole(newRole: SessionRole): void {
+    const nextToken = localStorage.getItem(TOKEN_KEY[newRole])
+    if (newRole !== activeRole.value || nextToken !== token.value) resetProfile()
     activeRole.value = newRole
-    token.value = localStorage.getItem(TOKEN_KEY[newRole])
+    token.value = nextToken
     username.value = localStorage.getItem(USERNAME_KEY[newRole])
     if (token.value) localStorage.setItem(LAST_SESSION_ROLE_KEY, newRole)
   }
@@ -108,6 +132,7 @@ export const useAuthStore = defineStore('auth', () => {
       }
     }
     if (roleToClear !== activeRole.value) return
+    resetProfile()
     token.value = null
     username.value = null
   }
@@ -127,6 +152,9 @@ export const useAuthStore = defineStore('auth', () => {
 
   return {
     token,
+    sessionVersion,
+    profile,
+    beginProfileRead,
     username,
     role,
     userId,

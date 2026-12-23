@@ -43,11 +43,15 @@ import {
   redeemClaudeResetCredit,
 } from '../accounts/claudeResetCredits'
 import { getProvider, isSupportedProvider } from '../providers/registry'
+import { PROVIDER_IDS } from '../providers/types'
 import { OAuthConfigurationError } from '../providers/oauthErrors'
 import { requireAdmin } from '../middleware/adminAuth'
 import { normalizeModelMappings } from '../keys/modelMapping'
 import {
   getOpenAiSchedulingStrategy,
+  groupUnavailableSchema,
+  getGroupUnavailableResponses,
+  setGroupUnavailableResponses,
   getPanelRateLimitSettings,
   getQuotaAutopausePercent,
   isOnlinePaymentEnabled,
@@ -110,7 +114,7 @@ const loginSchema = z.object({
   turnstileToken: z.string().optional(),
 })
 
-const providerSchema = z.enum(['claude', 'openai', 'gemini', 'antigravity', 'deepseek', 'xiaomi', 'zhipu', 'qwen', 'kimi', 'minimax', 'grok', 'sub2api', 'grsai'])
+const providerSchema = z.enum(PROVIDER_IDS)
 
 function safeBaseUrl(value: string): boolean {
   try {
@@ -281,6 +285,7 @@ const updateSettingsSchema = z
     onlinePaymentsEnabled: z.boolean().optional(),
     quotaAutopausePercent: z.number().int().min(1).max(100).optional(),
     openaiSchedulingStrategy: z.enum(['weighted_lru', 'prefer_soonest_reset']).optional(),
+    groupUnavailableResponses: groupUnavailableSchema.optional(),
     panelAuthenticatedRateLimit: z.number().int().positive().max(100_000).optional(),
     panelPublicRateLimit: z.number().int().positive().max(100_000).optional(),
     panelWriteRateLimit: z.number().int().positive().max(100_000).optional(),
@@ -587,6 +592,7 @@ export function registerAdminRoutes(app: FastifyInstance): void {
       securityHeadersEnabled: config.SECURITY_HEADERS_ENABLED,
       quotaAutopausePercent: await getQuotaAutopausePercent(),
       openaiSchedulingStrategy: await getOpenAiSchedulingStrategy(),
+      groupUnavailableResponses: await getGroupUnavailableResponses(),
       panelAuthenticatedRateLimit: panelLimits.authenticated,
       panelPublicRateLimit: panelLimits.public,
       panelWriteRateLimit: panelLimits.write,
@@ -610,6 +616,9 @@ export function registerAdminRoutes(app: FastifyInstance): void {
     if (body.data.openaiSchedulingStrategy !== undefined) {
       await setOpenAiSchedulingStrategy(body.data.openaiSchedulingStrategy)
     }
+    if (body.data.groupUnavailableResponses !== undefined) {
+      await setGroupUnavailableResponses(body.data.groupUnavailableResponses)
+    }
     await setPanelRateLimitSettings({
       authenticated: body.data.panelAuthenticatedRateLimit,
       public: body.data.panelPublicRateLimit,
@@ -626,6 +635,7 @@ export function registerAdminRoutes(app: FastifyInstance): void {
       securityHeadersEnabled: config.SECURITY_HEADERS_ENABLED,
       quotaAutopausePercent: await getQuotaAutopausePercent(),
       openaiSchedulingStrategy: await getOpenAiSchedulingStrategy(),
+      groupUnavailableResponses: await getGroupUnavailableResponses(),
       panelAuthenticatedRateLimit: panelLimits.authenticated,
       panelPublicRateLimit: panelLimits.public,
       panelWriteRateLimit: panelLimits.write,

@@ -185,14 +185,19 @@ const balance = ref<number | null>(null)
 const consoleStatus = ref<'checking' | 'online' | 'offline'>('checking')
 
 async function loadBalance() {
+  const version = auth.sessionVersion
+  balance.value = null
+  consoleStatus.value = 'checking'
+  if (!auth.isAdmin) return
   try {
     const { data } = await api.get('/admin/me')
+    if (version !== auth.sessionVersion) return
     consoleStatus.value = 'online'
     if (typeof data.balance === 'number') {
       balance.value = data.balance
     }
   } catch {
-    consoleStatus.value = 'offline'
+    if (version === auth.sessionVersion) consoleStatus.value = 'offline'
   }
 }
 
@@ -214,10 +219,10 @@ function onGlobalKeydown(event: KeyboardEvent) {
 }
 
 onMounted(() => {
-  void loadBalance()
   document.addEventListener('keydown', onGlobalKeydown)
 })
 
+watch(() => auth.sessionVersion, loadBalance, { immediate: true })
 watch(() => route.fullPath, closeOverlays)
 
 onBeforeUnmount(() => {

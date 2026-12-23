@@ -7,19 +7,13 @@ import LazyEChart from '../components/LazyEChart.vue'
 import { useBreakpoint } from '../composables/useBreakpoint'
 import { useMessage } from '../composables/useMessage'
 import { api, errMsg } from '../api/client'
+import { useAuthStore } from '../stores/auth'
 import { formatTime, formatUsd } from '../utils'
 import BrandLogo from '../components/BrandLogo.vue'
 import SubscriptionPlanCard from '../components/SubscriptionPlanCard.vue'
 import RechargeAmountPicker from '../components/RechargeAmountPicker.vue'
 import SubscriptionUsageMeters from '../components/SubscriptionUsageMeters.vue'
 import { formatSubscriptionUsage, isWaffoCheckoutUrl, type BillingPlan, type SubscriptionUsageWindow } from '../billing'
-
-interface UserMe {
-  id: string
-  email: string
-  name: string
-  balance: number
-}
 
 interface WalletTransaction {
   id: string
@@ -134,7 +128,9 @@ const paymentQrDataUrl = ref('')
 const paymentQrLoading = ref(false)
 const paymentQrError = ref('')
 const queryingPayment = ref(false)
-const user = ref<UserMe | null>(null)
+const auth = useAuthStore()
+const user = computed(() => auth.profile)
+let loadId = 0
 const transactions = ref<WalletTransaction[]>([])
 const usageLogs = ref<UsageLog[]>([])
 const paymentOrders = ref<PaymentOrder[]>([])
@@ -333,17 +329,19 @@ const providerLabels: Record<string, string> = {
   wechat: '微信支付',
 }
 
-async function loadUsage() {
+async function loadUsage(id: number) {
   try {
     const params: Record<string, unknown> = { pageSize: 8 }
     const usageRes = await api.get('/users/usage', { params })
-    usageLogs.value = usageRes.data.logs
+    if (id === loadId) usageLogs.value = usageRes.data.logs
   } catch (e) {
     message.error(errMsg(e))
   }
 }
 
 async function load() {
+  const id = ++loadId
+  const apply = auth.beginProfileRead()
   loading.value = true
   try {
     const [walletRes, ordersRes, providersRes, subsRes, summaryRes] = await Promise.all([
@@ -353,7 +351,8 @@ async function load() {
       api.get('/users/subscriptions'),
       api.get('/users/usage/summary'),
     ])
-    user.value = walletRes.data.user
+    if (id !== loadId) return
+    apply(walletRes.data.user)
     transactions.value = walletRes.data.transactions
     paymentOrders.value = ordersRes.data.orders
     if (currentPaymentOrder.value) {
@@ -374,11 +373,11 @@ async function load() {
     if (availableProviders.value.length > 0) {
       selectedProvider.value = availableProviders.value[0]!
     }
-    await loadUsage()
+    await loadUsage(id)
   } catch (e) {
-    message.error(errMsg(e))
+    if (id === loadId) message.error(errMsg(e))
   } finally {
-    loading.value = false
+    if (id === loadId) loading.value = false
   }
 }
 
@@ -582,6 +581,7 @@ onMounted(() => {
   usageRefreshTimer = setInterval(() => { if (document.visibilityState === 'visible') void refreshSubscriptionUsage(true) }, 60_000)
 })
 onUnmounted(() => {
+  loadId++
   window.removeEventListener('focus', refreshSubscriptionOnFocus)
   clearInterval(usageRefreshTimer)
 })

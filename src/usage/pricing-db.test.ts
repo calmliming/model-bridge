@@ -24,6 +24,9 @@ describe('one-time seed corrections', () => {
     // New discoverable models get exact rows at their own list price.
     const seeded = (model: string) => calls.find(([sql, values]) => sql.includes('INSERT INTO model_pricing') && values?.[2] === model)?.[1]
     expect(seeded('claude-fable-5-2')?.slice(3, 7)).toEqual([8, 40, 10, 0.2])
+    expect(seeded('claude-opus-5-6')?.slice(3, 7)).toEqual([4, 20, 5, 0.2])
+    expect(seeded('claude-sonnet-5-6')?.slice(3, 7)).toEqual([2, 10, 2.5, 0.1])
+    expect(seeded('glm-4.6v-flash')?.slice(3, 7)).toEqual([0, 0, 0, 0])
     expect(seeded('mimo-v2.5')).toBeUndefined()
     expect(seeded('mimo-v2.5-pro')).toBeUndefined()
     expect(seeded('mimo-v2.6-pro-ultraspeed')?.slice(3, 7)).toEqual([4.35, 8.7, 0, 0.036])
@@ -64,6 +67,28 @@ function priceRow(model: string, input: number, output: number, cacheRead: numbe
 }
 
 describe('scheduled database price overrides', () => {
+  it('isolates new cards from stale family rows, preserves exact overrides and restores matching cache TTLs', async () => {
+    mocks.query.mockResolvedValue({ rows: [
+      priceRow('claude-opus-5', 9, 33, 1, 'claude'),
+      priceRow('claude-sonnet-5-6', 7, 27, 2, 'claude'),
+      priceRow('glm', 1, 2, 0.5, 'sub2api'),
+      priceRow('glm-4.6v-flashx', 0.5, 1, 0, 'sub2api'),
+      priceRow('kimi-k2.7-code', 1, 5, 0.1, 'sub2api'),
+      { ...priceRow('kimi-k3', 3, 15, 0.3, 'sub2api'), cache_write_price: 3 },
+      { ...priceRow('claude-opus-5-6', 4, 20, 0.2, 'antigravity'), cache_write_price: 5 },
+    ] })
+    await loadPricing()
+    expect(resolvePrice('claude', 'claude-opus-5.6')).toMatchObject({ input: 4, cacheWrite1h: 8 })
+    expect(resolvePrice('claude', 'claude-opus-5')).toMatchObject({ input: 9 })
+    expect(resolvePrice('claude', 'claude-sonnet-5.6-low')).toMatchObject({ input: 7 })
+    expect(resolvePrice('claude', 'claude-sonnet-5')).toMatchObject({ input: 2 })
+    expect(resolvePrice('antigravity', 'claude-opus-5-6-high')).toMatchObject({ input: 4, cacheWrite1h: 8 })
+    expect(resolvePrice('sub2api', 'glm-4.6v-flash')).toMatchObject({ input: 0, output: 0 })
+    expect(resolvePrice('sub2api', 'glm-4.6v-flashx')).toMatchObject({ input: 0.5 })
+    expect(resolvePrice('sub2api', 'kimi-k2.7-code')).toMatchObject({ input: 1 })
+    expect(resolvePrice('sub2api', 'kimi-k2.7-code-highspeed')).toMatchObject({ input: 1.9 })
+    expect(resolvePrice('sub2api', 'k3')).toMatchObject({ input: 3, cacheWrite1h: 6 })
+  })
   it.each(['openai', 'sub2api'])('respects GPT-6.3 Astra snapshot and custom rates before broader rows on %s', async provider => {
     const broad = priceRow('gpt', 1.25, 10, 0.125, provider)
     const model = 'gpt-6.3-astra'

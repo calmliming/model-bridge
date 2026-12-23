@@ -58,6 +58,41 @@ const quota = (patch = {}) => ({ base_resp: { status_code: 0 }, model_remains: [
 ] })
 
 describe('MiniMax quota and usage', () => {
+  it.each(['https://api.minimax.cn/v1', 'https://API.MINIMAX.CN:443/anthropic/'])('reads used percentages from the mainland M Plan endpoint for %s', async base => {
+    const fetch = vi.fn(async () => Response.json({ model_remains: [{ model_name: 'general',
+      current_interval_status: 1, current_interval_used_percent: '12.5%', end_time: now + 1000,
+      current_weekly_status: 1, current_weekly_used_percent: '67%', weekly_end_time: now + 2000 }] }))
+    vi.stubGlobal('fetch', fetch)
+    const result = await fetchMiniMaxQuota('key', base)
+    expect(fetch).toHaveBeenCalledWith('https://api.minimax.cn/backend/account/token_plan/remains_percent',
+      expect.objectContaining({ headers: expect.objectContaining({ authorization: 'Bearer key' }) }))
+    expect(result.windows).toMatchObject([
+      { usedPercent: 12.5, resetAt: now + 1000, exceeded: false },
+      { usedPercent: 67, resetAt: now + 2000, exceeded: false },
+    ])
+  })
+
+  it('omits unlimited windows, treats exhausted as 100%, and rejects corrupt usage', () => {
+    const result = parseMiniMaxQuota(quota({ current_interval_status: 3, current_weekly_status: 2, current_weekly_used_percent: '12%' }))
+    expect(result.windows).toMatchObject([{ key: 'weekly', usedPercent: 100, exceeded: true }])
+    for (const used of ['100.1%', '-3%', '67%%', '', 'bad']) {
+      expect(() => parseMiniMaxQuota(quota({ current_interval_used_percent: used, current_weekly_status: 3 }))).toThrow('有效额度')
+    }
+  })
+
+  it('preserves remote images on native Responses and Anthropic requests without fetching them', async () => {
+    const fetch = vi.fn(async () => Response.json({}))
+    vi.stubGlobal('fetch', fetch)
+    const url = 'https://example.org/diagram.png'
+    const input = [{ role: 'user', content: [{ type: 'input_image', image_url: url }] }]
+    const messages = [{ role: 'user', content: [{ type: 'image', source: { type: 'url', url } }] }]
+    await relayMiniMax('key', { model: 'MiniMax-M4', input }, 'responses')
+    await relayMiniMax('key', { model: 'MiniMax-M4', messages }, 'messages')
+    expect(fetch).toHaveBeenCalledTimes(2)
+    const calls = fetch.mock.calls as unknown as [string, RequestInit][]
+    expect(JSON.parse(String(calls[0]![1].body)).input).toEqual(input)
+    expect(JSON.parse(String(calls[1]![1].body)).messages).toEqual(messages)
+  })
   it('keeps reported Messages tier and disjoint Anthropic cache usage', () => {
     const parser = createMessagesStreamParser()
     parser.feed({ type: 'message_start', message: { service_tier: 'priority', usage: { input_tokens: 10, cache_read_input_tokens: 20 } } })

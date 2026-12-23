@@ -1,17 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { api } from '../api/client'
 import { useCollapsibleSidebar } from '../composables/useCollapsibleSidebar'
-import { useAuthStore } from '../stores/auth'
+import { useAuthStore, type UserProfile } from '../stores/auth'
 import BrandLogo from '../components/BrandLogo.vue'
 import { formatUsd } from '../utils'
-
-interface HeaderUser {
-  email: string
-  name: string
-  balance: number
-}
 
 const route = useRoute()
 const router = useRouter()
@@ -95,9 +89,8 @@ const subtitleMap: Record<string, string> = {
 const activeKey = computed(() => route.name as string)
 const pageTitle = computed(() => titleMap[activeKey.value] ?? '用户中心')
 const pageSubtitle = computed(() => subtitleMap[activeKey.value] ?? '管理您的 Model Bridge 账户。')
-const headerUser = ref<HeaderUser | null>(null)
-const displayName = computed(() => headerUser.value?.name || auth.username || 'User')
-const balance = computed(() => headerUser.value?.balance ?? null)
+const displayName = computed(() => auth.profile?.name || auth.username || 'User')
+const balance = computed(() => auth.profile?.balance ?? null)
 const avatarInitials = computed(() => {
   const value = displayName.value.trim()
   return (value.slice(0, 2) || 'US').toUpperCase()
@@ -113,15 +106,16 @@ watch(() => route.fullPath, () => {
   profileOpen.value = false
   notificationsOpen.value = false
   languageOpen.value = false
-  void loadHeaderUser()
 })
 
-onMounted(loadHeaderUser)
+watch([() => route.fullPath, () => auth.sessionVersion], loadHeaderUser, { immediate: true })
 
 async function loadHeaderUser() {
+  if (!auth.isUser) return
+  const apply = auth.beginProfileRead()
   try {
-    const { data } = await api.get<{ user: HeaderUser }>('/users/me')
-    headerUser.value = data.user
+    const { data } = await api.get<{ user: UserProfile }>('/users/me')
+    apply(data.user)
   } catch {
     // The shared API interceptor handles expired sessions.
   }
@@ -369,7 +363,7 @@ function logout() {
         </div>
       </header>
       <main class="flex-1 min-w-0 p-4 overflow-y-auto sm:p-6 lg:p-7">
-        <router-view />
+        <router-view :key="auth.sessionVersion" />
       </main>
     </div>
   </div>

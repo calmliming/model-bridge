@@ -29,8 +29,8 @@ export const KIMI_CC_SWITCH_MODEL = 'kimi-k3.1-pro'
 const GEMINI_CC_SWITCH_MODEL = 'gemini-3.8-flash'
 const CLAUDE_FABLE_MODEL = 'claude-fable-5-2'
 const CLAUDE_MODEL_SLOTS = {
-  opusModel: 'claude-opus-5-5',
-  sonnetModel: 'claude-sonnet-5-5',
+  opusModel: 'claude-opus-5-6',
+  sonnetModel: 'claude-sonnet-5-6',
   haikuModel: 'claude-haiku-5-5',
 }
 

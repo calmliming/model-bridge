@@ -43,6 +43,18 @@ async function withApp(run: (app: ReturnType<typeof Fastify>, headers: { authori
 }
 
 describe('admin online payment settings', () => {
+  it('validates, persists and clears platform-specific empty-group errors', () => withApp(async (app, headers) => {
+    const save = (groupUnavailableResponses: unknown) => app.inject({
+      method: 'PATCH', url: '/api/admin/settings', headers, payload: { groupUnavailableResponses },
+    })
+    const openai = { status: 429, message: '分组当前繁忙，请稍后重试' }
+    expect((await save({ openai })).json().groupUnavailableResponses).toEqual({ openai })
+    for (const bad of [{ unknown: openai }, { openai: { ...openai, status: 200 } }, { openai: { ...openai, message: ' ' } }]) {
+      expect((await save(bad)).statusCode).toBe(400)
+    }
+    expect((await app.inject({ method: 'GET', url: '/api/admin/settings', headers })).json().groupUnavailableResponses).toEqual({ openai })
+    expect((await save({})).json().groupUnavailableResponses).toEqual({})
+  }))
   it('preserves existing payment availability when the setting has not been stored', () => withApp(async (app, headers) => {
     const response = await app.inject({ method: 'GET', url: '/api/admin/settings', headers })
     expect(response.statusCode).toBe(200)

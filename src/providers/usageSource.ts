@@ -60,14 +60,22 @@ export function jsonUsageSource(body: unknown): UsageSource {
   return tracker.source()
 }
 
-export function bufferedUsageSource(text: string, sse: boolean): UsageSource {
+export function bufferedUsageSource(text: string, sse: boolean, observe?: (event: unknown) => void): UsageSource {
   if (!sse) {
-    try { return jsonUsageSource(JSON.parse(text)) } catch { return 'missing' }
+    try {
+      const body: unknown = JSON.parse(text)
+      observe?.(body)
+      return jsonUsageSource(body)
+    } catch { return 'missing' }
   }
   const tracker = createUsageSourceTracker()
   for (const block of text.replace(/\r\n/g, '\n').split('\n\n')) {
     const data = block.split('\n').filter(l => l.startsWith('data:')).map(l => l.slice(5).trimStart()).join('\n')
-    try { tracker.feed(JSON.parse(data)) } catch { /* [DONE] or malformed frame */ }
+    try {
+      const event: unknown = JSON.parse(data)
+      observe?.(event)
+      tracker.feed(event)
+    } catch { /* [DONE] or malformed frame */ }
   }
   return tracker.source()
 }

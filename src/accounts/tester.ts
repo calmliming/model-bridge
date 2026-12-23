@@ -44,6 +44,8 @@ import {
 import { CODEX_CLIENT_VERSION, CODEX_ORIGINATOR, CODEX_USER_AGENT } from '../providers/openai/constants'
 import { fetchCodexManifest } from '../providers/openai/codexCatalog'
 import { openAIAccountIdFromMetadata } from '../providers/openai/quota'
+import { parseResponsesSseEvents } from '../providers/openai/chat'
+import { readResponsesSse } from '../providers/openai/sse'
 import { parseModelCatalog } from '../providers/modelCatalog'
 import { GROK_MODELS_URL, GROK_USER_AGENT } from '../providers/grok/constants'
 import { fetchWithConnectTimeout } from '../http/upstream'
@@ -143,25 +145,62 @@ async function assertOk(response: Response): Promise<void> {
   throw new Error(`上游返回 ${response.status} ${response.statusText}${suffix}`)
 }
 
-async function drainBody(response: Response): Promise<void> {
-  if (!response.body) return
+const visibleText = (value: unknown) => typeof value === 'string' && value.trim().length > 0
 
-  let timeout: ReturnType<typeof setTimeout> | null = null
-  try {
-    await Promise.race([
-      response.text(),
-      new Promise<never>((_, reject) => {
-        timeout = setTimeout(() => reject(new Error(`上游响应超时（${TEST_TIMEOUT_MS / 1000}s）`)), TEST_TIMEOUT_MS)
-      }),
-    ])
-  } finally {
-    if (timeout) clearTimeout(timeout)
-    try {
-      await response.body?.cancel()
-    } catch {
-      // The body may already be fully consumed.
+function hasTextContent(content: unknown): boolean {
+  return visibleText(content) || (Array.isArray(content) && content.some(raw => {
+    const part = object(raw)
+    return (part?.type === 'output_text' || part?.type === 'text') && visibleText(part.text)
+  }))
+}
+
+/** A successful text probe must actually answer and finish. Never expose probe output in admin errors. */
+async function assertOpenAIProbe(response: Response): Promise<void> {
+  const transcript = (await readResponsesSse(response, {
+    maxBytes: 1024 * 1024,
+    extraTerminal: block => /^data:\s*\[DONE\]\s*$/m.test(block) ||
+      parseResponsesSseEvents(block).some(raw => ['response.done', 'response.cancelled'].includes(String(object(raw)?.type))),
+  })).trim()
+  const json = transcript.startsWith('{')
+  let events: unknown[]
+  try { events = json ? [JSON.parse(transcript)] : parseResponsesSseEvents(transcript, true) }
+  catch { throw new Error('OpenAI 测试返回格式无效') }
+  let visible = false
+  let finished = false
+  for (const raw of events) {
+    const event = object(raw)
+    if (!event) throw new Error('OpenAI 测试返回格式无效')
+    const result = object(event.response) ?? event
+    const type = event.type
+    const terminal = type === 'response.completed' || type === 'response.done'
+    if (event.error || result.error || type === 'error' || type === 'response.failed' ||
+        type === 'response.incomplete' || type === 'response.cancelled' ||
+        ['incomplete', 'failed', 'cancelled', 'canceled'].includes(String(result.status)) ||
+        ((terminal || json) && result.status != null && result.status !== 'completed')) {
+      throw new Error('OpenAI 测试响应异常结束')
+    }
+    if (type === 'response.output_text.delta') visible ||= visibleText(event.delta)
+    if (type === 'response.output_text.done') visible ||= visibleText(event.text)
+    if (type === 'response.content_part.done') visible ||= hasTextContent([event.part])
+    if (type === 'response.output_item.done') visible ||= hasTextContent(object(event.item)?.content)
+    if (terminal || (json && !Array.isArray(result.choices))) {
+      visible ||= visibleText(result.output_text) || (Array.isArray(result.output) &&
+        result.output.some(item => hasTextContent(object(item)?.content)))
+      finished = true
+    }
+    if (Array.isArray(event.choices)) {
+      for (const rawChoice of event.choices) {
+        const choice = object(rawChoice)
+        visible ||= hasTextContent(object(choice?.delta ?? choice?.message)?.content)
+        if (choice?.finish_reason != null) {
+          if (choice.finish_reason !== 'stop') throw new Error('OpenAI 测试响应异常结束')
+          finished = true
+        }
+      }
     }
   }
+  if (!visible) throw new Error('OpenAI 测试未返回有效文本')
+  if (!finished) throw new Error('OpenAI 测试响应中途断开')
 }
 
 async function testClaude(accessToken: string): Promise<ProviderTestOutcome> {
@@ -204,6 +243,7 @@ async function testOpenAI(account: AccountRow, accessToken: string): Promise<Pro
   const model = await pickOpenAIProbeModel(account, accessToken)
   const response = await fetchWithTimeout(CODEX_RESPONSES_URL, {
     method: 'POST',
+    signal: AbortSignal.timeout(TEST_TIMEOUT_MS),
     headers: {
       authorization: `Bearer ${accessToken}`,
       'content-type': 'application/json',
@@ -227,7 +267,7 @@ async function testOpenAI(account: AccountRow, accessToken: string): Promise<Pro
     }),
   })
   if (!response.ok) await assertOk(response)
-  await drainBody(response)
+  await assertOpenAIProbe(response)
   return {
     message: `OpenAI / Codex Responses 端点可访问（探测模型 ${model}）`,
     quota: extractAccountQuota('openai', response.headers),

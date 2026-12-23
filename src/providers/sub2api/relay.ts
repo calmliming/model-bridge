@@ -2,6 +2,8 @@ import { fetchWithConnectTimeout } from '../../http/upstream'
 import type { IncomingHttpHeaders } from 'node:http'
 import { withoutRelayReasoningItems } from '../chatResponsesStream'
 import { claudeProtocolHeaders } from '../claude/headers'
+import { normalizeClaude56Controls } from '../claude/relay'
+import { removePlaceholderTools } from '../openai/responseFields'
 
 const DEFAULT_ANTHROPIC_VERSION = '2023-06-01'
 // Sub2API is a relay-to-relay gateway that may route requests through its own
@@ -105,7 +107,7 @@ export function relaySub2ApiMessages(
       ...claudeProtocolHeaders(clientHeaders),
       ...claudeCodeIdentityHeaders(clientHeaders),
     },
-    body: JSON.stringify(body),
+    body: JSON.stringify(normalizeClaude56Controls(body)),
   }, SUB2API_TIMEOUT_MS)
 }
 
@@ -144,6 +146,7 @@ export function relaySub2ApiResponses(
   if (unsupported) return Promise.resolve(unsupported)
   const upstreamBody = { ...body, stream: true,
     ...(body.input !== undefined ? { input: withoutRelayReasoningItems(body.input) } : {}) }
+  removePlaceholderTools(upstreamBody)
   return fetchWithConnectTimeout(endpoint(baseUrl, '/v1/responses'), {
     method: 'POST',
     headers: jsonHeaders(apiKey, 'text/event-stream'),

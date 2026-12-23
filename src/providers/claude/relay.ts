@@ -3,7 +3,8 @@ import { fetchWithConnectTimeout } from '../../http/upstream'
 import { config } from '../../config'
 import type { IncomingHttpHeaders } from 'node:http'
 import { claudeProtocolHeaders } from './headers'
-import { CLAUDE_FABLE_MYTHOS_52 } from './models'
+import { CLAUDE_56, CLAUDE_56_EFFORTS, CLAUDE_FABLE_MYTHOS_52 } from './models'
+import { ProviderRequestError } from '../requestError'
 
 const ANTHROPIC_MESSAGES_URL = 'https://api.anthropic.com/v1/messages'
 
@@ -181,6 +182,7 @@ interface ClaudeCompatRule {
 // https://platform.claude.com/docs/en/models/sonnet-5-5/migration-guide
 const SONNET_55_PATTERN = /^claude-sonnet-5[-.]5(?:$|-)/i
 const CLAUDE_COMPAT_RULES: Array<[RegExp, ClaudeCompatRule]> = [
+  [CLAUDE_56, { stripSampling: true, dropEnabledThinking: true, preserveHistory: true }],
   [CLAUDE_FABLE_MYTHOS_52, { stripSampling: true, dropEnabledThinking: true, preserveHistory: true }],
   [/^claude-(?:fable|mythos)-5-1(?:$|-)/i, { stripSampling: true, dropEnabledThinking: false }],
   [SONNET_55_PATTERN, { stripSampling: true, disabledThinking: 'between_tools', dropEnabledThinking: true }],
@@ -203,7 +205,7 @@ const FINE_GRAINED_TOOL_STREAMING_BETA = 'fine-grained-tool-streaming-2025-05-14
  * stable computer/browser toolsets; per-tool eager_input_streaming replaces it.
  */
 function withoutConflictingToolsetBeta(beta: string, body: Record<string, unknown>): string {
-  if (typeof body.model !== 'string' || !/^claude-(?:sonnet|haiku)-5[-.]5(?:$|-)/i.test(body.model.trim())) return beta
+  if (typeof body.model !== 'string' || !(CLAUDE_56.test(body.model.trim()) || /^claude-(?:sonnet|haiku)-5[-.]5(?:$|-)/i.test(body.model.trim()))) return beta
   const usesToolset = Array.isArray(body.tools) && body.tools.some(tool =>
     !!tool && typeof tool === 'object' && SONNET_55_TOOLSETS.has(String((tool as Record<string, unknown>).type)))
   if (!usesToolset) return beta
@@ -253,6 +255,24 @@ function normalizeClaudeModelCompatibility(body: Record<string, unknown>, rule: 
   if (!rule) return body
   const out: Record<string, unknown> = { ...body }
 
+  if (typeof body.model === 'string' && CLAUDE_56.test(body.model.trim())) {
+    out.model = body.model.trim().replace(/-5\.6(?=$|[-:])/, '-5-6')
+    const config = body.output_config as Record<string, unknown> | undefined
+    const effort = config?.effort
+    if (effort != null && (typeof effort !== 'string' || !CLAUDE_56_EFFORTS.includes(effort))) {
+      throw new ProviderRequestError('unsupported_reasoning_effort', 'Claude 5.6 supports low, medium, high, xhigh or max effort.')
+    }
+    if (config && effort === null) {
+      const { effort: _, ...rest } = config
+      out.output_config = rest
+    }
+    const adaptive = body.thinking as Record<string, unknown> | undefined
+    if (adaptive?.type === 'adaptive' && 'budget_tokens' in adaptive) {
+      const { budget_tokens: _, ...rest } = adaptive
+      out.thinking = rest
+    }
+  }
+
   // These models default to adaptive thinking. A legacy disabled/manual-budget
   // setting is mapped to the closest accepted mode instead of failing.
   const thinking = body.thinking
@@ -283,7 +303,7 @@ function normalizeClaudeModelCompatibility(body: Record<string, unknown>, rule: 
       ? { disable_parallel_tool_use: row.disable_parallel_tool_use }
       : {}),
   }
-  // On 5.2, a per-turn tool choice must not rewrite the signed history or
+  // A per-turn tool choice must not rewrite the signed history or
   // change tool schemas, which can invalidate preserved thinking blocks.
   if (rule.preserveHistory) return out
   const forcedName = row.type === 'tool' && typeof row.name === 'string' ? row.name : undefined
@@ -293,6 +313,12 @@ function normalizeClaudeModelCompatibility(body: Record<string, unknown>, rule: 
   out.tools = withStrictClientTools(body.tools, forcedName)
   out.messages = appendForcedToolInstruction(body.messages, instruction)
   return out
+}
+
+/** Apply only model controls on relay paths that already manage their own system prompt. */
+export function normalizeClaude56Controls(body: Record<string, unknown>): Record<string, unknown> {
+  if (typeof body.model !== 'string' || !CLAUDE_56.test(body.model.trim())) return body
+  return normalizeClaudeModelCompatibility(body, claudeCompatRule(body.model))
 }
 
 function hasIdentityPrefix(text: unknown): boolean {
@@ -498,7 +524,7 @@ export function relayClaudeMessages(
   const passthrough = clientUserAgent?.startsWith('claude-cli/') ||
     Object.hasOwn(body, 'safeguards') ||
     (Array.isArray(body.system) && isBillingHeaderBlock(body.system[0]))
-  const payload = passthrough ? sanitizePassthroughThirdPartyBilling(body) : normalizeClaudeMessagesBody(body)
+  const payload = passthrough ? normalizeClaude56Controls(sanitizePassthroughThirdPartyBilling(body)) : normalizeClaudeMessagesBody(body)
   const protocolHeaders = claudeProtocolHeaders(clientHeaders)
   const clientBeta = protocolHeaders['anthropic-beta']
   // Keep every client capability, including future flags. OAuth still needs

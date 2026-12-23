@@ -4,6 +4,38 @@ function row(value: unknown): Row | null {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Row : null
 }
 
+/** Only top-level placeholders. Legacy tools can omit type and future types must survive. */
+export function removePlaceholderTools(body: Row): void {
+  if (!Array.isArray(body.tools)) return
+  const tools = body.tools.filter(tool => {
+    if (tool == null) return false
+    const declaration = row(tool)
+    if (!declaration || !Object.hasOwn(declaration, 'type')) return true
+    const type = declaration.type
+    return type != null && !(typeof type === 'string' && /^(?:none|null)?$/i.test(type.trim()))
+  })
+  if (tools.length === body.tools.length) return
+  if (tools.length) body.tools = tools
+  else {
+    delete body.tools
+    delete body.parallel_tool_calls
+  }
+}
+
+/** A retry is safe only after explicit rejection of this top-level option. */
+export function rejectedMaxToolCalls(text: string): boolean {
+  let payload: Row | null
+  try { payload = row(JSON.parse(text)) } catch { return false }
+  const error = row(payload?.error) ?? payload
+  if (!error) return false
+  const code = error.code ?? error.type
+  const parameterError = code === 'unsupported_parameter' || code === 'unknown_parameter'
+  if (error.param != null && error.param !== 'max_tool_calls') return false
+  if (parameterError && error.param === 'max_tool_calls') return true
+  return (parameterError || code == null || code === 'invalid_request_error') &&
+    typeof error.message === 'string' && /^(?:unsupported|unknown|unrecognized)(?: request)? parameter\s*:?\s*['"\x60]?max_tool_calls['"\x60]?(?:[.!]|\s|$)/i.test(error.message.trim())
+}
+
 const responseFrameName = /^event:[ \t]*(error|response\.[\w.]+)[ \t]*\r?$/m
 
 /** Responses upstreams sometimes put the event type only in the SSE event line. */

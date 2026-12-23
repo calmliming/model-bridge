@@ -1,6 +1,17 @@
 import { fetchWithConnectTimeout } from '../../http/upstream'
 import { assertSafeUpstreamUrl } from '../../http/urlGuard'
 
+const OFFICIAL_HOSTS = new Set(['api.minimaxi.com', 'api.minimax.cn', 'api.minimax.io', 'api-us.minimax.io'])
+
+export function isOfficialMiniMax(baseUrl?: string | null): boolean {
+  try {
+    const url = new URL(minimaxBaseUrl(baseUrl))
+    return url.protocol === 'https:' && !url.port && !url.username && !url.password && OFFICIAL_HOSTS.has(url.hostname)
+  } catch {
+    return false
+  }
+}
+
 /** Accept either the platform root or its OpenAI / Anthropic SDK base URL. */
 export function minimaxBaseUrl(baseUrl?: string | null): string {
   const url = assertSafeUpstreamUrl(baseUrl?.trim() || 'https://api.minimaxi.com')
