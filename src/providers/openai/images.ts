@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 
-import { findConflictingRequestField, RequestFieldConflictError } from '../../http/requestFieldConflict'
+import { dispositionFields, findConflictingRequestField, RequestFieldConflictError } from '../../http/requestFieldConflict'
 import { parseOpenAIUsagePayload } from './usage'
 import { relayOpenaiImageResponses } from './relay'
 import { emptyUsage, type UsageData } from '../types'
@@ -100,11 +100,6 @@ function optionalBoolean(value: unknown, field: string): boolean | undefined {
   throw new Error(`${field} must be a boolean`)
 }
 
-function contentDispositionParam(header: string, name: string): string {
-  const match = header.match(new RegExp(`(?:^|;)\\s*${name}="([^"]*)"`, 'i'))
-  return match?.[1] ?? ''
-}
-
 function parseMultipartBody(body: Buffer, contentType: string): Record<string, unknown> {
   const conflict = findConflictingRequestField(contentType, body)
   if (conflict) throw new RequestFieldConflictError(conflict)
@@ -134,16 +129,17 @@ function parseMultipartBody(body: Buffer, contentType: string): Record<string, u
     }
 
     const disposition = headers.get('content-disposition') ?? ''
-    const fieldName = contentDispositionParam(disposition, 'name')
-    const fileName = contentDispositionParam(disposition, 'filename')
+    const field = dispositionFields(disposition)
+    if (!field) throw new RequestFieldConflictError('Content-Disposition')
+    const fieldName = field.name
     const dataStart = headerEnd + headerSeparator.length
     const dataEnd = body.indexOf(nextMarker, dataStart)
     if (dataEnd < 0) throw new Error('invalid multipart closing boundary')
     const data = body.subarray(dataStart, dataEnd)
 
-    if (fileName) {
+    if (field.isFile) {
       if (data.byteLength > MAX_UPLOAD_PART_BYTES) {
-        throw new Error(`multipart field ${fieldName || fileName} exceeds 50 MB`)
+        throw new Error(`multipart field ${fieldName} exceeds 50 MB`)
       }
       const detected = headers.get('content-type') || 'application/octet-stream'
       const ref = { image_url: `data:${detected};base64,${data.toString('base64')}` }

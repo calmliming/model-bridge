@@ -134,7 +134,8 @@ function readClaudeOAuthWindow(
   const raw = body[field]
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return []
   const row = raw as ClaudeOAuthUsageWindow
-  const utilization = typeof row.utilization === 'number' ? row.utilization : null
+  const utilization = typeof row.utilization === 'number' && Number.isFinite(row.utilization) && row.utilization >= 0
+    ? row.utilization : null
   const resetAt = typeof row.resets_at === 'string' ? parseTimeMs(row.resets_at) : null
   if (utilization == null && resetAt == null) return []
   const usedPercent = percentFromPercent(utilization)
@@ -245,6 +246,17 @@ export function extractAccountQuota(
  */
 export function isAccountScopedQuotaWindow(window: AccountQuotaWindow): boolean {
   return window.key !== 'weekly_fable' && window.key !== 'model'
+}
+
+// A successful OAuth usage request can still be partial, or describe an
+// exhausted window with no reset time. Neither proves the account recovered.
+export function claudeQuotaRecovered(quota: AccountQuotaSnapshot | null | undefined, threshold: number): boolean {
+  if (quota?.source !== 'claude') return false
+  const ceiling = threshold > 0 ? Math.min(100, threshold) : 100
+  const recovered = (window: AccountQuotaWindow) => !window.exceeded && window.usedPercent != null &&
+    Number.isFinite(window.usedPercent) && window.usedPercent >= 0 && window.usedPercent < ceiling
+  return ['hourly', 'weekly'].every(key => quota.windows.some(w => w.key === key && recovered(w))) &&
+    quota.windows.every(w => !isAccountScopedQuotaWindow(w) || recovered(w))
 }
 
 export function quotaWindowPauseUntil(window: AccountQuotaWindow, thresholdPercent: number, now = Date.now()): number | null {

@@ -179,6 +179,7 @@ export async function findApiKeyBySecret(secret: string) {
       userConcurrencyLimit: users.concurrencyLimit,
       userEmail: users.email,
       groupMultiplier: accountGroups.rateMultiplier,
+      geminiSearchPricePer1k: accountGroups.geminiSearchPricePer1k,
       imageBillingMode: accountGroups.imageBillingMode,
       groupAllowedModels: accountGroups.allowedModels,
     })

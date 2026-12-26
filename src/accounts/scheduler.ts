@@ -1,5 +1,5 @@
 import { accountAllowsImageTier, imageTierPreference, type ImageSizeTier } from '../providers/openai/imageSizeTiers'
-import { and, eq, inArray, lte, ne, notExists, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNull, lte, ne, notExists, sql } from 'drizzle-orm'
 import { db } from '../db/index'
 import { accountGroupMembers, accounts } from '../db/schema'
 import { getStickyAccountId } from './session'
@@ -114,10 +114,16 @@ export async function pickAccount(
 
   // The relay uses this same snapshot when writing back after the upstream call.
   const stickyAccountId = sessionKey ? await getStickyAccountId(sessionKey, now) : null
-  if (stickyAccountId) {
-    const stuck = available.find((a) => a.id === stickyAccountId)
-    if (stuck) return { ...stuck, stickyAccountId }
-  }
+  const sticky = stickyAccountId ? rows.find(a => a.id === stickyAccountId) : undefined
+  // Keep a healthy account's other models warm when only this model or
+  // image size is unavailable. An account-wide cooldown must allow rebinding.
+  const stickyAccountUnavailable = !!stickyAccountId && (!sticky || sticky.status !== 'active' || (sticky.cooldownUntil ?? 0) > now)
+  const preserveStickyBinding = provider === 'openai' && !stickyAccountUnavailable && !!sticky && (
+    (!!model && (modelCooldownUntil(sticky.metadata, model) ?? 0) > now) ||
+    (!!imageTier && imageTier !== 'auto' && !accountAllowsImageTier(sticky.metadata, imageTier))
+  )
+  const binding = { stickyAccountId, stickyAccountUnavailable, preserveStickyBinding }
+  if (sticky && available.includes(sticky)) return { ...sticky, ...binding }
 
   // OpenAI-only "prefer soonest reset" fallback: when enabled, pick the account
   // whose quota window resets soonest so a nearly-spent account drains first and
@@ -136,7 +142,7 @@ export async function pickAccount(
       if (weightDiff !== 0) return weightDiff
       return (a.lastUsedAt ?? 0) - (b.lastUsedAt ?? 0)
     })
-    return { ...available[0]!, stickyAccountId }
+    return { ...available[0]!, ...binding }
   }
 
   available.sort((a, b) => {
@@ -144,7 +150,7 @@ export async function pickAccount(
     if (weightDiff !== 0) return weightDiff
     return (a.lastUsedAt ?? 0) - (b.lastUsedAt ?? 0)
   })
-  return { ...available[0]!, stickyAccountId }
+  return { ...available[0]!, ...binding }
 }
 
 /**
@@ -172,6 +178,22 @@ export async function clearAccountCooldown(id: string): Promise<void> {
   await db.update(accounts)
     .set({ status: 'active', cooldownUntil: null })
     .where(and(eq(accounts.id, id), inArray(accounts.status, ['rate_limited', 'error'])))
+}
+
+// An overlapping 429 may report exactly the same window reset, so compare
+// the generation captured before the probe as well as the deadline.
+export async function clearObservedClaudeCooldown(account: Pick<typeof accounts.$inferSelect,
+  'id' | 'status' | 'cooldownUntil' | 'metadata'>): Promise<boolean> {
+  const { id, status, cooldownUntil, metadata } = account
+  if (status !== 'rate_limited' && status !== 'error') return false
+  const generation = (metadata as { claudeCooldownId?: string } | null)?.claudeCooldownId ?? null
+  const rows = await db.update(accounts)
+    .set({ status: 'active', cooldownUntil: null })
+    .where(and(eq(accounts.id, id), eq(accounts.provider, 'claude'), eq(accounts.status, status),
+      cooldownUntil === null ? isNull(accounts.cooldownUntil) : eq(accounts.cooldownUntil, cooldownUntil),
+      sql`${accounts.metadata}->>'claudeCooldownId' IS NOT DISTINCT FROM ${generation}::text`))
+    .returning({ id: accounts.id })
+  return rows.length === 1
 }
 
 /** A late success must not erase a concurrent cooldown or revive a disabled account. */
@@ -202,7 +224,13 @@ export async function penalizeAccount(
   const fallbackUntil = Date.now() + COOLDOWN_MS[kind]
   const until = cooldownUntil && cooldownUntil > Date.now() ? cooldownUntil : fallbackUntil
   await db.update(accounts)
-    .set({ status: kind, cooldownUntil: sql`GREATEST(COALESCE(${accounts.cooldownUntil}, 0), ${until})` })
+    .set({
+      status: kind,
+      cooldownUntil: sql`GREATEST(COALESCE(${accounts.cooldownUntil}, 0), ${until})`,
+      metadata: sql`CASE WHEN ${accounts.provider} = 'claude'
+        THEN COALESCE(${accounts.metadata}, '{}'::jsonb) || jsonb_build_object('claudeCooldownId', gen_random_uuid())
+        ELSE ${accounts.metadata} END`,
+    })
     .where(and(eq(accounts.id, id), sql`${accounts.status} <> 'disabled'`))
 }
 

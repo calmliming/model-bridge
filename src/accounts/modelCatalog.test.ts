@@ -23,6 +23,19 @@ describe('account catalog synchronization', () => {
     mocks.query.mockResolvedValue({ rows: [row, { provider: 'minimax', proxy_url: 'https://proxy.example/v1' }] })
     expect((await cachedAccountCatalogs(null, ['minimax'])).miniMaxVision.size).toBe(0)
   })
+  it('uses the live Codex account once, and limits tiers to those supported by other pool members', async () => {
+    const row = (id: string, tier: string) => ({ id, provider: 'openai', proxy_url: null, metadata: {
+      modelCatalog: { version: 1, sourceKey: catalogSourceKey('openai', null), syncedAt: 1,
+        models: [{ id: 'gpt-x', service_tiers: [{ id: tier }] }] },
+    } })
+    const live = { accountId: 'a', manifest: { models: [{ slug: 'gpt-x', service_tiers: [{ id: 'priority' }, { id: 'ultrafast' }] }] } }
+    mocks.query.mockResolvedValueOnce({ rows: [row('a', 'stale'), row('b', 'priority')] })
+    const catalog = await cachedAccountCatalogs('group', ['openai'], live)
+    expect(catalog.catalogModels.openai?.['gpt-x']?.service_tiers).toEqual([{ id: 'priority' }])
+    mocks.query.mockResolvedValueOnce({ rows: [row('a', 'stale'), { id: 'b', provider: 'openai', metadata: null }] })
+    expect((await cachedAccountCatalogs('group', ['openai'], live)).catalogModels.openai?.['gpt-x']?.service_tiers).toEqual([])
+  })
+
   it('shares concurrent sync and persists only normalized data without changing account state', async () => {
     mocks.fetch.mockResolvedValue(new Response(JSON.stringify({ models: [{ slug: 'gpt-new', token: 'secret' }] })))
     await Promise.all([syncAccountCatalog('a'), syncAccountCatalog('a')])

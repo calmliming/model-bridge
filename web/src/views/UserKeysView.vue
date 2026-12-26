@@ -33,6 +33,7 @@ interface AccountGroup {
   id: string
   name: string
   rateMultiplier: number
+  geminiSearchPricePer1k?: number
   providers: string[] | null
 }
 
@@ -48,7 +49,8 @@ const filteredKeys = computed(() => keys.value.filter(row => `${row.name} ${row.
 
 const groupSelectOptions = computed(() =>
   groups.value.map((g) => ({
-    label: g.rateMultiplier === 1 ? g.name : `${g.name} ×${g.rateMultiplier}`,
+    label: (g.rateMultiplier === 1 ? g.name : `${g.name} ×${g.rateMultiplier}`) +
+      (g.geminiSearchPricePer1k ? ` · Gemini 搜索 $${g.geminiSearchPricePer1k}/千次（倍率前）` : ''),
     value: g.id,
   })),
 )

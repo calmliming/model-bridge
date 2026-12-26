@@ -7,7 +7,14 @@ import { googleErrorMessage } from '../google/errors'
 const HOSTS = new Set(['oauth2.googleapis.com', 'cloudcode-pa.googleapis.com', 'daily-cloudcode-pa.googleapis.com'])
 let proxy: ProxyAgent | undefined
 
-export const antigravityUserAgent = () => `antigravity/${config.ANTIGRAVITY_USER_AGENT_VERSION} ${process.platform}/${process.arch}`
+export function antigravityUserAgent(): string {
+  const version = config.ANTIGRAVITY_USER_AGENT_VERSION
+  const arch = process.arch === 'x64' ? 'amd64' : process.arch === 'ia32' ? '386' : process.arch
+  const platform = process.platform === 'win32' ? 'windows' : process.platform
+  // The build number belongs to this release only. Respect version overrides.
+  const build = version === '2.42.0' ? '; cl=1047352452' : ''
+  return `antigravity/hub/${version} (aidev_client; os_type=${platform}; arch=${arch}${build})`
+}
 
 /** All native Antigravity traffic shares the administrator's configured egress. */
 export function fetchAntigravity(url: string, init: RequestInit, timeoutMs = 30_000): Promise<Response> {

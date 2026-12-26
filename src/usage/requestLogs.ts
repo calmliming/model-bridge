@@ -16,6 +16,7 @@ export interface RequestLogFilters {
 }
 
 interface LogUsage {
+  billing_price?: { geminiSearch?: { count: number } }
   latency_ms?: number | null; subscription_points?: number | null; bill_to?: string | null
   input_tokens?: number; output_tokens?: number; cache_create_tokens?: number; cache_read_tokens?: number
   image_input_tokens?: number; image_output_tokens?: number; image_cache_read_tokens?: number; image_count?: number
@@ -125,6 +126,7 @@ export async function listRequestLogs(page = 1, pageSize = 20, filters: RequestL
       inputTokens: Number(usage.input_tokens ?? 0) + Number(usage.image_input_tokens ?? 0),
       outputTokens: Number(usage.output_tokens ?? 0) + Number(usage.image_output_tokens ?? 0),
       cacheTokens: Number(usage.cache_create_tokens ?? 0) + Number(usage.cache_read_tokens ?? 0) + Number(usage.image_cache_read_tokens ?? 0),
+      geminiSearchCount: Number(usage.billing_price?.geminiSearch?.count ?? 0),
       imageCount: Number(usage.image_count ?? 0), videoSeconds: Number(usage.video_seconds ?? 0), videoResolution: usage.video_resolution ?? null,
       requestInput: row.request_input, errorCode: row.error_code,
       errorMessage: row.error_message ? publicMediaError(row.error_message) : null,

@@ -208,7 +208,7 @@ beforeEach(async () => {
 })
 
 async function withRelay(run: (request: (
-  payload: Record<string, unknown>, url?: string, headers?: Record<string, string>,
+  payload: Record<string, unknown> | string, url?: string, headers?: Record<string, string>,
 ) => Promise<{ status: number; headers: Headers; contentType: string; body: string }>) => Promise<void>) {
   const app = Fastify()
   registerRelayRoutes(app)
@@ -218,7 +218,7 @@ async function withRelay(run: (request: (
     await run(async (payload, url = '/v1/responses', headers = {}) => {
       const response = await fetch(`${origin}${url}`, {
         method: 'POST', headers: { authorization: 'Bearer mb-test', 'content-type': 'application/json', ...headers },
-        body: JSON.stringify(payload), signal: AbortSignal.timeout(5_000),
+        body: typeof payload === 'string' ? payload : JSON.stringify(payload), signal: AbortSignal.timeout(5_000),
       })
       const body = await response.text()
       await waitForPendingUsage()
@@ -1354,6 +1354,19 @@ describe('Codex remote model catalog', () => {
       default_reasoning_level: 'max', supported_reasoning_levels: [{ effort: 'max', description: 'max' }] })])
     mocks.key.allowedProviders = ['deepseek']
     expect((await get('/v1/models?format=codex')).statusCode).toBe(403)
+  })
+
+  it.each([true, false])('limits shared Codex tiers on aliases with live=%s', async live => {
+    mocks.key.modelMappings = { public: 'gpt-6.2-astra' }
+    mocks.key.allowedModels = ['public']
+    const model = { id: 'gpt-6.2-astra', service_tiers: [{ id: 'priority' }], input_modalities: ['text', 'image'] }
+    mocks.cachedAccountCatalogs.mockResolvedValue({ providerModels: { openai: [model.id] }, catalogModels: { openai: { [model.id]: model } } })
+    if (live) mocks.fetch.mockResolvedValueOnce(Response.json({ models: [{ slug: model.id, input_modalities: ['text/plain', 'image/png', 'audio/wav'],
+      service_tiers: [{ id: 'priority' }, { id: 'ultrafast' }] }] }))
+    else mocks.pickAccount.mockResolvedValueOnce(null)
+    const response = await get('/v1/models?format=codex')
+    expect(response.json().models).toEqual([expect.objectContaining({ slug: 'public', service_tiers: [{ id: 'priority' }],
+      input_modalities: ['text', 'image'] })])
   })
 
   it('keeps Astra audio and reasoning in a scoped local fallback without advertising Ultrafast', async () => {
@@ -3763,5 +3776,96 @@ describe('Sub2API v0.2.30-v0.2.31 relay regressions', () => {
     const response = await request(body, '/v1/responses', { session_id: 'rb-sess' })
     expect(response.status).toBe(200)
     expect(await getStickyAccountId(sessionKey)).toBe('oa-prior')
+  }))
+})
+
+describe('Sub2API main relay compatibility after v0.2.32', () => {
+  it.each(['/v1/messages', '/api/claude/v1/messages', '/api/sub2api/v1/messages'].flatMap(url =>
+    [true, false].map(stream => ({ url, stream }))))('preserves literal integer tool arguments %j', ({ url, stream }) => withRelay(async request => {
+    mocks.accounts[0]!.proxyUrl = 'https://relay.example'
+    mocks.fetch.mockResolvedValueOnce(stream ? claudeResponse() : Response.json({ type: 'message', role: 'assistant',
+      content: [{ type: 'text', text: 'OK' }], stop_reason: 'end_turn', usage: { input_tokens: 5, output_tokens: 1 } }))
+    const args = '{"order_id":9007199254740993,"items":[-1234567890123456789,1.25,"1234567890123456789"]}'
+    const payload = `{"model":"claude-sonnet-5","stream":${stream},"max_tokens":128,"messages":[
+      {"role":"user","content":"go"},
+      {"role":"assistant","content":[{"type":"tool_use","id":"a","name":"lookup","input":${args}}]},
+      {"role":"user","content":[{"type":"tool_result","tool_use_id":"a","content":"OK"}]}]}`
+    const result = await request(payload, url)
+    expect(result.status).toBe(200)
+    expect(mocks.fetch.mock.calls[0]![1].body).toContain(args)
+    expect(mocks.logs[0]![6]).toContain('"order_id": 9007199254740993')
+  }))
+
+  it.each([
+    ['gpt-5.4', 'user', 'AQID', 'unsupported_audio'],
+    ['gpt-6.3-astra', 'assistant', 'AQID', 'unsupported_audio'],
+    ['gpt-6.3-astra', 'system', 'AQID', 'unsupported_audio'],
+    ['gpt-6.3-astra', 'user', 'not base64', 'invalid_audio'],
+  ])('rejects dropped or invalid Chat audio on %s (%s)', (model, role, data, code) => withRelay(async request => {
+    const res = await request({ model, messages: [{ role, content: [
+      { type: 'text', text: 'transcribe' }, { type: 'input_audio', input_audio: { data, format: 'wav' } },
+    ] }] }, '/v1/chat/completions')
+    expect(res.status).toBe(400)
+    expect(JSON.parse(res.body).error.code).toBe(code)
+    expect(mocks.fetch).not.toHaveBeenCalled()
+    expect(mocks.penalizeAccount).not.toHaveBeenCalled()
+  }))
+
+  const broken = (code: string) => new Response(new ReadableStream<Uint8Array>({
+    start(c) { c.enqueue(new TextEncoder().encode(': ping\n\ndata: {"type":"response.created"}\n\n')) },
+    pull(c) { c.error(Object.assign(new Error('read failed'), { code })) },
+  }), { headers: { 'content-type': 'text/event-stream' } })
+  it.each([true, false].flatMap(stream => ['ECONNRESET', 'ERR_HTTP2_STREAM_ERROR'].map(code => ({ stream, code }))))(
+    'rotates after a pre-output read failure and settles once %j', ({ stream, code }) => withRelay(async request => {
+      mocks.accounts.push({ ...mocks.accounts[0]!, id: 'second' })
+      mocks.fetch.mockResolvedValueOnce(broken(code))
+      if (code === 'ECONNRESET') mocks.fetch.mockResolvedValueOnce(broken(code))
+      mocks.fetch.mockImplementationOnce(openaiResponse)
+      const res = await request({ model: 'gpt-5.4', messages: [{ role: 'user', content: 'go' }], stream }, '/v1/chat/completions')
+      expect(res.body).toContain('Paid answer')
+      expect(res.body).not.toContain('upstream_stream_closed')
+      expect(mocks.ensureFreshToken.mock.calls.map(([a]) => a.id)).toEqual(['account-1', 'second'])
+      expect(mocks.logs).toHaveLength(1)
+      expect(mocks.logs[0]![26]).toBe(code === 'ECONNRESET' ? 3 : 2)
+      expect(mocks.penalizeAccount).not.toHaveBeenCalled()
+    }),
+  )
+
+  it('reports a pre-output read failure after exhausting candidates', () => withRelay(async request => {
+    mocks.fetch.mockResolvedValueOnce(broken('ERR_HTTP2_STREAM_ERROR'))
+    const res = await request({ model: 'gpt-5.4', messages: [{ role: 'user', content: 'go' }] }, '/v1/chat/completions')
+    expect(res.status).toBe(502)
+    expect(res.body).toContain('upstream_stream_read_error')
+    expect(mocks.logs).toHaveLength(1)
+    expect(mocks.logs[0]![22]).toBe('error')
+  }))
+
+  it.each(['http', 'sse'])('preserves a session when only the side model is unsupported over %s', mode => withRelay(async request => {
+    const headers = { 'session-id': 'side-model-' + mode }
+    const key = computeSessionKey('openai', 'key-1', headers, { model: 'gpt-6.3-astra', input: 'original' })!
+    await bindStickyAccount(key, 'account-1', null)
+    mocks.accounts.push({ ...mocks.accounts[0]!, id: 'second' })
+    const error = { code: 'unsupported_model', message: 'model not supported' }
+    mocks.fetch.mockResolvedValueOnce(mode === 'http' ? Response.json({ error }, { status: 400 })
+      : sse([{ type: 'response.failed', response: { error } }])).mockImplementationOnce(openaiResponse)
+    const result = await request({ model: 'gpt-5.4', input: 'side' }, '/v1/responses', headers)
+    expect(result.body).toContain('Paid answer')
+    expect(await getStickyAccountId(key)).toBe('account-1')
+    expect(mocks.penalizeAccountModel).toHaveBeenCalledWith('account-1', 'gpt-5.4', 'error', undefined)
+  }))
+
+  it.each(['generateContent', 'streamGenerateContent', 'countTokens'])('meters group search only for native generation (%s)', action => withRelay(async request => {
+    mocks.key.accountGroupId = 'search-group'
+    mocks.key.geminiSearchPricePer1k = 12
+    mocks.accounts[0]!.metadata = { project: 'project' }
+    const response = { candidates: [{ content: { parts: [{ text: 'ok' }] }, finishReason: 'STOP',
+      groundingMetadata: { webSearchQueries: ['one', 'one', 'two'] } }], usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 4 } }
+    mocks.fetch.mockResolvedValueOnce(action === 'streamGenerateContent' ? sse([{ response }]) : Response.json({ response }))
+    const res = await request({ contents: [{ role: 'user', parts: [{ text: 'hi' }] }] },
+      `/api/gemini/v1beta/models/gemini-4-neon:${action}`)
+    expect(res.status).toBe(200)
+    expect(mocks.logs).toHaveLength(1)
+    const snapshot = JSON.parse(String(mocks.logs[0]![34]))
+    expect(snapshot.geminiSearch).toEqual(action === 'countTokens' ? undefined : { count: 2, pricePer1k: 12 })
   }))
 })

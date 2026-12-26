@@ -29,6 +29,7 @@ interface UsageLog {
   imageInputTokens: number
   imageOutputTokens: number
   imageCacheReadTokens: number
+  geminiSearchCount?: number
   imageCount: number
   videoSeconds: number
   videoResolution: string | null
@@ -67,6 +68,7 @@ function usageLabel(row: UsageLog) {
   if (row.videoSeconds > 0) return `${row.videoSeconds} 秒 · ${row.videoResolution || '视频'}`
   if (row.imageCount > 0) return `${row.imageCount} 张`
   const total = row.inputTokens + row.outputTokens + row.cacheCreateTokens + row.cacheReadTokens + (row.imageInputTokens ?? 0) + (row.imageOutputTokens ?? 0) + (row.imageCacheReadTokens ?? 0)
+  if (row.geminiSearchCount) return `${total.toLocaleString()} Tokens · 搜索 ${row.geminiSearchCount} 次`
   return total > 0 || row.status === 'success' ? `${total.toLocaleString()} Tokens` : '未记录用量'
 }
 

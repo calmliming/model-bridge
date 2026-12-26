@@ -28,6 +28,22 @@ afterEach(async () => {
 })
 
 describe('pricing override file', () => {
+  it('inherits target prices and policies through aliases without losing named overrides', async () => {
+    await writeRules([
+      { provider: 'gemini', model: 'public', alias_of: 'alias', serviceTierMultipliers: { flex: 0.75 } },
+      { provider: 'gemini', model: 'alias', alias_of: 'gemini-3.5-flash-lite' },
+      { provider: 'gemini', model: 'gemini-3.5-flash-lite', serviceTierMultipliers: { priority: 2.5 } },
+      { provider: 'openai', model: 'coding', alias_of: 'gpt-6-astra' },
+    ])
+    await reloadPricingOverrides(file)
+    const usage = { ...emptyUsage(), serviceTier: 'priority', inputTokens: 1_000_000 }
+    expect(estimateCost('gemini', 'public', usage)).toBe(0.75)
+    expect(estimateCost('gemini', 'public', { ...usage, serviceTier: 'flex' })).toBe(0.225)
+    expect(estimateCost('openai', 'coding', usage)).toBe(estimateCost('openai', 'gpt-6-astra', usage))
+    await writeRules([{ provider: 'gemini', model: 'a', alias_of: 'b' }, { provider: 'gemini', model: 'b', alias_of: 'a' }])
+    await expect(reloadPricingOverrides(file)).rejects.toThrow('cyclic')
+    expect(estimateCost('gemini', 'public', usage)).toBe(0.75)
+  })
   it('uses the operator priority multiplier before the Gemini default', async () => {
     await writeRules([{ provider: 'gemini', model: 'gemini-4-carbon', serviceTierMultipliers: { priority: 2.5 } }])
     await reloadPricingOverrides(file)

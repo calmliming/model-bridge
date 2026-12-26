@@ -264,12 +264,53 @@ describe('Antigravity response lifecycle', () => {
 })
 
 describe('Antigravity transport and model quota', () => {
+  it('pairs idless parallel history by name without modifying the caller or crossing model turns', async () => {
+    mocks.fetch.mockImplementation(async () => Response.json({}))
+    const body = { contents: [
+      { role: 'model', parts: [{ functionCall: { name: 'orphan', args: {} } }] },
+      { role: 'model', parts: [
+        { functionCall: { name: 'read', args: { a: 1 } }, thoughtSignature: 'signed' },
+        { functionCall: { name: 'read', args: { a: 2 } } },
+        { functionCall: { name: 'write', id: 'existing', args: {} } },
+        { functionCall: { name: 'echo', args: {} } },
+      ] },
+      { role: 'user', parts: [
+        { functionResponse: { name: 'write', response: {} } },
+        { functionResponse: { name: 'read', response: {} } },
+        { functionResponse: { name: 'read', response: {} } },
+        { functionResponse: { name: 'echo', id: 'resultOnly', response: {} } },
+        { functionResponse: { name: 'orphan', response: {} } },
+      ] },
+    ] }
+    const original = structuredClone(body)
+    for (let i = 0; i < 2; i++) {
+      await relayAntigravity('token', body, { ...scope, project: 'project', action: 'generateContent' })
+      const out = JSON.parse(mocks.fetch.mock.calls[i]![1].body).request.contents
+      expect(out[1].parts[0].thoughtSignature).toBe('signed')
+      expect(out[1].parts.map((p: any) => p.functionCall.id)).toEqual(['call_1_0', 'call_1_1', 'existing', 'resultOnly'])
+      expect(out[2].parts.map((p: any) => p.functionResponse.id)).toEqual(['existing', 'call_1_0', 'call_1_1', 'resultOnly', undefined])
+    }
+    expect(body).toEqual(original)
+  })
+
+  it('reserves explicitly paired IDs when replies arrive out of order', () => {
+    const contents = [
+      { role: 'model', parts: [{ functionCall: { name: 'read', id: 'keep' } }, { functionCall: { name: 'read' } }] },
+      { role: 'user', parts: [{ functionResponse: { name: 'read' } }, { functionResponse: { name: 'read', id: 'keep' } }] },
+    ]
+    expect(prepareAntigravityGemini({ contents }, 'claude-sonnet-5').contents).toMatchObject([
+      { parts: [{ functionCall: { id: 'keep' } }, { functionCall: { id: 'call_0_1' } }] },
+      { parts: [{ functionResponse: { id: 'call_0_1' } }, { functionResponse: { id: 'keep' } }] },
+    ])
+  })
+
   it('sends the native envelope directly to Google with isolated sessions', async () => {
     mocks.fetch.mockResolvedValue(new Response('{}'))
     const body = { contents: [{ role: 'user', parts: [{ text: 'Hello' }] }], stream: true }
     await relayAntigravity('token', body, { ...scope, project: 'project-1', action: 'messages' })
     const [url, init] = mocks.fetch.mock.calls[0]!
     expect(url).toBe('https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse')
+    expect(init.headers['user-agent']).toMatch(/^antigravity\/hub\/2\.42\.0 \(aidev_client; os_type=\w+; arch=\w+; cl=1047352452\)$/)
     const request = JSON.parse(init.body)
     expect(request).toMatchObject({ project: 'project-1', model: scope.model, userAgent: 'antigravity', requestType: 'agent', request: { contents: body.contents, toolConfig: { functionCallingConfig: { mode: 'VALIDATED' } } } })
     expect(request.request.stream).toBeUndefined()

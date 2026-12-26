@@ -436,6 +436,11 @@ const GEMINI_35_FLASH: TierPrice = {
   cacheWrite: 0,
   cacheRead: 0.15
 }
+const FLASH_LITE_35_MODEL = /^gemini-3\.5-flash-lite(?:$|-(?:minimal|low|medium|high|xhigh|tiered)$)/i
+function usesGeminiPriorityRates(model: string): boolean {
+  return FLASH_LITE_35_MODEL.test(model) || GEMINI_4_MODEL.test(model) || NEON_MODEL.test(model) ||
+    HYDROGEN_MODEL.test(model) || HELIUM_MODEL.test(model)
+}
 const GEMINI_35_FLASH_LITE: TierPrice = {
   input: 0.3,
   output: 2.5,
@@ -1442,6 +1447,16 @@ export async function initPricing(): Promise<void> {
   await loadPricing()
 }
 
+// Price-only names used by Antigravity. Exact operator cards still take precedence.
+const GEMINI_ROUTE_PRICES = new Map([
+  ['gemini-4-helium-eap', 'gemini-helium'],
+  ['gemini-pro-agent', 'gemini-3.1-pro-preview'],
+  ['gemini-3-pro-high', 'gemini-3-pro-preview'],
+  ['gemini-3-pro-low', 'gemini-3-pro-preview'],
+  ['gemini-2.5-flash-thinking', 'gemini-2.5-flash'],
+  ['gemini-2.5-flash-image-preview', 'gemini-2.5-flash-image'],
+])
+
 const FAST_LANE_MODEL = /^(?:mimo-v2[.-]6-pro-ultraspeed|glm-5[.-]3-flashx|kimi-k2[.-]7-code-highspeed|(?:xai\/)?grok-4[.-]7-(?:build-)?fast)(?:$|-)/
 
 /**
@@ -1453,9 +1468,20 @@ const FAST_LANE_MODEL = /^(?:mimo-v2[.-]6-pro-ultraspeed|glm-5[.-]3-flashx|kimi-
 export function resolvePrice(provider: string, model: string, atMs = Date.now()): TierPrice | null {
   const override = resolvePricingOverride(provider, model)
   if (override?.price) return { ...override.price }
+  model = override?.alias_of ?? model
   // 1) exact match
   const exact = loaded && priceCache.get(cacheKey(provider, model))
   if (exact && !isManagedScheduledDefault(provider, model, exact)) return exact
+  if (['gemini', 'antigravity', 'sub2api'].includes(provider)) {
+    const route = model.toLowerCase().replace(/^models\//, '')
+    const target = GEMINI_ROUTE_PRICES.get(route)
+    if (target) {
+      const explicit = priceCache.get(cacheKey(provider, route))
+      if (explicit) return explicit
+      return resolvePricingOverride(provider, target)?.price ?? priceCache.get(cacheKey(provider, target)) ??
+        builtinPrice(provider, target, atMs)
+    }
+  }
   const card = dedicatedCard(provider, model)
   if (card) return priceCache.get(cacheKey(provider, card.model)) ?? card.price
   if (!loaded) return builtinPrice(provider, model, atMs)
@@ -1512,8 +1538,8 @@ export function resolvePrice(provider: string, model: string, atMs = Date.now())
     .replace(/-(?:minimal|low|medium|high|xhigh|tiered)$/, '')
     .replace(/^gemini-neon$/, 'gemini-4-neon')
     .replace(/^gemini-4-helium$/, 'gemini-helium')
-  const isDedicatedGemini4 = GEMINI_4_MODEL.test(bareGemini) || NEON_MODEL.test(bareGemini) || HYDROGEN_MODEL.test(bareGemini) || HELIUM_MODEL.test(bareGemini)
-  if (HAIKU_55_MODEL.test(model) || isDedicatedGemini4) {
+  const dedicatedGemini = usesGeminiPriorityRates(bareGemini)
+  if (HAIKU_55_MODEL.test(model) || dedicatedGemini) {
     const canonicalPrice = priceCache.get(cacheKey(provider, canonicalModel))
     if (canonicalPrice && !isManagedScheduledDefault(provider, canonicalModel, canonicalPrice)) return canonicalPrice
   }
@@ -1521,7 +1547,7 @@ export function resolvePrice(provider: string, model: string, atMs = Date.now())
   if (HAIKU_55_MODEL.test(model)
     && ['claude', 'antigravity', 'sub2api'].includes(provider)) return builtinPrice(provider, model, atMs)
   if (isGeminiImageModel(model) && ['gemini', 'antigravity', 'sub2api'].includes(provider)) return builtinPrice(provider, model, atMs)
-  if (isDedicatedGemini4 && ['gemini', 'antigravity', 'sub2api'].includes(provider)) return builtinPrice(provider, model, atMs)
+  if (dedicatedGemini && ['gemini', 'antigravity', 'sub2api'].includes(provider)) return builtinPrice(provider, model, atMs)
   if (
     (normalizedModel.includes('codex-spark') || /^gpt-6-astra(?:$|-)/i.test(normalizedModel) ||
       isGpt61SolModel(normalizedModel) || isGpt61TerraModel(normalizedModel) || isNativeImageModel(normalizedModel)) &&
@@ -1570,6 +1596,7 @@ export function resolveUsagePrice(provider: string, model: string, usage: UsageD
   const effortPrices = override?.effortPrices as Record<string, TierPrice> | undefined
   const base = (usage.reasoningEffort && effortPrices?.[usage.reasoningEffort]) || resolvePrice(provider, model, atMs)
   if (!base) return null
+  model = override?.alias_of ?? model
   // Native OpenAI accounts use subscription OAuth. Newer GPT-6 models
   // only incur the long-context surcharge on the aggregator/API-key route.
   const gpt63 = (provider === 'openai' || provider === 'sub2api') && !!parseGpt63Astra(model)
@@ -1611,7 +1638,7 @@ export function resolveUsagePrice(provider: string, model: string, usage: UsageD
     sameTokenPrice(base, OPENAI_GPT62_ASTRA)
   const effectiveBase = useGpt62AstraFlex ? OPENAI_GPT62_ASTRA_FLEX : base
   const bareGeminiModel = model.trim().replace(/^models\//i, '')
-  const geminiPriority = (GEMINI_4_MODEL.test(bareGeminiModel) || NEON_MODEL.test(bareGeminiModel) || HYDROGEN_MODEL.test(bareGeminiModel) || HELIUM_MODEL.test(bareGeminiModel)) && ['gemini', 'antigravity', 'sub2api'].includes(provider)
+  const geminiPriority = usesGeminiPriorityRates(bareGeminiModel) && ['gemini', 'antigravity', 'sub2api'].includes(provider)
   const priorityMultiplier = tier === 'priority' ? (geminiPriority ? 1.8 : minimaxM3 ? 1.5 : undefined) : undefined
   const opus56 = CLAUDE_PRICE_PROVIDERS.has(provider) && canonicalClaude56(model) === CLAUDE_OPUS_56
   const doublePrice = (gpt6 && (tier === 'fast' || tier === 'priority')) || ((claude52 || opus56) && tier === 'fast')
@@ -1682,7 +1709,11 @@ export function calculateUsageCost(provider: string, model: string, usage: Usage
   const svgPrice = svg ? resolveUsagePrice(provider, svg.model, { inputTokens: svg.inputTokens, outputTokens: svg.outputTokens,
     reasoningTokens: svg.reasoningTokens, cacheReadTokens: 0, cacheCreateTokens: 0 }, atMs) : null
   const svgCost = svg && svgPrice ? tokenFactor * (svg.inputTokens * svgPrice.input + svg.outputTokens * svgPrice.output) / 1_000_000 : 0
-  return cost + svgCost + (provider === 'grsai' ? Number((usage.imageCount ?? 0) > 0) : Math.max(0, usage.imageCount ?? 0)) * (imageMode === 'tokens' ? 0 : (p.imageRequest ?? 0))
+  const search = usage.geminiSearch
+  const searchCost = provider === 'gemini' && !usage.imageCount && search && Number.isSafeInteger(search.count) &&
+    search.count > 0 && Number.isFinite(search.pricePer1k) && search.pricePer1k > 0
+    ? search.count * search.pricePer1k / 1000 : 0
+  return cost + svgCost + searchCost + (provider === 'grsai' ? Number((usage.imageCount ?? 0) > 0) : Math.max(0, usage.imageCount ?? 0)) * (imageMode === 'tokens' ? 0 : (p.imageRequest ?? 0))
     + Math.max(0, usage.videoSeconds ?? 0) * (videoRate ?? 0)
 }
 

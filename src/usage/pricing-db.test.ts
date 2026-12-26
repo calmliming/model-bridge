@@ -67,6 +67,20 @@ function priceRow(model: string, input: number, output: number, cacheRead: numbe
 }
 
 describe('scheduled database price overrides', () => {
+  it('protects Flash-Lite and uses named route prices only when an exact card is missing', async () => {
+    mocks.query.mockResolvedValue({ rows: [
+      priceRow('gemini-3.5-flash', 1, 2, 0.2, 'gemini'),
+      priceRow('gemini-helium', 4, 5, 0.2, 'antigravity'),
+      priceRow('gemini-3.1-pro-preview', 6, 7, 0.3, 'antigravity'),
+      priceRow('gemini-2.5-flash-thinking', 8, 9, 0.4, 'antigravity'),
+      priceRow('gemini-2.5-flash', 10, 12, 0.6, 'antigravity'),
+    ] })
+    await loadPricing()
+    expect(resolvePrice('gemini', 'gemini-3.5-flash-lite')).toMatchObject({ input: 0.3, output: 2.5 })
+    expect(resolvePrice('antigravity', 'gemini-4-helium-eap')?.input).toBe(4)
+    expect(resolvePrice('antigravity', 'gemini-pro-agent')?.input).toBe(6)
+    expect(resolvePrice('antigravity', 'models/gemini-2.5-flash-thinking')?.input).toBe(8)
+  })
   it('isolates new cards from stale family rows, preserves exact overrides and restores matching cache TTLs', async () => {
     mocks.query.mockResolvedValue({ rows: [
       priceRow('claude-opus-5', 9, 33, 1, 'claude'),

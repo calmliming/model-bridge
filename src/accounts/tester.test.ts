@@ -9,6 +9,7 @@ const manager = vi.hoisted(() => ({
 
 const scheduler = vi.hoisted(() => ({
   clearAccountCooldown: vi.fn(),
+  clearObservedClaudeCooldown: vi.fn(),
   clearAccountModelCooldown: vi.fn(),
   markAccountUsed: vi.fn(),
   modelCooldownUntil: (metadata: unknown, model: string): number | null => {
@@ -288,6 +289,33 @@ describe('testAccountConnectivity (Claude Fable 7d_oi recovery)', () => {
     manager.ensureFreshToken.mockResolvedValue('claude-oauth-token')
     manager.getAccount.mockResolvedValue(claudeAccount)
     settings.getQuotaAutopausePercent.mockResolvedValue(100)
+  })
+
+  it.each([
+    {}, { five_hour: { utilization: 10 } },
+    { five_hour: { utilization: 100 }, seven_day: { utilization: 1 } },
+    { five_hour: { utilization: 1 }, seven_day: { utilization: -1 } },
+    { five_hour: { utilization: 1 }, seven_day: { utilization: 80 } },
+  ])('keeps a Claude cooldown on missing, invalid or exhausted windows %j', async body => {
+    manager.getAccount.mockResolvedValue({ ...claudeAccount, status: 'rate_limited', cooldownUntil: futureReset,
+      metadata: { autopausePercent: 80 } })
+    upstream.fetchWithConnectTimeout.mockResolvedValueOnce(Response.json(body))
+    const result = await refreshAccountQuota('acct-cl')
+    expect(result.message).toContain('未解除冷却')
+    expect(scheduler.clearAccountCooldown).not.toHaveBeenCalled()
+    expect(scheduler.clearObservedClaudeCooldown).not.toHaveBeenCalled()
+    expect(scheduler.markAccountUsed).not.toHaveBeenCalled()
+  })
+
+  it.each([true, false])('only reports recovery when the original cooldown matches (%s)', async match => {
+    manager.getAccount.mockResolvedValue({ ...claudeAccount, status: 'rate_limited', cooldownUntil: futureReset })
+    upstream.fetchWithConnectTimeout.mockResolvedValueOnce(Response.json({
+      five_hour: { utilization: 0 }, seven_day: { utilization: 90 },
+    }))
+    scheduler.clearObservedClaudeCooldown.mockResolvedValueOnce(match)
+    const result = await testAccountConnectivity('acct-cl')
+    expect(scheduler.clearObservedClaudeCooldown).toHaveBeenCalledWith(expect.objectContaining({ id: 'acct-cl', status: 'rate_limited', cooldownUntil: futureReset }))
+    expect(result.message.includes('恢复调度')).toBe(match)
   })
 
   it('clears the stale Fable model cooldown when 7d_oi utilization recovers below threshold', async () => {

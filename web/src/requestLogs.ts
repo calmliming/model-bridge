@@ -6,6 +6,7 @@ export interface RequestLog {
   kind: 'text' | 'image' | 'video'; status: 'running' | 'settling' | 'success' | 'error'
   taskStatus: string | null; progress: number | null; apiKeyName: string | null
   latencyMs: number; cost: number | null; subscriptionPoints: number | null; billTo: string | null
+  geminiSearchCount?: number
   inputTokens: number; outputTokens: number; cacheTokens: number; imageCount: number
   videoSeconds: number; videoResolution: string | null; requestInput: string | null
   errorCode: string | null; errorMessage: string | null; results: Array<{ url: string }>
@@ -22,10 +23,11 @@ export function logStatusLabel(log: Pick<RequestLog, 'status' | 'taskStatus'>): 
   return { settling: '结算中', success: '成功', error: '失败' }[log.status]
 }
 
-export function logUsageLabel(log: Pick<RequestLog, 'kind' | 'videoSeconds' | 'videoResolution' | 'imageCount' | 'inputTokens' | 'outputTokens' | 'cacheTokens' | 'status'>): string {
+export function logUsageLabel(log: Pick<RequestLog, 'kind' | 'videoSeconds' | 'videoResolution' | 'imageCount' | 'geminiSearchCount' | 'inputTokens' | 'outputTokens' | 'cacheTokens' | 'status'>): string {
   if (log.kind === 'video' && log.videoSeconds) return `${log.videoSeconds} 秒${log.videoResolution ? ` · ${log.videoResolution}` : ''}`
   const tokens = log.inputTokens + log.outputTokens + log.cacheTokens
   const parts = [log.imageCount > 0 ? `${log.imageCount} 张` : '', tokens > 0 ? `${formatTokens(tokens)} Tokens` : ''].filter(Boolean)
+  if (log.geminiSearchCount) parts.push(`搜索 ${log.geminiSearchCount} 次`)
   return parts.join(' · ') || (log.status === 'running' || log.status === 'settling' ? '等待结果' : '—')
 }
 

@@ -1103,3 +1103,19 @@ describe('Sub2API v0.2.30-v0.2.31 model pricing', () => {
     expect(resolveUsagePrice(provider, 'MiniMax-M3.1-Flash', longContext)).toMatchObject({ input: 0.15, output: 0.6, cacheRead: 0.015, cacheWrite: 0 })
   })
 })
+
+describe('Gemini Flash-Lite and native grounding', () => {
+  it.each(['gemini', 'sub2api', 'antigravity'])('applies 1.8x to the served priority tier on %s', provider => {
+    const model = 'models/gemini-3.5-flash-lite'
+    const usage = { ...emptyUsage(), inputTokens: 1_000_000, outputTokens: 1_000_000 }
+    expect(estimateCost(provider, model, usage)).toBe(2.8)
+    expect(estimateCost(provider, model, { ...usage, serviceTier: 'priority' })).toBe(5.04)
+    expect(estimateCost(provider, model, { ...emptyUsage(), cacheReadTokens: 1_000_000, serviceTier: 'priority' })).toBe(0.054)
+  })
+  it('adds search separately from priority and excludes images or other providers', () => {
+    const usage = { ...emptyUsage(), geminiSearch: { count: 2, pricePer1k: 14 }, serviceTier: 'priority' }
+    expect(estimateCost('gemini', 'gemini-4-neon', usage)).toBe(0.028)
+    expect(estimateCost('gemini', 'gemini-4-neon', { ...usage, imageCount: 1 })).toBe(0)
+    expect(estimateCost('sub2api', 'gemini-4-neon', usage)).toBe(0)
+  })
+})

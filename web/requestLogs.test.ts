@@ -12,6 +12,7 @@ describe('request log presentation', () => {
     const log = { kind: 'image' as const, videoSeconds: 0, videoResolution: null, imageCount: 0,
       inputTokens: 0, outputTokens: 0, cacheTokens: 0, status: 'running' as const }
     expect(logUsageLabel(log)).toBe('等待结果')
+    expect(logUsageLabel({ ...log, kind: 'text', inputTokens: 15, geminiSearchCount: 2 })).toBe('15 Tokens · 搜索 2 次')
     expect(logUsageLabel({ ...log, status: 'success', imageCount: 1 })).toBe('1 张')
     expect(logUsageLabel({ ...log, kind: 'video', videoSeconds: 5, videoResolution: '1080p' })).toBe('5 秒 · 1080p')
   })

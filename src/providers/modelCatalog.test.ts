@@ -13,6 +13,26 @@ describe('model catalog capability normalization', () => {
     expect(readCatalogSnapshot({ modelCatalog: { version: 1, sourceKey: 'source', syncedAt: 10, models } }, 'source')?.models).toEqual(models)
     expect(readCatalogSnapshot({ modelCatalog: { version: 1, sourceKey: 'old', syncedAt: 10, models } }, 'new')).toBeNull()
   })
+  it('normalizes MIME inputs and intersects service tiers by id without leaking private fields', () => {
+    const [a, b] = parseModelCatalog({ data: [
+      { id: 'a', input_modalities: [' TEXT/PLAIN ', 'text', 'image/png', 'audio/wav', 'audio/mpeg', 'application/json'],
+        service_tiers: [{ id: 'priority', name: 'Fast', internal: 1 }, { id: 'ultrafast' }, { id: 'priority' }] },
+      { id: 'b', input_modalities: ['text', 'image/jpeg'], service_tiers: [{ id: 'priority', name: 'Faster' }] },
+    ] })
+    expect(a!.input_modalities).toEqual(['text', 'image', 'audio'])
+    const merged = mergeCatalogModels(a!, { ...b!, id: 'a' })
+    expect(merged.input_modalities).toEqual(['text', 'image'])
+    expect(merged.service_tiers).toEqual([{ id: 'priority', name: 'Fast' }])
+    expect(mergeCatalogModels(a!, { id: 'a' }).service_tiers).toEqual([])
+    expect(mergeCatalogModels({ id: 'a' }, a!).service_tiers).toEqual([])
+  })
+
+  it('does not add a default Fast tier to an observed Astra with no declared tiers', () => {
+    const id = 'gpt-6.3-astra'
+    const models = listOpenAIStyleModels({ allowedProviders: ['openai'], allowedModels: null, providerModels: { openai: [id] },
+      catalogModels: { openai: { [id]: { id } } } }, 'openai')
+    expect(models[0]?.service_tiers).toEqual([])
+  })
   it('distinguishes a valid empty catalog from an invalid response', () => {
     expect(parseModelCatalog({ data: [] })).toEqual([])
     expect(() => parseModelCatalog({ error: 'temporary failure' })).toThrow()

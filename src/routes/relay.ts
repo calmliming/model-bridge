@@ -1,4 +1,5 @@
 import { normalizeCodexPageContext } from '../providers/openai/pageContext'
+import { isRawJSON } from '../http/losslessJson'
 import { registerResponsesUtf8Validation } from '../http/utf8'
 import {
   findConflictingRequestField,
@@ -951,7 +952,7 @@ function isModelUnavailable(provider: string, text: string): boolean {
   if (!['openai', 'sub2api', 'grok', 'deepseek', 'kimi', 'qwen', 'zhipu', 'xiaomi', 'minimax', 'antigravity'].includes(provider)) return false
   const error = parsedErrorObject(text)
   const code = normalizedMessage(error?.code ?? error?.type)
-  if (['model_not_found', 'model_not_available', 'unsupported_model'].includes(code)) return true
+  if (['model_not_found', 'model_not_available', 'unsupported_model', 'model_not_supported'].includes(code)) return true
   const message = normalizedMessage(error?.message)
   return /(?:model[^.\n]{0,160}(?:does not exist|not found|not available|not supported)|unknown model)/i.test(message)
 }
@@ -1608,6 +1609,10 @@ export async function classifyBufferedResponsesFailure(
   }
 
   const serialized = JSON.stringify({ error: terminal.error })
+  if (provider === 'openai' && (terminal.httpStatus == null || [400, 404].includes(terminal.httpStatus)) &&
+      isModelUnavailable(provider, serialized)) {
+    return { penalty: 'error', retryable: true, modelScoped: true, modelUnavailable: true }
+  }
   const hasExplicitReset = terminal.error.resets_at != null || terminal.error.resets_in_seconds != null
   const syntheticStatus = terminal.httpStatus ?? (hasExplicitReset
     ? 429
@@ -2414,8 +2419,10 @@ async function sendCodexModelsManifest(request: FastifyRequest, reply: FastifyRe
       upstream = lastGoodCodexManifest(account.id, clientVersion)
     }
   }
-  if (upstream) {
-    void reply.header('cache-control', 'no-store').send(projectCodexManifest(upstream, apiKey.modelMappings, allowed))
+  if (upstream && account) {
+    const { catalogModels } = await cachedAccountCatalogs(apiKey.accountGroupId, ['openai'],
+      { accountId: account.id, manifest: upstream })
+    void reply.header('cache-control', 'no-store').send(projectCodexManifest(upstream, apiKey.modelMappings, allowed, catalogModels.openai))
     return
   }
   const discovery = await modelDiscoveryKey(request, 'openai')
@@ -2766,6 +2773,12 @@ async function runRelayLoop(
   initialAccount?: RelayAccount,
 ): Promise<void> {
   const apiKey = request.apiKey!
+  if (provider.id === 'gemini' && apiKey.accountGroupId && (apiKey.geminiSearchPricePer1k ?? 0) > 0 &&
+      ['generateContent', 'streamGenerateContent'].includes(parsed.action)) {
+    const search = { model: parsed.model, pricePer1k: apiKey.geminiSearchPricePer1k! }
+    provider = { ...provider, createStreamParser: () => geminiUsage.createStreamParser(search),
+      parseJsonUsage: body => geminiUsage.parseJsonUsage(body, search) }
+  }
   if (parsed.action.startsWith('images.') && provider.id === 'openai') {
     const original = provider
     const decorate = (usage: UsageData): UsageData => ({ ...usage, imageBillingMode: apiKey.imageBillingMode ?? 'both' })
@@ -2785,6 +2798,7 @@ async function runRelayLoop(
   // short capacity burst does not migrate the whole conversation to a
   // cache-cold account.
   let stickyCapacitySpillover = false
+  let unsupportedStickyId: string | null = null
   // sub2api & friends: a transient upstream error means "retry the same account"
   // (the gateway rotates its own backends), not "blackball this credential".
   const relayToRelay = provider.relayToRelay === true
@@ -2970,13 +2984,16 @@ async function runRelayLoop(
         })
       let preflight: PeekResult | undefined
       const invokeUpstream = async (accessToken: string): Promise<Response> => {
-        if (!canReplayOpenAi || connectionResetRetried) return callUpstream(accessToken)
+        preflight = undefined
+        if (!canReplayOpenAi) return callUpstream(accessToken)
         try {
           const response = await callUpstream(accessToken)
           if (!response.ok || !streamStartVerdict) return response
           if (!isNonStreamContentType(response.headers.get('content-type'))) {
             preflight = await peekSseStart(response, streamStartVerdict, STREAM_START_PEEK_MS, acceptsResponsesJson)
-            if (!isUpstreamConnectionReset(preflight.readError)) return preflight.response
+            // Inspect a same-account replay too, so a second read failure
+            // can still be routed to another account before committing output.
+            if (connectionResetRetried || !isUpstreamConnectionReset(preflight.readError)) return preflight.response
             await cancelUpstreamResponse(response)
             await cancelUpstreamResponse(preflight.response)
             throw preflight.readError
@@ -2986,11 +3003,10 @@ async function runRelayLoop(
           catch (error) { if (isUpstreamConnectionReset(error)) throw error }
           return response
         } catch (error) {
-          if (!isUpstreamConnectionReset(error) || reply.raw.headersSent || upstreamSignal()?.aborted) throw error
+          if (connectionResetRetried || !isUpstreamConnectionReset(error) || reply.raw.headersSent || upstreamSignal()?.aborted) throw error
           connectionResetRetried = true
-          preflight = undefined
           request.log.info(`retrying ${provider.id} account ${account.id} after a pre-output connection reset`)
-          return callUpstream(accessToken)
+          return invokeUpstream(accessToken)
         }
       }
       let upstream: Response
@@ -3124,6 +3140,24 @@ async function runRelayLoop(
         }
       }
 
+      // Only the pre-reader sees errors here. Once content passes its
+      // verdict, the streaming writer owns the response and cannot replay it.
+      const readError = preflight?.readError
+      if (readError instanceof UpstreamResourceError || readError instanceof UpstreamMemoryError) throw readError
+      if (readError && canReplayOpenAi && !reply.raw.headersSent && !upstreamSignal()?.aborted &&
+          !(readError instanceof Error && ['AbortError', 'TimeoutError'].includes(readError.name))) {
+        await cancelUpstreamResponse(upstream)
+        const response = Response.json({ error: { type: 'upstream_error', code: 'upstream_stream_read_error',
+          message: 'Upstream stream was interrupted before output.' } }, { status: 502 })
+        if (attempt < maxAttempts - 1) {
+          lastRoutingFailure = { response, meta }
+          continue
+        }
+        if (wantStream) await sendStreaming(reply, response, meta, provider)
+        else await sendBuffered(reply, response, meta, provider)
+        return
+      }
+
       const failure = provider.classifyUpstreamFailure
         ? await provider.classifyUpstreamFailure(upstream, parsed.model)
         : await classifyUpstreamFailure(provider.id, upstream, parsed.model)
@@ -3132,6 +3166,7 @@ async function runRelayLoop(
         ? { response: new Response(await readErrorText(upstream), { status: upstream.status, headers: upstream.headers }), meta }
         : null
 
+      if (provider.id === 'openai' && isStickySelection && failure.modelUnavailable) unsupportedStickyId = account.id
       if (failure.retryable && !lastAttempt) {
         const scoped = scopeFailureForRequest(failure, account.id)
         const retryMode = await applyFailureSideEffects(
@@ -3187,8 +3222,10 @@ async function runRelayLoop(
       const bufferedFailure = streamFailure ?? (!wantStream
         ? await inspectBufferedUpstreamFailure(upstream, provider, parsed.model)
         : null)
-      let skipStickyBind = false
+      let skipStickyBind = account.preserveStickyBinding ||
+        (!account.stickyAccountUnavailable && unsupportedStickyId !== null && account.stickyAccountId === unsupportedStickyId)
       if (bufferedFailure) {
+        if (provider.id === 'openai' && isStickySelection && bufferedFailure.modelUnavailable) unsupportedStickyId = account.id
         const emptyResponse = bufferedFailure.reasoningOnly
           ? Response.json({ error: OPENAI_EMPTY_RESPONSE_ERROR }, { status: 502 }) : null
         if (emptyResponse) lastRoutingFailure = { response: emptyResponse, meta }
@@ -4312,6 +4349,7 @@ function summarizeRequestInput(body: Record<string, unknown>): string | null {
 }
 
 function sanitizeRequestValue(value: unknown): unknown {
+  if (isRawJSON(value)) return value
   if (Array.isArray(value)) return value.map(sanitizeRequestValue)
   if (!value || typeof value !== 'object') return value
   if ((value as { type?: unknown }).type === 'input_audio') return { type: 'input_audio', data: '[redacted]' }

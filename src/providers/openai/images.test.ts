@@ -49,24 +49,26 @@ describe('OpenAI Images request parsing', () => {
     }, 'application/json', 'edits')).toThrow(/mask\.file_id is not supported/)
   })
 
-  it('parses multipart edit uploads without exposing raw bytes in the summary', () => {
-    const boundary = 'model-bridge-test-boundary'
-    const body = Buffer.concat([
-      Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="prompt"\r\n\r\nreplace the sky\r\n`),
-      Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="image"; filename="source.png"\r\nContent-Type: image/png\r\n\r\n`),
-      Buffer.from([0x89, 0x50, 0x4e, 0x47]),
-      Buffer.from(`\r\n--${boundary}--\r\n`),
-    ])
-    const parsed = parseOpenAIImagesRequest(
-      body,
-      `multipart/form-data; boundary=${boundary}`,
-      'edits',
-    )
+  it.each(['name="image"; filename="source.png"', 'filename="cat; name*=v1; name=mask.jpg"; name="image"'])(
+    'parses multipart edit files using the validated field name %s', disposition => {
+      const boundary = 'model-bridge-test-boundary'
+      const body = Buffer.concat([
+        Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="prompt"\r\n\r\nreplace the sky\r\n`),
+        Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; ${disposition}\r\nContent-Type: image/png\r\n\r\n`),
+        Buffer.from([0x89, 0x50, 0x4e, 0x47]),
+        Buffer.from(`\r\n--${boundary}--\r\n`),
+      ])
+      const parsed = parseOpenAIImagesRequest(
+        body,
+        `multipart/form-data; boundary=${boundary}`,
+        'edits',
+      )
 
-    expect(parsed.images).toEqual([{ image_url: 'data:image/png;base64,iVBORw==' }])
-    expect(summarizeOpenAIImagesRequest(parsed)).toContain('"image_inputs":1')
-    expect(summarizeOpenAIImagesRequest(parsed)).not.toContain('iVBORw')
-  })
+      expect(parsed.images).toEqual([{ image_url: 'data:image/png;base64,iVBORw==' }])
+      expect(summarizeOpenAIImagesRequest(parsed)).toContain('"image_inputs":1')
+      expect(summarizeOpenAIImagesRequest(parsed)).not.toContain('iVBORw')
+    },
+  )
 })
 
 describe('OpenAI Images Responses bridge', () => {

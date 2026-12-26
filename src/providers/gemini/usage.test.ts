@@ -202,3 +202,32 @@ describe('Gemini usage parsing', () => {
     expect(stepsOnly.imageCount).toBe(2)
   })
 })
+
+describe('Gemini opt-in search billing', () => {
+  const config = { model: 'gemini-3.5-flash-lite', pricePer1k: 14 }
+  const frame = { candidates: [
+    { groundingMetadata: { webSearchQueries: [' first ', 'first', '', null, 3] } },
+    { groundingMetadata: { webSearchQueries: ['second', 'first'] } },
+  ] }
+  it('deduplicates per response over all candidates and frames, retaining only counts and rate', () => {
+    const parser = createStreamParser(config)
+    parser.feed(frame)
+    parser.feed(frame)
+    parser.feed({ candidates: [{ grounding_metadata: { web_search_queries: [' third ', 'second'] } }] })
+    expect(parser.result().geminiSearch).toEqual({ count: 3, pricePer1k: 14 })
+    expect(parseJsonUsage(frame, config).geminiSearch).toEqual({ count: 2, pricePer1k: 14 })
+    expect(parseJsonUsage(frame).geminiSearch).toBeUndefined()
+    expect(parseJsonUsage(frame, { ...config, pricePer1k: 0 }).geminiSearch).toBeUndefined()
+  })
+  it('uses actual response models, excludes 2.x, conflicting models and image outputs', () => {
+    const parser = createStreamParser(config)
+    parser.feed({ ...frame, modelVersion: 'models/gemini-3.5-flash-lite' })
+    parser.feed({ modelVersion: 'gemini-4-neon' })
+    expect(parser.result().geminiSearch).toBeUndefined()
+    expect(parseJsonUsage({ ...frame, modelVersion: 'gemini-2.5-flash' }, config).geminiSearch).toBeUndefined()
+    expect(parseJsonUsage(frame, { ...config, model: 'gemini-2.5-flash' }).geminiSearch).toBeUndefined()
+    expect(parseJsonUsage({ candidates: [...frame.candidates,
+      { content: { parts: [{ inlineData: { mimeType: 'image/png', data: 'abcd' } }] } },
+    ] }, config).geminiSearch).toBeUndefined()
+  })
+})

@@ -14,6 +14,7 @@ import {
   updateAccountQuota,
 } from './manager'
 import {
+  claudeQuotaRecovered,
   extractAccountQuota,
   extractClaudeOAuthUsageQuota,
   isQuotaWindowRecovered,
@@ -25,6 +26,7 @@ import {
 import { getQuotaAutopausePercent } from '../db/settings'
 import {
   clearAccountCooldown,
+  clearObservedClaudeCooldown,
   clearAccountModelCooldown,
   markAccountUsed,
   modelCooldownUntil,
@@ -108,6 +110,7 @@ export class AccountTestError extends Error {
 
 interface ProviderTestOutcome {
   message: string
+  claudeUsage?: AccountQuotaSnapshot | null
   quota?: AccountQuotaSnapshot | null
   metadata?: Record<string, unknown>
 }
@@ -215,10 +218,11 @@ async function testClaude(accessToken: string): Promise<ProviderTestOutcome> {
     },
   })
   if (!response.ok) await assertOk(response)
-  const data = await response.json()
+  const claudeUsage = extractClaudeOAuthUsageQuota(await response.json())
   return {
     message: 'Claude 账号可访问用量接口',
-    quota: extractClaudeOAuthUsageQuota(data) ?? extractAccountQuota('claude', response.headers),
+    claudeUsage,
+    quota: claudeUsage ?? extractAccountQuota('claude', response.headers),
   }
 }
 
@@ -520,6 +524,18 @@ export async function testAccountConnectivity(id: string): Promise<AccountTestRe
   let message = result.message
   if (cooldownUntil) {
     await penalizeAccount(account.id, 'rate_limited', cooldownUntil)
+  } else if (account.provider === 'claude') {
+    if (account.status === 'rate_limited' || account.status === 'error') {
+      if (claudeQuotaRecovered(result.claudeUsage, threshold) &&
+          await clearObservedClaudeCooldown(account)) {
+        await markAccountUsed(account.id)
+        message += '（已解除限流冷却，账号恢复调度）'
+      } else {
+        message += '（额度未确认恢复或账号状态已变化，未解除冷却）'
+      }
+    } else {
+      await markAccountUsed(account.id)
+    }
   } else {
     // A manual test that succeeds is an operator vouching for the account, so
     // clear any leftover rate_limited / error cooldown. markAccountUsed alone

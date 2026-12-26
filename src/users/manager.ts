@@ -65,6 +65,7 @@ export interface UserUsageLog {
   imageInputTokens: number
   imageCacheReadTokens: number
   imageOutputTokens: number
+  geminiSearchCount: number
   imageCount: number
   imageSize: string | null
   imageModel: string | null
@@ -142,6 +143,7 @@ function asUsageLog(row: Record<string, unknown>): UserUsageLog {
     imageInputTokens: Number(row.image_input_tokens ?? 0),
     imageCacheReadTokens: Number(row.image_cache_read_tokens ?? 0),
     imageOutputTokens: Number(row.image_output_tokens ?? 0),
+    geminiSearchCount: Number(row.gemini_search_count ?? 0),
     imageCount: Number(row.image_count ?? 0),
     imageSize: (row.image_size as string | null) ?? null,
     imageModel: (row.image_model as string | null) ?? null,
@@ -451,6 +453,7 @@ export async function listUserUsage(
               l.input_tokens, l.output_tokens, l.reasoning_tokens, l.cache_create_tokens,
               l.cache_read_tokens, l.image_input_tokens, l.image_output_tokens,
               l.image_cache_read_tokens,
+              l.billing_price->'geminiSearch'->>'count' AS gemini_search_count,
               l.image_count, l.image_size, l.image_model, l.video_seconds, l.video_resolution, l.cost, l.request_input, l.subscription_points,
               CASE WHEN l.api_key_id LIKE 'studio:%' THEN '创作工作台' ELSE k.name END AS api_key_name
        FROM usage_logs l

@@ -43,6 +43,16 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks())
 
 describe('pickAccount with prefer_soonest_reset', () => {
+  it('preserves a healthy sticky account only for an incompatible model or image tier', async () => {
+    mocks.stickyAccountId = 'bound'
+    const bound = candidate('bound', { metadata: { modelCooldowns: { side: NOW + 5000 }, imageSizeTiers: ['1K'] } })
+    mocks.rows = [bound, candidate('fallback')]
+    expect(await pickAccount('openai', [], 'session', null, 'side')).toMatchObject({ id: 'fallback', preserveStickyBinding: true })
+    expect(await pickAccount('openai', [], 'session', null, 'main', '4K')).toMatchObject({ id: 'fallback', preserveStickyBinding: true })
+    bound.cooldownUntil = NOW + 5000
+    expect(await pickAccount('openai', [], 'session', null, 'side')).toMatchObject({ id: 'fallback', preserveStickyBinding: false })
+  })
+
   it('carries the binding observed at selection through both reuse and failover', async () => {
     mocks.rows = [candidate('bound'), candidate('fallback', { effectiveWeight: 10 })]
     mocks.stickyAccountId = 'bound'

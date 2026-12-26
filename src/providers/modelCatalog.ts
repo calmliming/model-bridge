@@ -1,9 +1,41 @@
+export interface CatalogTier { id: string; name?: string; description?: string }
+
+export function normalizeModalities(values: unknown[]): string[] {
+  const modes = new Set<string>()
+  for (const value of values) {
+    if (typeof value !== 'string') continue
+    const mode = value.trim().toLowerCase().split('/', 1)[0]!
+    if (['text', 'image', 'audio', 'video'].includes(mode)) modes.add(mode)
+  }
+  return [...modes]
+}
+
+export function catalogTierId(raw: unknown): string | undefined {
+  const id = typeof raw === 'string' ? raw : object(raw)?.id
+  return typeof id === 'string' && /^[a-z0-9._-]{1,64}$/i.test(id.trim()) ? id.trim() : undefined
+}
+
+function parseTiers(raw: unknown): CatalogTier[] {
+  const tiers = new Map<string, CatalogTier>()
+  for (const item of Array.isArray(raw) ? raw : []) {
+    const id = catalogTierId(item)
+    if (!id || tiers.has(id)) continue
+    const row = object(item)
+    tiers.set(id, { id,
+      ...(typeof row?.name === 'string' ? { name: row.name.slice(0, 100) } : {}),
+      ...(typeof row?.description === 'string' ? { description: row.description.slice(0, 300) } : {}),
+    })
+  }
+  return [...tiers.values()]
+}
+
 export interface CatalogModel {
   id: string
   display_name?: string
   context_window?: number
   max_context_window?: number
   input_modalities?: string[]
+  service_tiers?: CatalogTier[]
   supported_reasoning_levels?: Array<{ effort: string; description: string }>
 }
 export interface CatalogSnapshot { version: 1; sourceKey: string; syncedAt: number; models: CatalogModel[] }
@@ -35,9 +67,8 @@ export function parseModelCatalog(payload: unknown): CatalogModel[] {
       const value = row[field]
       if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && value <= 100_000_000) model[field] = value
     }
-    if (Array.isArray(row.input_modalities)) {
-      model.input_modalities = [...new Set(row.input_modalities.filter((m): m is string => typeof m === 'string' && ['text', 'image', 'audio', 'video'].includes(m)))]
-    }
+    if (Array.isArray(row.input_modalities)) model.input_modalities = normalizeModalities(row.input_modalities)
+    if (Object.hasOwn(row, 'service_tiers')) model.service_tiers = parseTiers(row.service_tiers)
     if (Array.isArray(row.supported_reasoning_levels)) {
       const levels = new Map<string, { effort: string; description: string }>()
       for (const raw of row.supported_reasoning_levels) {
@@ -72,6 +103,10 @@ export function mergeCatalogModels(left: CatalogModel, right: CatalogModel): Cat
     if (left[field] != null && right[field] != null) result[field] = Math.min(left[field], right[field])
   }
   if (left.input_modalities && right.input_modalities) result.input_modalities = left.input_modalities.filter(m => right.input_modalities!.includes(m))
+  if (left.service_tiers || right.service_tiers) {
+    const ids = new Set(right.service_tiers?.map(tier => tier.id))
+    result.service_tiers = (left.service_tiers ?? []).filter(tier => ids.has(tier.id))
+  }
   if (left.supported_reasoning_levels && right.supported_reasoning_levels) {
     result.supported_reasoning_levels = left.supported_reasoning_levels.filter(l => right.supported_reasoning_levels!.some(r => r.effort === l.effort))
   }

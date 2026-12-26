@@ -234,8 +234,46 @@ function totalObservedImages(buckets: Map<string, ImageBucket>): number {
   return count
 }
 
-/** Extracts usage from a (already-unwrapped) standard Gemini response body. */
-export function parseJsonUsage(body: unknown): UsageData {
+interface SearchBilling { model: string; pricePer1k: number }
+
+/** One meter per attempt. Do not retain the query text or count stream repeats. */
+function searchMeter(config?: SearchBilling) {
+  if (!config || !Number.isFinite(config.pricePer1k) || config.pricePer1k <= 0) return
+  const queries = new Set<string>()
+  let reportedModel = ''
+  let conflict = false
+  return {
+    observe(raw: unknown) {
+      const root = recordOf(raw)
+      if (!root) return
+      for (const name of [root.modelVersion, root.model_version, root.model]) {
+        if (typeof name !== 'string' || !name.trim()) continue
+        const model = name.trim().toLowerCase().replace(/^models\//, '')
+        if (reportedModel && model !== reportedModel) conflict = true
+        reportedModel = model
+      }
+      if (conflict || !Array.isArray(root.candidates)) return
+      for (const candidate of root.candidates) {
+        const row = recordOf(candidate)
+        const metadata = recordOf(row?.groundingMetadata ?? row?.grounding_metadata)
+        const values = metadata?.webSearchQueries ?? metadata?.web_search_queries
+        if (!Array.isArray(values)) continue
+        for (const query of values) {
+          if (typeof query === 'string' && query.trim()) queries.add(createHash('sha256').update(query.trim()).digest('base64'))
+        }
+      }
+    },
+    apply(usage: UsageData) {
+      if (!queries.size || conflict || usage.imageCount) return
+      const model = reportedModel || config.model
+      const major = /(?:^|\/)gemini-(\d+)[.-]/i.exec(model)?.[1]
+      if (major && Number(major) >= 3) usage.geminiSearch = { count: queries.size, pricePer1k: config.pricePer1k }
+    },
+  }
+}
+
+/** Extracts usage from an already-unwrapped Gemini response body. */
+export function parseJsonUsage(body: unknown, search?: SearchBilling): UsageData {
   const reported: GeminiUsageMetadata = {}
   mergeReportedUsage(reported, body)
   const usage = mapUsage(reported)
@@ -243,6 +281,9 @@ export function parseJsonUsage(body: unknown): UsageData {
   observeImages(buckets, body)
   const imageCount = totalObservedImages(buckets)
   if (imageCount > 0) usage.imageCount = imageCount
+  const meter = searchMeter(search)
+  meter?.observe(body)
+  meter?.apply(usage)
   return usage
 }
 
@@ -250,13 +291,15 @@ export function parseJsonUsage(body: unknown): UsageData {
  * Accumulates usage from a Gemini streaming response. Each chunk may carry
  * `usageMetadata`; merge raw counters before splitting cache and thought usage.
  */
-export function createStreamParser() {
+export function createStreamParser(search?: SearchBilling) {
+  const meter = searchMeter(search)
   const reported: GeminiUsageMetadata = {}
   const tracker = createGeminiResponseTracker()
   const buckets = new Map<string, ImageBucket>()
   return {
     feed(event: unknown): void {
       tracker.feed(event)
+      meter?.observe(event)
       observeImages(buckets, event)
       mergeReportedUsage(reported, event)
     },
@@ -264,6 +307,7 @@ export function createStreamParser() {
       const usage = mapUsage(reported)
       const imageCount = totalObservedImages(buckets)
       if (imageCount > 0) usage.imageCount = imageCount
+      meter?.apply(usage)
       return usage
     },
     failure: tracker.failure,

@@ -157,10 +157,11 @@ function contentToResponsesParts(
 
     if (contentType !== 'input_text') continue
 
-    if (allowAudio && type === 'input_audio') {
+    if (type === 'input_audio' && allowAudio) {
       const audio = part.input_audio as { data?: unknown; format?: unknown } | undefined
       const mime = audio?.format === 'mp3' ? 'audio/mpeg' : audio?.format === 'wav' ? 'audio/wav' : null
-      if (!mime || typeof audio?.data !== 'string' || !audio.data.length) {
+      if (!mime || typeof audio?.data !== 'string' || audio.data.length % 4 !== 0 ||
+          !/^[A-Za-z0-9+/]+={0,2}$/.test(audio.data)) {
         throw new ProviderRequestError('invalid_audio', 'Chat input_audio requires base64 data and format mp3 or wav.')
       }
       parts.push({ type: 'input_audio', audio_url: `data:${mime};base64,${audio.data}` })
@@ -256,6 +257,16 @@ export function chatCompletionsToResponses(request: Record<string, unknown>): Re
   for (const message of messages) {
     if (message.role !== 'tool') flushImages()
     const role = typeof message.role === 'string' ? message.role : 'user'
+    const content = Array.isArray(message.content) ? message.content : [message.content]
+    for (const part of content) {
+      if (!part || typeof part !== 'object' || (part.type !== 'input_audio' && !Object.hasOwn(part, 'input_audio'))) continue
+      if (!allowAudio || role !== 'user') {
+        throw new ProviderRequestError('unsupported_audio', 'This model or message role does not support Chat input_audio.')
+      }
+      if (!Array.isArray(message.content) || part.type !== 'input_audio') {
+        throw new ProviderRequestError('invalid_audio', 'Chat input_audio must be a typed content part.')
+      }
+    }
     const text = contentToText(message.content)
 
     if (role === 'system' || role === 'developer') {
@@ -554,6 +565,7 @@ const RESPONSES_PREAMBLE_EVENTS = new Set([
   'codex.rate_limits',
   'codex.response.metadata',
   'keepalive',
+  'ping',
 ])
 
 function responseRecord(raw: unknown): Record<string, unknown> | null {

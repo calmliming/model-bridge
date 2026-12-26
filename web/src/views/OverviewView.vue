@@ -82,6 +82,8 @@ interface DashboardRecentLog {
   imageInputCost: number
   imageOutputCost: number
   imageCacheReadCost: number
+  geminiSearchCount?: number
+  geminiSearchCost?: number
   imageCount: number
   imageRequestCost: number
   videoSeconds: number
@@ -517,6 +519,7 @@ function costBreakdown(row: DashboardRecentLog): { label: string; value: string;
     { label: '输入费用', value: formatLogCost(row.inputCost) },
     { label: '输出费用', value: formatLogCost(row.outputCost) },
   ]
+  if (row.geminiSearchCount) rows.push({ label: `Google 搜索（${row.geminiSearchCount} 次）`, value: formatLogCost(row.geminiSearchCost ?? 0) })
   if (row.cacheCreateCost > 0) rows.push({ label: '缓存写入费用', value: formatLogCost(row.cacheCreateCost) })
   if (row.cacheReadCost > 0) rows.push({ label: '缓存读取费用', value: formatLogCost(row.cacheReadCost) })
   if (row.imageInputCost > 0) rows.push({ label: '图片输入费用', value: formatLogCost(row.imageInputCost) })

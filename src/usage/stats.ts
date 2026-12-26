@@ -94,6 +94,8 @@ export interface DashboardRecentLog {
   imageInputTokens: number
   imageCacheReadTokens: number
   imageOutputTokens: number
+  geminiSearchCount?: number
+  geminiSearchCost?: number
   imageCount: number
   imageSize: string | null
   imageModel: string | null
@@ -268,6 +270,7 @@ function asDashboardRecentLog(row: Record<string, unknown>): DashboardRecentLog 
   const model = (row.model as string | null) ?? null
   const ts = toNum(row.ts)
   const snapshot = row.billingprice as {
+    geminiSearch?: { count: number; pricePer1k: number }
     price?: TierPrice | null
     imagePrice?: TierPrice | null
     cacheCreate1hTokens?: number
@@ -319,6 +322,10 @@ function asDashboardRecentLog(row: Record<string, unknown>): DashboardRecentLog 
     imageInputTokens,
     imageCacheReadTokens,
     imageOutputTokens,
+    ...(snapshot?.geminiSearch ? {
+      geminiSearchCount: snapshot.geminiSearch.count,
+      geminiSearchCost: roundUsd(snapshot.geminiSearch.count * snapshot.geminiSearch.pricePer1k / 1000),
+    } : {}),
     imageCount: toNum(row.imagecount),
     imageSize: (row.imagesize as string | null) ?? null,
     imageModel,

@@ -654,7 +654,7 @@ export const MODEL_CATALOG: PlazaModel[] = ([
     provider: 'gemini',
     categories: ['chat', 'lightweight', 'multimodal'],
     tags: ['稳定版', '低延迟', '低成本'],
-    description: 'Google 当前最经济的稳定模型，适合高吞吐子任务、抽取、翻译与文档解析。',
+    description: '适合高吞吐子任务、抽取、翻译与文档解析。Priority 档输入、输出和缓存读取按标准价的 1.8 倍计费。',
     context: '1M',
     inputPrice: 0.3,
     outputPrice: 2.5,

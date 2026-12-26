@@ -298,6 +298,7 @@ export function listOpenAIStyleModels(key: ModelDiscoveryKey, requested?: Provid
       ...(vision || claude56 ? { input_modalities: ['text', 'image'] } : {}),
       ...(astra && !capability ? { input_modalities: ['text', 'image', 'audio'] } : {}),
       ...capability,
+      ...(astra && capability && !capability.service_tiers ? { service_tiers: [] } : {}),
       ...(astra && (!capability || astra.effort) ? {
         supported_reasoning_levels: levels.map(effort => ({ effort, description: effort })),
       } : {}),

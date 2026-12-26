@@ -14,6 +14,7 @@ export interface AuthedApiKey {
   allowedModels: string[] | null
   modelMappings: Record<string, string> | null
   accountGroupId: string | null
+  geminiSearchPricePer1k?: number
   imageBillingMode?: 'tokens' | 'per_image' | 'both'
   groupMultiplier: number
   groupAllowedModels?: string[] | null
@@ -110,6 +111,7 @@ async function authenticateApiKey(request: FastifyRequest, reply: FastifyReply, 
     accountGroupId: record.accountGroupId ?? null,
     imageBillingMode: (record.imageBillingMode ?? 'both') as 'tokens' | 'per_image' | 'both',
     groupMultiplier: record.groupMultiplier ?? 1,
+    geminiSearchPricePer1k: record.geminiSearchPricePer1k ?? 0,
     groupAllowedModels: record.groupAllowedModels ?? null,
     rateLimit: record.rateLimit ?? null,
     concurrencyLimit: record.concurrencyLimit ?? null,

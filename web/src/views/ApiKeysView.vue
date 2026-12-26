@@ -49,6 +49,7 @@ interface AccountGroup {
   name: string
   description: string | null
   rateMultiplier: number
+  geminiSearchPricePer1k?: number
   accountCount: number
   providers: string[]
   createdAt: number
@@ -80,7 +81,8 @@ const adminUserId = computed(() => users.value.find((u) => u.isAdmin)?.id ?? nul
 
 const groupSelectOptions = computed(() =>
   groups.value.map((g) => ({
-    label: g.rateMultiplier === 1 ? g.name : `${g.name} ×${g.rateMultiplier}`,
+    label: (g.rateMultiplier === 1 ? g.name : `${g.name} ×${g.rateMultiplier}`) +
+      (g.geminiSearchPricePer1k ? ` · Gemini 搜索 $${g.geminiSearchPricePer1k}/千次（倍率前）` : ''),
     value: g.id
   }))
 )

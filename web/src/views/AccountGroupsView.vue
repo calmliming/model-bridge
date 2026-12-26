@@ -14,6 +14,7 @@ interface GroupInfo {
   name: string
   description: string | null
   rateMultiplier: number
+  geminiSearchPricePer1k: number
   allowedModels: string[] | null
   accountCount: number
   createdAt: number
@@ -113,17 +114,17 @@ async function load() {
 const showForm = ref(false)
 const saving = ref(false)
 const editingId = ref<string | null>(null)
-const form = ref<{ name: string; description: string; rateMultiplier: number | null; modelRestriction: boolean; allowedModelsText: string }>({
+const form = ref<{ name: string; description: string; rateMultiplier: number | null; geminiSearchPricePer1k: number | null; modelRestriction: boolean; allowedModelsText: string }>({
   name: '',
   description: '',
-  rateMultiplier: 1, modelRestriction: false, allowedModelsText: '',
+  rateMultiplier: 1, geminiSearchPricePer1k: 0, modelRestriction: false, allowedModelsText: '',
 })
 
 const formTitle = computed(() => (editingId.value ? '编辑分组' : '新建分组'))
 
 function openCreate() {
   editingId.value = null
-  form.value = { name: '', description: '', rateMultiplier: 1, modelRestriction: false, allowedModelsText: '' }
+  form.value = { name: '', description: '', rateMultiplier: 1, geminiSearchPricePer1k: 0, modelRestriction: false, allowedModelsText: '' }
   showForm.value = true
 }
 
@@ -133,6 +134,7 @@ function openEdit(group: GroupInfo) {
     name: group.name,
     description: group.description ?? '',
     rateMultiplier: group.rateMultiplier,
+    geminiSearchPricePer1k: group.geminiSearchPricePer1k ?? 0,
     modelRestriction: group.allowedModels != null,
     allowedModelsText: (group.allowedModels ?? []).join('\n'),
   }
@@ -149,6 +151,11 @@ async function submitForm() {
     message.warning('请填写有效倍率')
     return
   }
+  const geminiSearchPricePer1k = form.value.geminiSearchPricePer1k
+  if (geminiSearchPricePer1k == null || !Number.isFinite(geminiSearchPricePer1k) || geminiSearchPricePer1k < 0 || geminiSearchPricePer1k > 1_000_000) {
+    message.warning('请输入 0 至 1,000,000 之间的搜索单价，填 0 关闭收费')
+    return
+  }
   const allowedModels = form.value.modelRestriction
     ? [...new Set(form.value.allowedModelsText.split(/[\n,，]/).map(x => x.trim()).filter(Boolean))] : null
   if (allowedModels && !allowedModels.length) {
@@ -162,6 +169,7 @@ async function submitForm() {
         name: form.value.name.trim(),
         description: form.value.description.trim() || null,
         rateMultiplier: multiplier,
+        geminiSearchPricePer1k,
         allowedModels,
       })
       message.success('分组已更新')
@@ -170,6 +178,7 @@ async function submitForm() {
         name: form.value.name.trim(),
         description: form.value.description.trim() || undefined,
         rateMultiplier: multiplier,
+        geminiSearchPricePer1k,
         allowedModels,
       })
       message.success('分组已创建')
@@ -425,7 +434,7 @@ onMounted(() => {
       <article v-for="group in filteredGroups" :key="group.id" class="card min-w-0 p-4"><div class="flex justify-between gap-3"><h2 class="min-w-0 break-words font-semibold">{{ group.name }}</h2><UiTag :type="rateMultiplierType(group.rateMultiplier)">×{{ group.rateMultiplier }}</UiTag></div><p class="mt-3 text-sm text-gray-500">{{ group.accountCount }} 个账号 · 关联 {{ relatedKeys == null ? '—' : keysForGroup(group.id).length }} 个 Key</p><p v-if="!group.accountCount" class="mt-2 text-sm text-amber-700">尚未配置上游账号，当前分组无法调度。</p><div class="mt-4 flex gap-2"><UiButton size="small" :type="group.accountCount ? 'default' : 'primary'" @click="openMembers(group)">{{ group.accountCount ? '管理成员' : '添加成员' }}</UiButton><UiButton size="small" secondary @click="groupDetails = group">分组详情</UiButton></div></article>
     </div>
     <UiModal :show="!!groupDetails" :title="groupDetails?.name || '分组详情'" :width="520" @update:show="(shown: boolean) => { if (!shown) groupDetails = null }">
-      <template v-if="groupDetails"><p class="text-sm text-gray-500">{{ groupDetails.description || '暂无分组说明' }}</p><dl class="my-4 grid grid-cols-2 gap-3 text-sm"><div><dt class="text-gray-500">计费倍率</dt><dd>×{{ groupDetails.rateMultiplier }}</dd></div><div><dt class="text-gray-500">创建时间</dt><dd>{{ formatTime(groupDetails.createdAt) }}</dd></div></dl><h3 class="text-sm font-semibold">关联 API Key</h3><p class="mt-2 break-words text-sm text-gray-500">{{ relatedKeys == null ? '关联信息暂时无法加载' : keysForGroup(groupDetails.id).map(key => key.name).join('、') || '暂无绑定的 Key' }}</p><RouterLink to="/keys" class="mt-3 inline-block text-sm text-primary-700" @click="groupDetails = null">前往 API Keys →</RouterLink></template>
+      <template v-if="groupDetails"><p class="text-sm text-gray-500">{{ groupDetails.description || '暂无分组说明' }}</p><dl class="my-4 grid grid-cols-2 gap-3 text-sm"><div><dt class="text-gray-500">计费倍率</dt><dd>×{{ groupDetails.rateMultiplier }}</dd></div><div><dt class="text-gray-500">创建时间</dt><dd>{{ formatTime(groupDetails.createdAt) }}</dd></div></dl><p v-if="groupDetails.geminiSearchPricePer1k" class="mb-4 text-sm">Gemini 搜索单价为每千次 {{ groupDetails.geminiSearchPricePer1k }} 美元，另计分组倍率。</p><h3 class="text-sm font-semibold">关联 API Key</h3><p class="mt-2 break-words text-sm text-gray-500">{{ relatedKeys == null ? '关联信息暂时无法加载' : keysForGroup(groupDetails.id).map(key => key.name).join('、') || '暂无绑定的 Key' }}</p><RouterLink to="/keys" class="mt-3 inline-block text-sm text-primary-700" @click="groupDetails = null">前往 API Keys →</RouterLink></template>
       <template #footer><UiButton secondary @click="manageGroup('members')">管理成员</UiButton><UiButton secondary @click="manageGroup('edit')">编辑分组</UiButton><UiButton quaternary type="error" @click="manageGroup('delete')">删除</UiButton></template>
     </UiModal>
 
@@ -448,6 +457,9 @@ onMounted(() => {
         </UiFormItem>
         <UiFormItem v-if="form.modelRestriction" label="允许的模型" hint="每行一个或用逗号分隔；模型映射的来源名称也须在此允许。">
           <UiInput v-model:value="form.allowedModelsText" type="textarea" :autosize="{ minRows: 3, maxRows: 8 }" placeholder="MiniMax-*&#10;claude-sonnet-*" />
+        </UiFormItem>
+        <UiFormItem label="Gemini 搜索单价（美元 / 千次）" hint="填 0 关闭。仅原生 Gemini 3 及以上的非图片响应按去重后的搜索词数计费，费用适用分组倍率。">
+          <UiInputNumber v-model:value="form.geminiSearchPricePer1k" :min="0" :max="1000000" :step="0.01" />
         </UiFormItem>
         <UiFormItem label="计费倍率（1 = 原价，<1 折扣，>1 溢价）">
           <UiInputNumber

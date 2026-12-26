@@ -8,6 +8,13 @@ import {
 } from './chat'
 
 describe('chatCompletionsToClaudeMessages', () => {
+  it('preserves large integer tool arguments when converting Chat history to Messages', () => {
+    const args = '{"id":1234567890123456789}'
+    const out = chatCompletionsToClaudeMessages({ model: 'claude-sonnet-5-6', messages: [
+      { role: 'assistant', tool_calls: [{ id: 'call-1', type: 'function', function: { name: 'lookup', arguments: args } }] },
+    ] })
+    expect(JSON.stringify(out)).toContain(args)
+  })
   it('maps Claude 5.6 effort, speed and an explicit no-tools policy', () => {
     const input = { model: 'claude-opus-5-6', speed: 'fast', reasoning_effort: 'high', tool_choice: 'none', messages: [] }
     expect(chatCompletionsToClaudeMessages(input)).toMatchObject({ speed: 'fast', output_config: { effort: 'high' }, tool_choice: { type: 'none' } })

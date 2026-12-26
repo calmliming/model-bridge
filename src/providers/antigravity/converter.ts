@@ -173,9 +173,71 @@ export function messagesToGemini(body: Record<string, unknown>, model: string): 
   return { ...sanitizeGeminiBody(result, model), stream: body.stream === true, ...(body.metadata ? { metadata: body.metadata } : {}) }
 }
 
+// Some clients omit tool IDs when replaying Gemini history. Pair only within
+// the latest model turn. Copy edited nodes so retrying the same input is stable.
+function pairToolHistory(contents: unknown[]): unknown[] {
+  const callIds = new Set<string>()
+  const resultIds = new Set<string>()
+  const idOf = (part: Record<string, unknown> | null) =>
+    typeof part?.id === 'string' && part.id.trim() ? part.id : undefined
+  let needsPairing = false
+  for (const raw of contents) {
+    const parts = object(raw)?.parts
+    if (!Array.isArray(parts)) continue
+    for (const part of parts) {
+      const call = object(part?.functionCall)
+      const result = object(part?.functionResponse)
+      if (!call && !result) continue
+      const id = idOf(call ?? result)
+      if (id) (call ? callIds : resultIds).add(id)
+      else needsPairing = true
+    }
+  }
+  if (!needsPairing) return contents
+  // Reserve all explicit pairs before consuming anonymous replies in order.
+  // A reply can arrive before another reply with an explicit matching ID.
+  const pending = new Map<string, Record<string, unknown>[]>()
+  return contents.map((raw, turn) => {
+    const content = object(raw)
+    if (!content) return raw
+    if (content.role === 'model') pending.clear()
+    if (!Array.isArray(content.parts)) return raw
+    const parts = content.parts.map((part, pos) => {
+      const call = object(part?.functionCall)
+      if (call && typeof call.name === 'string') {
+        const original = idOf(call)
+        if (original && resultIds.has(original)) return part
+        const queue = pending.get(call.name) ?? []
+        pending.set(call.name, queue)
+        if (original) { queue.push(call); return part }
+        let id = `call_${turn}_${pos}`
+        while (callIds.has(id) || resultIds.has(id)) id += '_'
+        const copy = { ...call, id }
+        queue.push(copy)
+        return { ...part, functionCall: copy }
+      }
+      const response = object(part?.functionResponse)
+      if (!response || typeof response.name !== 'string') return part
+      const queue = pending.get(response.name)
+      if (!queue?.length) return part
+      const existing = idOf(response)
+      if (existing) {
+        if (callIds.has(existing)) return part
+        // Only a generated call can adopt an ID provided by the response.
+        const index = queue.findIndex(item => !callIds.has(String(item.id)))
+        if (index >= 0) queue.splice(index, 1)[0]!.id = existing
+        return part
+      }
+      return { ...part, functionResponse: { ...response, id: queue.shift()!.id } }
+    })
+    return { ...content, parts }
+  })
+}
+
 export function prepareAntigravityGemini(body: Record<string, unknown>, model: string): Record<string, unknown> {
   if (body.systemInstruction !== undefined) body = { ...body, systemInstruction: neutralizeSystemInstruction(body.systemInstruction) }
   const cleaned = { ...sanitizeGeminiBody(body, model) }
+  if (Array.isArray(cleaned.contents)) cleaned.contents = pairToolHistory(cleaned.contents)
   const tools = Array.isArray(cleaned.tools) ? cleaned.tools.map(object) : []
   if (tools.some(tool => Array.isArray(tool?.functionDeclarations) && tool.functionDeclarations.length)
     && tools.some(tool => tool?.googleSearch || tool?.googleSearchRetrieval || tool?.codeExecution)) {

@@ -242,7 +242,7 @@ const schema = z.object({
   GEMINI_OAUTH_CLIENT_SECRET: z.string().optional(),
   ANTIGRAVITY_OAUTH_CLIENT_ID: z.preprocess(blankToUndefined, z.string().default('1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com')),
   ANTIGRAVITY_OAUTH_CLIENT_SECRET: z.preprocess(blankToUndefined, z.string().optional()),
-  ANTIGRAVITY_USER_AGENT_VERSION: z.preprocess(blankToUndefined, z.string().regex(/^\d+\.\d+\.\d+$/).default('2.23.0')),
+  ANTIGRAVITY_USER_AGENT_VERSION: z.preprocess(blankToUndefined, z.string().regex(/^\d+\.\d+\.\d+$/).default('2.42.0')),
   ANTIGRAVITY_API_HOST: z.preprocess(blankToUndefined, z.enum(['cloudcode-pa.googleapis.com', 'daily-cloudcode-pa.googleapis.com']).default('daily-cloudcode-pa.googleapis.com')),
   ANTIGRAVITY_PROXY_URL: z.preprocess(blankToUndefined, proxyUrlSchema.optional()),
   /**

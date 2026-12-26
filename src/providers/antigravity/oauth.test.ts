@@ -38,6 +38,10 @@ describe('native Antigravity OAuth', () => {
     expect((await refreshToken('existing')).refreshToken).toBe('existing')
     mocks.fetch.mockResolvedValueOnce(new Response('{"cloudaicompanionProject":{"id":"project-1"},"currentTier":{"id":"free-tier"},"paidTier":"g1-pro-tier"}'))
     expect(await fetchAccountMetadata('token')).toEqual({ project: 'project-1', googleCurrentTier: 'free-tier', googlePaidTier: 'g1-pro-tier' })
+    const setup = mocks.fetch.mock.calls[2]![1]
+    expect(JSON.parse(setup.body).metadata.ideVersion).toBe('2.9.1')
+    expect(setup.headers['user-agent']).toContain('antigravity/hub/2.9.1 ')
+    expect(setup.headers['user-agent']).not.toContain('cl=')
     expect(mocks.proxy).toHaveBeenCalledOnce()
     expect(mocks.fetch.mock.calls.every(call => call[3] === mocks.fetch.mock.calls[0]![3])).toBe(true)
   })

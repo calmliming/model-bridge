@@ -83,13 +83,14 @@ async function sync(id: string) {
   }
 }
 
-export async function cachedAccountCatalogs(groupId: string | null, providers: readonly string[]) {
+export async function cachedAccountCatalogs(groupId: string | null, providers: readonly string[],
+  liveCodex?: { accountId: string; manifest: unknown }) {
   const eligible = providers.filter(p => (CATALOG_PROVIDERS as readonly string[]).includes(p))
   const providerModels: Partial<Record<ProviderId, string[]>> = {}
   const catalogModels: Partial<Record<ProviderId, Record<string, CatalogModel>>> = {}
   const miniMaxVision = new Set<string>()
   if (!eligible.length) return { providerModels, catalogModels, miniMaxVision }
-  const { rows } = await pool.query(`SELECT provider, proxy_url, metadata FROM accounts a
+  const { rows } = await pool.query(`SELECT id, provider, proxy_url, metadata FROM accounts a
     WHERE provider = ANY($1::text[]) AND status <> 'disabled'
       AND (($2::text IS NULL AND NOT EXISTS (SELECT 1 FROM account_group_members m WHERE m.account_id = a.id))
         OR ($2::text IS NOT NULL AND EXISTS (SELECT 1 FROM account_group_members m WHERE m.account_id = a.id AND m.group_id = $2)))`, [eligible, groupId])
@@ -102,7 +103,9 @@ export async function cachedAccountCatalogs(groupId: string | null, providers: r
     }
     let complete = true
     for (const row of members) {
-      const snapshot = readCatalogSnapshot(row.metadata, catalogSourceKey(provider, row.proxy_url))
+      const snapshot = liveCodex && provider === 'openai' && row.id === liveCodex.accountId
+        ? { models: parseModelCatalog(liveCodex.manifest) }
+        : readCatalogSnapshot(row.metadata, catalogSourceKey(provider, row.proxy_url))
       if (!snapshot) { complete = false; continue }
       for (const model of snapshot.models) {
         if (provider === 'minimax' && model.input_modalities && !model.input_modalities.includes('image')) {
@@ -114,7 +117,8 @@ export async function cachedAccountCatalogs(groupId: string | null, providers: r
     // Unobserved accounts retain static discovery. Do not claim shared
     // capabilities while one of the eligible accounts has no snapshot.
     if (complete) { providerModels[provider] = Object.keys(models); catalogModels[provider] = models }
-    else if (Object.keys(models).length) catalogModels[provider] = Object.fromEntries(Object.keys(models).map(id => [id, { id }]))
+    else if (Object.keys(models).length) catalogModels[provider] = Object.fromEntries(Object.keys(models).map(id =>
+      [id, models[id]?.service_tiers ? { id, service_tiers: [] } : { id }]))
   }
   return { providerModels, catalogModels, miniMaxVision }
 }

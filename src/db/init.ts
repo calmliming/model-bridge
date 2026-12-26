@@ -36,6 +36,7 @@ export async function initDb(): Promise<void> {
     );
 
     ALTER TABLE account_groups ADD COLUMN IF NOT EXISTS allowed_models JSONB;
+    ALTER TABLE account_groups ADD COLUMN IF NOT EXISTS gemini_search_price_per_1k DOUBLE PRECISION NOT NULL DEFAULT 0;
     ALTER TABLE account_groups ADD COLUMN IF NOT EXISTS image_billing_mode TEXT NOT NULL DEFAULT 'both';
 
     CREATE TABLE IF NOT EXISTS account_group_members (

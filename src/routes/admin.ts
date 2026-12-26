@@ -233,7 +233,10 @@ const accountBulkUpdateSchema = z.object({
   patch: accountUpdateSchema,
 })
 
+const geminiSearchPricePer1k = z.number().finite().nonnegative().max(1_000_000).optional()
+
 const createGroupSchema = z.object({
+  geminiSearchPricePer1k,
   name: z.string().trim().min(1).max(100),
   description: z.string().trim().max(500).nullable().optional(),
   imageBillingMode: z.enum(['tokens', 'per_image', 'both']).optional(),
@@ -246,7 +249,8 @@ const updateGroupSchema = z
     name: z.string().trim().min(1).max(100).optional(),
     description: z.string().trim().max(500).nullable().optional(),
     imageBillingMode: z.enum(['tokens', 'per_image', 'both']).optional(),
-  rateMultiplier: z.number().positive().max(100).optional(),
+    geminiSearchPricePer1k,
+    rateMultiplier: z.number().positive().max(100).optional(),
     allowedModels: z.array(z.string().trim().min(1).max(200)).min(1).max(200).nullable().optional(),
   })
   .refine((v) => Object.keys(v).length > 0, { message: 'no fields to update' })

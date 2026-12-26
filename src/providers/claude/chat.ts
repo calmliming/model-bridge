@@ -1,3 +1,4 @@
+import { parseToolJson } from '../../http/losslessJson'
 import { anthropicContent } from '../toolMedia'
 import { CLAUDE_56, CLAUDE_OPUS_56, canonicalClaude56 } from './models'
 /**
@@ -63,7 +64,7 @@ function contentToText(content: unknown): string {
 function safeJsonParse(raw: string | undefined): unknown {
   if (!raw) return {}
   try {
-    return JSON.parse(raw)
+    return parseToolJson(raw)
   } catch {
     return {}
   }

@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
+import { parseToolJson } from './losslessJson'
 
 const UTF8_BOM = Buffer.from([0xef, 0xbb, 0xbf])
 const MAX_CONFLICT_DEPTH = 10_000
@@ -163,6 +164,7 @@ function scanJsonString(buf: Buffer, start: number): { end: number; escaped: boo
 interface ScanFrame {
   object: boolean
   fold: boolean
+  topMetadata: boolean
   wantKey: boolean
   index: number
   key: string
@@ -208,6 +210,7 @@ export function findDuplicateJsonField(body: Buffer): string | null {
         }
         stack.push({
           object: isObj,
+          topMetadata: isObj && stack.length === 1 && foldKey(stack[0]!.key) === 'metadata',
           fold,
           wantKey: isObj,
           index: 0,
@@ -240,7 +243,9 @@ export function findDuplicateJsonField(body: Buffer): string | null {
           top.wantKey = false
           const decoded = decodeJsonMemberName(body, i + 1, end, escaped)
           top.key = decoded
-          const key = top.fold ? foldKey(decoded) : decoded
+          // Only user_id is protocol-defined in the top-level metadata map.
+          const folded = top.fold ? foldKey(decoded) : decoded
+          const key = top.topMetadata && folded !== 'user_id' ? decoded : folded
           if (top.seen!.has(key)) {
             return formatConflictPath(stack)
           }
@@ -260,30 +265,35 @@ function isMultipartContentType(contentType: string): boolean {
   return mediaType.startsWith('multipart/')
 }
 
-function hasExtendedNameParam(disposition: string): boolean {
-  const lower = disposition.toLowerCase()
-  for (let i = 0; ; ) {
-    const idx = lower.indexOf('name*', i)
-    if (idx < 0) return false
-    let start = idx
-    while (start > 0 && (lower[start - 1] === ' ' || lower[start - 1] === '\t')) start--
-    if (start === 0 || lower[start - 1] === ';') return true
-    i = idx + 5
+// Only unquoted semicolons delimit parameters. In particular, a filename
+// may contain "; name*=" and escaped quotes without declaring another field.
+export function dispositionFields(header: string): { name: string; isFile: boolean } | null {
+  let name: string | undefined
+  let isFile = false
+  let start = 0
+  let quoted = false
+  for (let i = 0; i <= header.length; i++) {
+    if (quoted && header[i] === '\\') { i++; continue }
+    if (header[i] === '"') quoted = !quoted
+    if (quoted || (i < header.length && header[i] !== ';')) continue
+    const part = header.slice(start, i).trim()
+    start = i + 1
+    const eq = part.indexOf('=')
+    const key = (eq < 0 ? part : part.slice(0, eq)).trim().toLowerCase()
+    if (key.startsWith('name*')) return null
+    if (key === 'filename' || key === 'filename*') isFile = true
+    if (key !== 'name') continue
+    if (name !== undefined || eq < 0) return null
+    const value = part.slice(eq + 1).trim()
+    const match = /^(?:"((?:[^"\\]|\\.)*)"|([^\s"]+))$/.exec(value)
+    if (!match) return null
+    name = (match[1] ?? match[2]!).replace(/\\(.)/g, '$1').trim()
   }
+  return !quoted && name ? { name, isFile } : null
 }
 
 function isRepeatableMultipartField(name: string): boolean {
   return name.endsWith('[]') || name === 'image' || name === 'image_url' || name.startsWith('image[')
-}
-
-function dispositionParam(header: string, param: string): string {
-  const regex = new RegExp(`(?:^|;)\\s*${param}\\s*=\\s*(?:"([^"]*)"|([^;\\s]+))`, 'i')
-  const match = regex.exec(header)
-  return (match?.[1] ?? match?.[2] ?? '').trim()
-}
-
-function hasFileNameParam(header: string): boolean {
-  return /(?:^|;)\s*filename\*?\s*=/i.test(header)
 }
 
 function inspectMultipart(contentType: string, body: Buffer): { field: string | null; parts: number } {
@@ -339,11 +349,9 @@ function inspectMultipart(contentType: string, body: Buffer): { field: string | 
       if (key === 'content-disposition') dispositions.push(line.slice(colon + 1).trim())
     }
 
-    const name = dispositions.length === 1 ? dispositionParam(dispositions[0]!, 'name') : ''
-    if (!name || dispositions.length !== 1 || hasExtendedNameParam(dispositions[0]!)) {
-      return { field: 'Content-Disposition', parts }
-    }
-    const isFile = hasFileNameParam(dispositions[0]!)
+    const fields = dispositions.length === 1 ? dispositionFields(dispositions[0]!) : null
+    if (!fields) return { field: 'Content-Disposition', parts }
+    const { name, isFile } = fields
     if (isFile && (name === 'model' || name === 'session')) {
       return { field: name, parts }
     }
@@ -427,7 +435,7 @@ export function registerRequestFieldConflictValidation(app: FastifyInstance): vo
   guardedApps.add(app)
 
   const parseJsonChecked = (
-    _request: FastifyRequest,
+    request: FastifyRequest,
     body: Buffer,
     done: (err: Error | null, value?: unknown) => void,
   ) => {
@@ -447,7 +455,9 @@ export function registerRequestFieldConflictValidation(app: FastifyInstance): vo
       }
     }
     try {
-      done(null, JSON.parse(doc.toString('utf8')))
+      const text = doc.toString('utf8')
+      const messages = /\/v1\/messages(?:\/count_tokens)?$/.test(request.routeOptions.url ?? '')
+      done(null, messages ? parseToolJson(text) : JSON.parse(text))
     } catch (err) {
       done(Object.assign(new Error(err instanceof Error ? err.message : 'Invalid JSON body'), {
         statusCode: 400,

@@ -50,6 +50,24 @@ describe('requestFieldConflict (GHSA-p3r4-jcm3-2hph)', () => {
     expect(findDuplicateJsonField(Buffer.from('{"stream":true,"\\u017ftream":false}'))).toBe('\u017ftream')
   })
 
+  it('preserves custom metadata case but guards reserved, duplicate and nested keys', () => {
+    const check = (body: string) => findConflictingRequestField('application/json', body)
+    expect(check('{"metadata":{"TraceID":"a","traceid":"b"}}')).toBeNull()
+    expect(check('{"metadata":{"traceid":"a","traceid":"b"}}')).toBe('metadata.traceid')
+    expect(check('{"Metadata":{"user_id":"a","USER_ID":"b"}}')).toBe('Metadata.USER_ID')
+    expect(check('{"metadata":{"x":{"model":1,"MODEL":2}}}')).toBe('metadata.x.MODEL')
+  })
+
+  it('ignores parameter-like text only within quoted filenames', () => {
+    const check = (fields: string) => findConflictingRequestField('multipart/form-data; boundary=B',
+      `--B\r\nContent-Disposition: form-data; ${fields}\r\n\r\ncontent\r\n--B--\r\n`)
+    expect(check('name="image"; filename="cat; name*=v1.jpg"')).toBeNull()
+    expect(check('filename="cat\\"; name*=v1.jpg"; name="image"')).toBeNull()
+    expect(check('filename="cat; name=image"; name="model"')).toBe('model')
+    expect(check('name="image"; filename="cat.jpg"; name*=value')).toBe('Content-Disposition')
+    expect(check('name="image"; name="other"')).toBe('Content-Disposition')
+  })
+
   it('strips UTF-8 BOM and catches duplicates behind BOM', () => {
     const bom = Buffer.from([0xef, 0xbb, 0xbf])
     const clean = Buffer.concat([bom, Buffer.from('{"model":"gpt-6.2-sol"}')])

@@ -330,6 +330,7 @@ export function registerUserRoutes(app: FastifyInstance): void {
     return {
       groups: groups.map((g) => ({
         id: g.id, name: publicGroupName(g.name), rateMultiplier: g.rateMultiplier,
+        ...(g.geminiSearchPricePer1k > 0 ? { geminiSearchPricePer1k: g.geminiSearchPricePer1k } : {}),
         providers: publicKeyProviders(g.providers),
       })),
     }

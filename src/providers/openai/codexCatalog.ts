@@ -13,7 +13,7 @@ import { fetchWithConnectTimeout } from '../../http/upstream'
 import { CODEX_BASE_INSTRUCTIONS, CODEX_ORIGINATOR, CODEX_USER_AGENT } from './constants'
 import { createHash } from 'node:crypto'
 import { mapRequestedModel, type ModelMappings } from '../../keys/modelMapping'
-import type { CatalogModel } from '../modelCatalog'
+import { catalogTierId, normalizeModalities, type CatalogModel } from '../modelCatalog'
 import { GPT63_EFFORTS, parseGpt63Astra } from './models'
 
 const CODEX_MODELS_URL = 'https://chatgpt.com/backend-api/codex/models'
@@ -140,6 +140,8 @@ export function filterCodexManifest(manifest: Manifest, allowed: (model: string)
 export function buildLocalCodexManifest(catalog: CatalogModel[], mappings?: ModelMappings | null): Manifest {
   const models = catalog.map((model, priority) => {
     const astra = parseGpt63Astra(mapRequestedModel(model.id, mappings))
+    const tiers = model.service_tiers?.filter(tier => !astra || tier.id === 'priority') ??
+      (astra ? [{ id: 'priority', name: 'Fast', description: 'Fast mode (2x)' }] : undefined)
     const levels = model.supported_reasoning_levels ?? [{ effort: 'medium', description: 'Medium' }]
     return {
       slug: model.id,
@@ -165,7 +167,7 @@ export function buildLocalCodexManifest(catalog: CatalogModel[], mappings?: Mode
       supports_parallel_tool_calls: !!astra,
       context_window: model.context_window ?? (astra ? 272_000 : undefined),
       max_context_window: model.max_context_window ?? model.context_window ?? (astra ? 872_000 : undefined),
-      ...(astra ? { service_tiers: [{ id: 'priority', name: 'Fast', description: 'Fast mode (2x)' }] } : {}),
+      ...(tiers ? { service_tiers: tiers } : {}),
       experimental_supported_tools: [],
       input_modalities: model.input_modalities?.filter(value => value === 'text' || value === 'image' || value === 'audio') ?? ['text'],
     }
@@ -175,12 +177,32 @@ export function buildLocalCodexManifest(catalog: CatalogModel[], mappings?: Mode
 
 /** Project capabilities from the actual target before checking public-name policy. */
 export function projectCodexManifest(manifest: Manifest, mappings: ModelMappings | null | undefined,
-  allowed: (model: string, target: string) => boolean): Manifest {
+  allowed: (model: string, target: string) => boolean, shared?: Record<string, CatalogModel>): Manifest {
   const source = new Map<string, Record<string, unknown>>()
   for (const entry of manifest.models) {
     if (entry && typeof entry === 'object' && typeof (entry as { slug?: unknown }).slug === 'string') {
       const item = entry as Record<string, unknown> & { slug: string }
-      source.set(item.slug.trim().toLowerCase(), item)
+      const slug = item.slug.trim()
+      const common = shared?.[slug]
+      let projected = item
+      if (Array.isArray(item.input_modalities)) {
+        const modes = normalizeModalities(item.input_modalities)
+        const input = common?.input_modalities ? modes.filter(mode => common.input_modalities!.includes(mode)) : modes
+        projected = { ...projected, input_modalities: input }
+      }
+      if (Array.isArray(item.service_tiers) && (common || parseGpt63Astra(slug))) {
+        const commonIds = common ? new Set(common.service_tiers?.map(tier => tier.id)) : undefined
+        const astra = !!parseGpt63Astra(slug)
+        const seen = new Set<string>()
+        const tiers = item.service_tiers.filter(raw => {
+          const id = catalogTierId(raw)
+          if (!id || seen.has(id) || (astra && id !== 'priority') || (commonIds && !commonIds.has(id))) return false
+          seen.add(id)
+          return true
+        })
+        projected = { ...projected, service_tiers: tiers }
+      }
+      source.set(slug.toLowerCase(), projected)
     }
   }
   const names = [...source.values()].map(entry => String(entry.slug))

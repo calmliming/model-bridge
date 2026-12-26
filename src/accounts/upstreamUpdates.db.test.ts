@@ -26,7 +26,7 @@ vi.mock('../config', async importOriginal => {
 import { db, pool } from '../db/index'
 import { initDb } from '../db/init'
 import { accounts } from '../db/schema'
-import { accountAvailability, clearExpiredAccountCooldowns, disableAccount, markAccountUsed, penalizeAccount, penalizeAccountModel, pickAccount } from './scheduler'
+import { accountAvailability, clearObservedClaudeCooldown, clearExpiredAccountCooldowns, disableAccount, markAccountUsed, penalizeAccount, penalizeAccountModel, pickAccount } from './scheduler'
 import { createGroup, deleteGroup, listGroups, updateGroup } from './groups'
 import { accountHealth } from './health'
 import { createApiKey, findApiKeyBySecret } from '../keys/manager'
@@ -35,6 +35,7 @@ import { setAccountGroups } from './groups'
 import { cachedAccountCatalogs, catalogSourceKey } from './modelCatalog'
 import { initPricing, reloadPricing, resolvePrice } from '../usage/pricing'
 import { parseNativeImageUsage } from '../providers/openai/directImages'
+import { listRequestLogs } from '../usage/requestLogs'
 import { recordUsage } from '../usage/recorder'
 import { dashboardRecentLogs } from '../usage/stats'
 import { createAccount, ensureFreshToken, getAccount, refreshAccountToken } from './manager'
@@ -225,6 +226,53 @@ describe.runIf(database)('upstream update database regressions', () => {
     await pool.query(`INSERT INTO usage_logs (id, ts, api_key_id, account_id, provider, model, status, error_code)
       VALUES ($1, $2, 'test-key', $3, 'minimax', 'MiniMax-M3', 'error', 'client_disconnected')`, [randomUUID(), Date.now(), id])
     expect((await accountHealth([id])).get(id)?.sampleSize).toBe(0)
+  })
+
+  it('does not let a Claude probe release a newer cooldown or a disabled account', async () => {
+    const id = randomUUID()
+    const until = Date.now() + 60_000
+    await db.insert(accounts).values({ id, name: 'probe-race', provider: 'claude', status: 'rate_limited', cooldownUntil: until })
+    const original = (await getAccount(id))!
+    await penalizeAccount(id, 'rate_limited', until + 5000)
+    expect(await clearObservedClaudeCooldown(original)).toBe(false)
+    const extended = (await getAccount(id))!
+    expect(extended.cooldownUntil).toBe(until + 5000)
+    await penalizeAccount(id, 'rate_limited', until + 5000)
+    expect(await clearObservedClaudeCooldown(extended)).toBe(false)
+    const latest = (await getAccount(id))!
+    expect(await clearObservedClaudeCooldown(latest)).toBe(true)
+    expect((await getAccount(id))?.status).toBe('active')
+    await disableAccount(id)
+    expect(await clearObservedClaudeCooldown(latest)).toBe(false)
+    expect((await getAccount(id))?.status).toBe('disabled')
+  })
+
+  it('stores opt-in Gemini query prices and settles group markup once with an auditable snapshot', async () => {
+    const migration = await readFile(new URL('../db/migrations/0024_gemini_search_price.sql', import.meta.url), 'utf8')
+    await pool.query(migration)
+    await pool.query(migration)
+    const userId = randomUUID()
+    await pool.query("INSERT INTO users (id, name, email, balance_micros) VALUES ($1, 'Search QA', $2, 1000000)", [userId, `${userId}@example.test`])
+    const group = await createGroup({ name: 'search-group', rateMultiplier: 1.5 })
+    const key = await createApiKey({ name: 'search-key', userId, accountGroupId: group.id })
+    expect((await findApiKeyBySecret(key.key))?.geminiSearchPricePer1k).toBe(0)
+    await updateGroup(group.id, { geminiSearchPricePer1k: 14 })
+    const info = (await findApiKeyBySecret(key.key))!
+    expect(info.geminiSearchPricePer1k).toBe(14)
+    const usage = { ...emptyUsage(), inputTokens: 100_000, serviceTier: 'priority',
+      geminiSearch: { count: 2, pricePer1k: info.geminiSearchPricePer1k! } }
+    const record = { apiKeyId: key.id, userId, accountId: null, provider: 'gemini', model: 'gemini-3.5-flash-lite',
+      status: 'success', latencyMs: 5, multiplier: info.groupMultiplier!, idempotencyKey: 'gemini-test-' + userId, usage }
+    expect(await recordUsage(record)).toBe(true)
+    expect(await recordUsage(record)).toBe(true)
+    await updateGroup(group.id, { geminiSearchPricePer1k: 0 })
+    const rows = (await pool.query('SELECT base_cost,cost,billing_price FROM usage_logs WHERE api_key_id=$1', [key.id])).rows
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ base_cost: 0.082, cost: 0.123, billing_price: { geminiSearch: { count: 2, pricePer1k: 14 } } })
+    expect((await pool.query('SELECT balance_micros FROM users WHERE id = $1', [userId])).rows[0].balance_micros).toBe(877000)
+    expect((await listUserUsage(userId)).logs[0]?.geminiSearchCount).toBe(2)
+    expect((await listRequestLogs(1, 10, {}, userId)).logs[0]?.geminiSearchCount).toBe(2)
+    expect((await dashboardRecentLogs(1, 10, { key: 'search-key' })).logs[0]).toMatchObject({ geminiSearchCount: 2, geminiSearchCost: 0.028 })
   })
 
   it('merges parallel model cooldowns without losing project metadata or shortening pauses', async () => {
