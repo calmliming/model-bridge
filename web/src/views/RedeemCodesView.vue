@@ -166,27 +166,30 @@ function confirmDelete(row: RedeemCode) {
 
 // REDEEM_VIEW_COLUMNS_MARKER
 const columns: TableColumn<RedeemCode>[] = [
-  { title: '时间', key: 'createdAt', minWidth: 145, render: (row) => formatTime(row.createdAt) },
-  { title: '面额', key: 'value', width: 100, render: (row) => h('strong', { class: 'amount' }, formatUsd(row.value)) },
+  { title: '时间', key: 'createdAt', minWidth: 148, render: (row) => formatTime(row.createdAt) },
+  { title: '面额', key: 'value', width: 108, align: 'right', render: (row) => h('strong', { class: 'amount' }, formatUsd(row.value)) },
   {
     title: '状态',
     key: 'status',
     width: 100,
+    align: 'center',
     render: (row) => h(UiTag, { size: 'small', type: statusType[row.status], bordered: false }, { default: () => statusLabel[row.status] }),
   },
-  { title: '批次', key: 'batchId', minWidth: 150, render: (row) => h('span', { class: 'mono' }, row.batchId || '—') },
-  { title: '有效期', key: 'expiresAt', minWidth: 145, render: (row) => (row.expiresAt ? formatTime(row.expiresAt) : '永久') },
-  { title: '兑换时间', key: 'redeemedAt', minWidth: 145, render: (row) => (row.redeemedAt ? formatTime(row.redeemedAt) : '—') },
-  { title: '备注', key: 'note', minWidth: 120, render: (row) => row.note || '—' },
+  { title: '批次', key: 'batchId', minWidth: 164, render: (row) => row.batchId ? h('code', { class: 'table-cell-mono' }, row.batchId) : '—' },
+  { title: '有效期', key: 'expiresAt', minWidth: 148, render: (row) => (row.expiresAt ? formatTime(row.expiresAt) : '永久') },
+  { title: '兑换时间', key: 'redeemedAt', minWidth: 148, render: (row) => (row.redeemedAt ? formatTime(row.redeemedAt) : '—') },
+  { title: '备注', key: 'note', minWidth: 130, render: (row) => row.note || '—' },
   {
     title: '操作',
     key: 'actions',
-    width: 200,
+    width: 210,
+    align: 'right',
+    fixed: 'right',
     render: (row) =>
-      h(UiSpace, { size: 4, wrap: false }, {
+      h(UiSpace, { size: 4, wrap: false, justify: 'end' }, {
         default: () => [
           row.batchId
-            ? h(UiButton, { size: 'small', quaternary: true, onClick: () => exportBatch(row.batchId!) }, { default: () => '导出批次' })
+            ? h(UiButton, { size: 'small', secondary: true, onClick: () => exportBatch(row.batchId!) }, { default: () => '导出批次' })
             : null,
           row.status !== 'used'
             ? h(UiButton, { size: 'small', quaternary: true, onClick: () => toggleStatus(row) }, { default: () => (row.status === 'disabled' ? '启用' : '禁用') })
@@ -217,10 +220,12 @@ onMounted(load)
       <div class="flex flex-wrap gap-2"><UiButton native-type="submit" type="primary">查询</UiButton><UiButton @click="resetFilters">重置</UiButton></div>
     </form>
     <div class="toolbar">
-      <UiButton type="primary" @click="showGenerate = true">生成兑换码</UiButton>
-      <UiButton secondary :loading="loading" @click="load">刷新</UiButton>
+      <p class="text-sm tabular-nums text-gray-500 dark:text-dark-400">符合条件：<strong class="text-gray-900 dark:text-white">{{ total }}</strong> 个 · 已使用 {{ summary.used }} 个 · 总面额 <strong class="text-gray-900 dark:text-white">{{ formatUsd(summary.value) }}</strong></p>
+      <div class="flex items-center gap-2">
+        <UiButton type="primary" @click="showGenerate = true">生成兑换码</UiButton>
+        <UiButton secondary :loading="loading" @click="load">刷新</UiButton>
+      </div>
     </div>
-    <p class="mb-4 text-sm text-gray-500">符合条件：{{ total }} 个 · 已使用 {{ summary.used }} 个 · 总面额 {{ formatUsd(summary.value) }}</p>
     <UiCard class="table-card hidden md:block" :bordered="false">
       <UiDataTable :columns="columns" :data="codes" :loading="loading" :bordered="false" :scroll-x="1180" empty-text="暂无符合条件的兑换码" />
     </UiCard>
@@ -251,7 +256,7 @@ onMounted(load)
         <UiFormItem label="备注（可选）">
           <UiInput v-model:value="genForm.note" placeholder="例如：双十一活动" />
         </UiFormItem>
-        <div class="rounded-xl bg-primary-50 p-3 text-sm text-primary-800 dark:bg-primary-900/20 dark:text-primary-200"><p>{{ genForm.count || 0 }} 张 × {{ formatUsd(genForm.valueUsd || 0) }} = <strong>{{ formatUsd(generationValue) }}</strong></p><p class="mt-1">有效至：{{ generationExpiry }}</p></div>
+        <div class="rounded-xl border border-gray-200 bg-gray-50 p-3.5 text-sm text-gray-700 dark:border-dark-700 dark:bg-dark-800 dark:text-gray-200"><p>{{ genForm.count || 0 }} 张 × {{ formatUsd(genForm.valueUsd || 0) }} = <strong class="text-gray-900 dark:text-white">{{ formatUsd(generationValue) }}</strong></p><p class="mt-1 text-xs text-gray-500">有效至：{{ generationExpiry }}</p></div>
       </UiForm>
       <template #footer>
         <UiSpace justify="end">
@@ -272,17 +277,19 @@ onMounted(load)
 }
 .toolbar {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
   gap: 10px;
   margin-bottom: 14px;
 }
 
-.amount {
-  color: #16a34a;
+:deep(.amount) {
+  @apply font-semibold tabular-nums text-bridge-700 dark:text-bridge-400;
 }
 
-.mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+:deep(.mono) {
+  font-family: theme('fontFamily.mono');
   font-size: 12px;
 }
 </style>

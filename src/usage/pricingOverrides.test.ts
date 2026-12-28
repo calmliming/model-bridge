@@ -44,6 +44,16 @@ describe('pricing override file', () => {
     await expect(reloadPricingOverrides(file)).rejects.toThrow('cyclic')
     expect(estimateCost('gemini', 'public', usage)).toBe(0.75)
   })
+  it('inherits Gemini max billing rules while keeping a more specific tier price', async () => {
+    const provider = 'antigravity'
+    const model = 'gemini-4-hydrogen'
+    await writeRules([{ provider, model, price: base, serviceTierMultipliers: { priority: 2 } },
+      { provider, model: model + '-high', price: { ...base, input: 11 } }])
+    await reloadPricingOverrides(file)
+    expect(resolvePrice(provider, model + '-max')).toMatchObject(base)
+    expect(resolveUsagePrice(provider, model + '-max', { ...emptyUsage(), serviceTier: 'priority' })?.input).toBe(4)
+    expect(resolvePrice(provider, model + '-high')?.input).toBe(11)
+  })
   it('uses the operator priority multiplier before the Gemini default', async () => {
     await writeRules([{ provider: 'gemini', model: 'gemini-4-carbon', serviceTierMultipliers: { priority: 2.5 } }])
     await reloadPricingOverrides(file)

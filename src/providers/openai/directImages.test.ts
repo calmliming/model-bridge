@@ -94,3 +94,11 @@ describe('native image responses and billing', () => {
     expect(convertNativeImageResponse(await response.text(), request({ response_format: 'url' }))).toMatchObject({ usage: { imageCount: 1, imageOutputTokens: 500 }, body: { data: [{ url: 'data:image/png;base64,AAAA' }] } })
   })
 })
+
+it('deduplicates native image ids and excludes previews in a JSON response', () => {
+  const data = [{ id: 'a', b64_json: 'QUJD' }, { id: 'a', b64_json: 'QUJD' },
+    { id: 'b', b64_json: 'QQ==', status: 'in_progress' }, { id: 'c', b64_json: 'QQ==', partial_image_index: 0 }]
+  const result = convertNativeImageResponse(JSON.stringify({ data }), request())
+  expect(result.usage.imageCount).toBe(1)
+  expect(result.body).toMatchObject({ data: [data[0]] })
+})

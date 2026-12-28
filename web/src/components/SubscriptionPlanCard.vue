@@ -63,50 +63,52 @@ const quota = computed(() => {
 </template>
 
 <style scoped>
-.plan-card { display: flex; flex-direction: column; min-width: 0; padding: 25px; border: 1px solid #e2e8e8; border-radius: 18px; background: #fff; color: #172b2a; transition: border-color .2s, box-shadow .2s; }
-.plan-card:hover { border-color: #94b8b2; box-shadow: 0 7px 24px #143e3410; }
-.plan-card--recommended { border-color: #55ada0; background: #f5fcfa; }
-.plan-card-top { display: flex; align-items: center; gap: 10px; min-height: 24px; margin-bottom: 16px; }
-.plan-tier-label { font-size: 12px; color: #617875; flex: 1; }
-.plan-recommended { color: #0f766e; background: #dff5ee; font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 5px; }
-h2 { font-size: 25px; font-weight: 650; letter-spacing: -.7px; line-height: 1.2; overflow-wrap: anywhere; }
-.plan-description { color: #657975; font-size: 13px; line-height: 1.8; min-height: 47px; margin: 12px 0 20px; overflow-wrap: anywhere; }
+.plan-card { display: flex; flex-direction: column; min-width: 0; padding: 24px; border: 1px solid #e2e4de; border-radius: 14px; background: #fff; color: #111318; transition: border-color 180ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1); }
+.plan-card:hover { border-color: #ced1c8; box-shadow: 0 10px 28px -14px rgba(17, 19, 24, 0.14); }
+.plan-card--recommended { border-color: #111318; background: #ffffff; box-shadow: inset 0 2px 0 0 #0d8a7e; }
+.plan-card-top { display: flex; align-items: center; gap: 10px; min-height: 24px; margin-bottom: 14px; }
+.plan-tier-label { font-size: 12px; font-weight: 500; color: #636a75; flex: 1; }
+.plan-recommended { color: #0f6e66; background: #eefbf8; border: 1px solid #aaeae0; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 5px; }
+h2 { font-size: 24px; font-weight: 700; letter-spacing: -0.03em; line-height: 1.2; overflow-wrap: anywhere; }
+.plan-description { color: #636a75; font-size: 13px; line-height: 1.75; min-height: 46px; margin: 10px 0 18px; overflow-wrap: anywhere; }
 .plan-price { display: flex; flex-wrap: wrap; align-items: baseline; gap: 7px; font-variant-numeric: tabular-nums; }
-.plan-price strong { font-size: 38px; font-weight: 650; letter-spacing: -1.6px; line-height: 1.2; overflow-wrap: anywhere; }
-.plan-price span, .plan-billing-note { color: #657975; font-size: 12px; }
-.plan-billing-note { margin: 8px 0 22px; }
-.plan-quota { border: 1px solid #dde8e4; border-radius: 14px; background: #f7faf9; overflow: hidden; }
-.plan-quota-main { display: grid; gap: 3px; padding: 15px 17px 14px; }
-.plan-quota dt { color: #657975; font-size: 12px; }
-.plan-quota-value { color: #0f766e; font-size: 28px; font-weight: 650; letter-spacing: -.8px; line-height: 1.25; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.plan-quota-note { color: #7a8d89; font-size: 11px; line-height: 1.6; }
-.plan-quota-windows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border-top: 1px solid #dde8e4; }
-.plan-quota-windows div { display: grid; gap: 2px; min-width: 0; padding: 11px 17px 12px; }
-.plan-quota-windows div + div { border-left: 1px solid #dde8e4; }
+.plan-price strong { font-size: 36px; font-weight: 750; letter-spacing: -0.04em; line-height: 1.15; overflow-wrap: anywhere; }
+.plan-price span, .plan-billing-note { color: #636a75; font-size: 12px; }
+.plan-billing-note { margin: 6px 0 20px; }
+.plan-quota { border: 1px solid #e2e4de; border-radius: 11px; background: #f7f7f5; overflow: hidden; }
+.plan-quota-main { display: grid; gap: 3px; padding: 14px 16px; }
+.plan-quota dt { color: #636a75; font-size: 12px; }
+.plan-quota-value { color: #111318; font-size: 26px; font-weight: 700; letter-spacing: -0.03em; line-height: 1.25; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.plan-quota-note { color: #636a75; font-size: 11px; line-height: 1.6; }
+.plan-quota-windows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border-top: 1px solid #e2e4de; }
+.plan-quota-windows div { display: grid; gap: 2px; min-width: 0; padding: 10px 16px 11px; }
+.plan-quota-windows div + div { border-left: 1px solid #e2e4de; }
 .plan-quota-windows dt { font-size: 11px; }
-.plan-quota-windows dd { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.plan-card--recommended .plan-quota { background: #fff; border-color: #c4e4da; }
-.plan-group { display: flex; align-items: baseline; gap: 7px; margin: 22px 0 0; font-size: 12px; color: #657975; overflow-wrap: anywhere; }
-.plan-policy { color: #657975; font-size: 11px; line-height: 1.7; margin-top: 14px; }
-.model-allowances { margin-top: 12px; font-size: 11px; line-height: 1.7; color: #657975; }
-.model-allowances summary { cursor: pointer; color: #0f766e; font-size: 12px; }
-.model-allowance { display: grid; gap: 2px; margin-top: 10px; padding-top: 10px; border-top: 1px dashed #dde8e4; }
+.plan-quota-windows dd { font-size: 15px; font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.plan-card--recommended .plan-quota { background: #f7f7f5; border-color: #d6dcd9; }
+.plan-group { display: flex; align-items: baseline; gap: 7px; margin: 20px 0 0; font-size: 12px; color: #49505b; overflow-wrap: anywhere; }
+.plan-policy { color: #636a75; font-size: 11px; line-height: 1.7; margin-top: 14px; }
+.model-allowances { margin-top: 12px; font-size: 11px; line-height: 1.7; color: #636a75; }
+.model-allowances summary { cursor: pointer; color: #1f4fe0; font-weight: 600; font-size: 12px; }
+.model-allowance { display: grid; gap: 2px; margin-top: 10px; padding-top: 10px; border-top: 1px dashed #e2e4de; }
 .model-allowance:first-of-type { border-top: 0; padding-top: 0; }
 .model-allowance-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
-.model-allowance-head strong { font-weight: 600; color: #244b3e; }
-.model-allowance-head span { color: #0f766e; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.model-allowance-head strong { font-weight: 600; color: #111318; }
+.model-allowance-head span { color: #0d8a7e; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .model-allowance-foot { margin-top: 12px; }
-.plan-group-dot { height: 5px; width: 5px; border-radius: 50%; background: #71a79b; flex-shrink: 0; }
-.plan-card-actions { padding-top: 24px; margin-top: auto; }
-.dark .plan-card { background: #15282a; color: #e4f0ed; border-color: #304647; }
-.dark .plan-card--recommended { background: #18332f; border-color: #408f7f; }
-.dark .plan-description, .dark .plan-tier-label, .dark .plan-billing-note, .dark .plan-price span, .dark .plan-quota dt, .dark .plan-quota-note, .dark .plan-group { color: #aac1bb; }
-.dark .plan-quota, .dark .plan-card--recommended .plan-quota { background: #1a3133; border-color: #354d47; }
-.dark .plan-quota-windows, .dark .plan-quota-windows div + div, .dark .model-allowance { border-color: #354d47; }
-.dark .plan-quota-value, .dark .model-allowance-head span { color: #79d0b8; }
-.dark .plan-policy, .dark .model-allowances { color: #aac1bb; }
-.dark .model-allowances summary, .dark .model-allowance-head strong { color: #79d0b8; }
-.dark .plan-recommended { background: #244e41; color: #98ddc7; }
-@media (max-width: 480px) { .plan-card { padding: 22px; } .plan-description { min-height: 0; } .plan-quota-main { padding: 14px 15px 13px; } .plan-quota-windows div { padding: 10px 15px 11px; } }
+.plan-group-dot { height: 6px; width: 6px; border-radius: 50%; background: #0d8a7e; flex-shrink: 0; }
+.plan-card-actions { padding-top: 22px; margin-top: auto; }
+.dark .plan-card { background: #111318; color: #f7f7f5; border-color: #272c35; }
+.dark .plan-card--recommended { background: #151921; border-color: #3a404c; box-shadow: inset 0 2px 0 0 #16a396; }
+.dark .plan-description, .dark .plan-tier-label, .dark .plan-billing-note, .dark .plan-price span, .dark .plan-quota dt, .dark .plan-quota-note, .dark .plan-group { color: #8b919c; }
+.dark .plan-quota, .dark .plan-card--recommended .plan-quota { background: #181b22; border-color: #272c35; }
+.dark .plan-quota-windows, .dark .plan-quota-windows div + div, .dark .model-allowance { border-color: #272c35; }
+.dark .plan-quota-value { color: #f7f7f5; }
+.dark .model-allowance-head span { color: #37beb1; }
+.dark .plan-policy, .dark .model-allowances { color: #8b919c; }
+.dark .model-allowances summary { color: #5d8af0; }
+.dark .model-allowance-head strong { color: #f7f7f5; }
+.dark .plan-recommended { background: #062c2a; border-color: #115752; color: #72d8cb; }
+@media (max-width: 480px) { .plan-card { padding: 20px; } .plan-description { min-height: 0; } .plan-quota-main { padding: 13px 14px; } .plan-quota-windows div { padding: 10px 14px; } }
 @media (prefers-reduced-motion: reduce) { .plan-card { transition: none; } }
 </style>

@@ -23,6 +23,8 @@ export type UsageSource = 'upstream' | 'partial' | 'missing' | 'unknown'
 export interface UsageData {
   /** Native Gemini Google Search. Only aggregate counts enter billing logs. */
   geminiSearch?: { count: number; pricePer1k: number }
+  /** An image generated within a separately priced text response. */
+  imageTool?: boolean
   imageBillingMode?: 'tokens' | 'per_image' | 'both'
   usageSource?: UsageSource
   /** Actual processing tier reported upstream; not the requested tier. */

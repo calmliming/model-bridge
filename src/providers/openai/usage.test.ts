@@ -135,3 +135,31 @@ describe('OpenAI usage parsing', () => {
     })
   })
 })
+
+describe('final image accounting', () => {
+  const final = { type: 'image_generation_call', id: 'img-a', result: 'QUJD', status: 'completed', size: '8192x8192' }
+  it('counts item-only results and repeated terminal items once without relying on the usage frame', () => {
+    const parser = createStreamParser()
+    parser.feed({ type: 'response.output_item.done', item: final })
+    parser.feed({ type: 'response.completed', response: { output: [], usage: { input_tokens: 23 } } })
+    expect(parser.result()).toMatchObject({ inputTokens: 23, imageCount: 1, imageSize: '8192x8192' })
+    parser.feed({ type: 'response.done', response: { output: [final, final, { ...final, id: 'img-b' }] } })
+    expect(parser.result().imageCount).toBe(2)
+    expect(parseJsonUsage({ output: [final, final] }).imageCount).toBe(1)
+    expect(parseJsonUsage({ output: [{ ...final, result: undefined, url: 'https://images.example/final' }] }).imageCount).toBe(1)
+    const anonymous = { ...final, id: undefined }
+    expect(parseJsonUsage({ output: [anonymous, anonymous] }).imageCount).toBe(1)
+  })
+  it.each([{ status: 'generating' }, { status: 'in_progress' }, { status: 'failed' }, { partial_image_b64: 'X' },
+    { partial_image_index: 0 }, { result: '' }])('rejects an unfinished result %j', fields => {
+    const item = { ...final, ...fields }
+    const parser = createStreamParser()
+    parser.feed({ type: 'response.output_item.done', item })
+    parser.feed({ type: 'response.completed', response: { output: [item] } })
+    expect(parser.result().imageCount ?? 0).toBe(0)
+    expect(parseJsonUsage({ output: [item] }).imageCount ?? 0).toBe(0)
+  })
+  it('does not treat partial_image in the prompt as an intermediate status', () => {
+    expect(parseJsonUsage({ output: [{ ...final, revised_prompt: 'a partial_image diagram' }] }).imageCount).toBe(1)
+  })
+})

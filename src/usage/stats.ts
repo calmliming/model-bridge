@@ -273,6 +273,8 @@ function asDashboardRecentLog(row: Record<string, unknown>): DashboardRecentLog 
     geminiSearch?: { count: number; pricePer1k: number }
     price?: TierPrice | null
     imagePrice?: TierPrice | null
+    imageBillingMode?: 'tokens' | 'per_image' | 'both'
+    imageTool?: boolean
     cacheCreate1hTokens?: number
     cacheCreate12hTokens?: number
   } | null
@@ -289,6 +291,10 @@ function asDashboardRecentLog(row: Record<string, unknown>): DashboardRecentLog 
   const imageOutputTokens = toNum(row.imageoutputtokens)
   const imageModel = (row.imagemodel as string | null) ?? null
   const imagePrice = snapshot?.imagePrice ?? (imageModel ? resolvePrice(provider, imageModel, ts) : price)
+  const perImage = snapshot?.imageTool ? imagePrice?.imageRequest ?? price?.imageRequest : price?.imageRequest
+  const flat = snapshot?.imageBillingMode === 'per_image' && perImage != null
+  const textBilled = !flat || snapshot?.imageTool
+  const imageCount = toNum(row.imagecount)
   const cost = toNum(row.cost)
   const rawBaseCost = toNum(row.basecost)
   const baseCost = rawBaseCost > 0 ? rawBaseCost : cost
@@ -326,24 +332,25 @@ function asDashboardRecentLog(row: Record<string, unknown>): DashboardRecentLog 
       geminiSearchCount: snapshot.geminiSearch.count,
       geminiSearchCost: roundUsd(snapshot.geminiSearch.count * snapshot.geminiSearch.pricePer1k / 1000),
     } : {}),
-    imageCount: toNum(row.imagecount),
+    imageCount,
     imageSize: (row.imagesize as string | null) ?? null,
     imageModel,
     videoSeconds: toNum(row.videoseconds),
     videoResolution: (row.videoresolution as string | null) ?? null,
-    imageRequestCost: toNum(row.imagecount) > 0 ? price?.imageRequest ?? 0 : 0,
+    imageRequestCost: snapshot?.imageBillingMode === 'tokens' ? 0 :
+      roundUsd((provider === 'grsai' ? Number(imageCount > 0) : imageCount) * (perImage ?? 0)),
     videoCost: toNum(row.videoseconds) * (row.videoresolution === '1080p' ? price?.videoSecond1080 ?? 0
       : row.videoresolution === '768p' ? price?.videoSecond768 ?? 0 : price?.videoSecond480 ?? 0),
     cost,
     baseCost,
     billTo: (row.billto as string | null) ?? 'balance',
-    inputCost: price ? roundUsd((inputTokens * price.input) / 1_000_000) : 0,
-    outputCost: price ? roundUsd((outputTokens * price.output) / 1_000_000) : 0,
-    cacheCreateCost: price ? roundUsd(cacheWriteCostMicros({ cacheCreateTokens, cacheCreate12hTokens, cacheCreate1hTokens }, price) / 1_000_000) : 0,
-    cacheReadCost: price ? roundUsd((cacheReadTokens * price.cacheRead) / 1_000_000) : 0,
-    imageInputCost: imagePrice ? roundUsd((imageInputTokens * (imagePrice.imageInput ?? 0)) / 1_000_000) : 0,
-    imageCacheReadCost: imagePrice ? roundUsd((imageCacheReadTokens * (imagePrice.imageCacheRead ?? imagePrice.cacheRead)) / 1_000_000) : 0,
-    imageOutputCost: imagePrice ? roundUsd((imageOutputTokens * (imagePrice.imageOutput ?? 0)) / 1_000_000) : 0,
+    inputCost: textBilled && price ? roundUsd((inputTokens * price.input) / 1_000_000) : 0,
+    outputCost: textBilled && price ? roundUsd((outputTokens * price.output) / 1_000_000) : 0,
+    cacheCreateCost: textBilled && price ? roundUsd(cacheWriteCostMicros({ cacheCreateTokens, cacheCreate12hTokens, cacheCreate1hTokens }, price) / 1_000_000) : 0,
+    cacheReadCost: textBilled && price ? roundUsd((cacheReadTokens * price.cacheRead) / 1_000_000) : 0,
+    imageInputCost: !flat && imagePrice ? roundUsd((imageInputTokens * (imagePrice.imageInput ?? 0)) / 1_000_000) : 0,
+    imageCacheReadCost: !flat && imagePrice ? roundUsd((imageCacheReadTokens * (imagePrice.imageCacheRead ?? imagePrice.cacheRead)) / 1_000_000) : 0,
+    imageOutputCost: !flat && imagePrice ? roundUsd((imageOutputTokens * (imagePrice.imageOutput ?? 0)) / 1_000_000) : 0,
     inputPrice: price?.input ?? null,
     outputPrice: price?.output ?? null,
     cacheCreatePrice: price?.cacheWrite ?? null,

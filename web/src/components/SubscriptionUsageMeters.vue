@@ -30,21 +30,21 @@ function resetLabel(window: SubscriptionUsageWindow) {
 </template>
 
 <style scoped>
-.subscription-meters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; width: 100%; }
-.usage-meter { min-width: 0; padding: 16px; background: #f7faf8; border: 1px solid #e5ece8; border-radius: 12px; }
-.meter-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-size: 12px; color: #587367; }
-.meter-heading strong { color: #244b3e; font-size: 20px; font-variant-numeric: tabular-nums; }
-.meter-heading small { font-size: 11px; font-weight: 400; margin-left: 3px; white-space: nowrap; }
-.meter-track { height: 6px; background: #e0ece6; border-radius: 4px; margin: 12px 0 9px; overflow: hidden; }
-.meter-track span { display: block; height: 100%; background: #21957b; border-radius: inherit; transition: width .2s; }
-.usage-meter p { font-size: 11px; line-height: 1.5; color: #688175; }
-.exhausted .meter-track span { background: #c36a32; }
-.exhausted-note { display: block; font-size: 11px; color: #a65827; margin-top: 4px; }
-.dark .usage-meter { background: #19302a; border-color: #344e44; }
-.dark .meter-heading, .dark .usage-meter p { color: #a3c1b4; }
-.dark .meter-heading strong { color: #cfe9dd; }
-.dark .meter-track { background: #355749; }
-.dark .exhausted-note { color: #efbd80; }
+.subscription-meters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; width: 100%; }
+.usage-meter { min-width: 0; padding: 14px 16px; background: #f7f7f5; border: 1px solid #e2e4de; border-radius: 10px; }
+.meter-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-size: 12px; color: #636a75; }
+.meter-heading strong { color: #111318; font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.meter-heading small { font-size: 11px; font-weight: 500; margin-left: 3px; white-space: nowrap; color: #636a75; }
+.meter-track { height: 5px; background: #e2e4de; border-radius: 3px; margin: 11px 0 8px; overflow: hidden; }
+.meter-track span { display: block; height: 100%; background: #0d8a7e; border-radius: inherit; transition: width 220ms cubic-bezier(0.22, 1, 0.36, 1); }
+.usage-meter p { font-size: 12px; line-height: 1.5; color: #636a75; }
+.exhausted .meter-track span { background: #b45309; }
+.exhausted-note { display: block; font-size: 11px; font-weight: 600; color: #b45309; margin-top: 4px; }
+.dark .usage-meter { background: #181b22; border-color: #272c35; }
+.dark .meter-heading, .dark .meter-heading small, .dark .usage-meter p { color: #8b919c; }
+.dark .meter-heading strong { color: #f7f7f5; }
+.dark .meter-track { background: #272c35; }
+.dark .exhausted-note { color: #fbbf24; }
 @media (max-width: 700px) { .subscription-meters { grid-template-columns: 1fr; gap: 10px; } }
 @media (prefers-reduced-motion: reduce) { .meter-track span { transition: none; } }
 </style>

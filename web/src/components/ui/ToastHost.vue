@@ -38,7 +38,7 @@ const iconPath: Record<string, string> = {
         <div
           v-for="toast in toastState.toasts"
           :key="toast.id"
-          class="pointer-events-auto flex min-w-[280px] max-w-md items-start gap-3 rounded-xl border-l-4 bg-white p-3.5 shadow-lg dark:bg-dark-800"
+          class="pointer-events-auto flex min-w-[280px] max-w-md items-start gap-3 rounded-xl border border-gray-200 border-l-4 bg-white p-3.5 shadow-elevated dark:border-dark-700 dark:bg-dark-900"
           :class="barClass[toast.type]"
         >
           <svg

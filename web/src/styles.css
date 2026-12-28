@@ -2,14 +2,43 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --mb-canvas: #f7f7f5;
+  --mb-surface: #ffffff;
+  --mb-subtle: #eff0ec;
+  --mb-rail: #f3f3ef;
+  --mb-border: #e2e4de;
+  --mb-border-strong: #ced1c8;
+  --mb-ink: #111318;
+  --mb-ink-secondary: #49505b;
+  --mb-ink-muted: #636a75;
+  --mb-cobalt: #1f4fe0;
+  --mb-bridge: #0d8a7e;
+  --mb-ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.dark {
+  --mb-canvas: #0a0c10;
+  --mb-surface: #111318;
+  --mb-subtle: #181b22;
+  --mb-rail: #0e1015;
+  --mb-border: #272c35;
+  --mb-border-strong: #3a404c;
+  --mb-ink: #f7f7f5;
+  --mb-ink-secondary: #c3c7bf;
+  --mb-ink-muted: #8b919c;
+}
+
 @layer base {
   html {
     @apply scroll-smooth antialiased;
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
   }
 
   body {
-    @apply bg-gray-50 text-gray-900 dark:bg-dark-950 dark:text-gray-100;
-    @apply min-h-screen;
+    background-color: var(--mb-canvas);
+    color: var(--mb-ink);
+    @apply min-h-screen text-[14px] leading-relaxed;
     font-family: theme('fontFamily.sans');
   }
 
@@ -23,34 +52,40 @@
 
   ::-webkit-scrollbar-thumb {
     @apply rounded-full bg-transparent;
-    transition: background-color 0.2s ease;
+    transition: background-color 180ms var(--mb-ease);
   }
 
   *:hover::-webkit-scrollbar-thumb {
-    @apply bg-gray-300/60 dark:bg-dark-600/60;
+    @apply bg-gray-300/70 dark:bg-dark-600/70;
   }
 
   *:hover::-webkit-scrollbar-thumb:hover {
     @apply bg-gray-400 dark:bg-dark-500;
   }
 
-  :where(button, a, summary, [role="button"], [tabindex]):focus-visible {
-    @apply outline outline-2 outline-offset-2 outline-primary-500;
+  :where(button, a, summary, [role='button'], [tabindex]):focus-visible {
+    @apply outline outline-2 outline-offset-2 outline-primary-600;
   }
 
-  input:is([type="radio"], [type="checkbox"]) { @apply accent-primary-600; }
+  input:is([type='radio'], [type='checkbox']) {
+    @apply accent-gray-900 dark:accent-primary-500;
+  }
 
   @media (prefers-reduced-motion: reduce) {
-    html { scroll-behavior: auto; }
-    *, *::before, *::after {
+    html {
+      scroll-behavior: auto;
+    }
+    *,
+    *::before,
+    *::after {
       transition-duration: 0s !important;
-      animation-duration: .01ms !important;
+      animation-duration: 0.01ms !important;
       animation-iteration-count: 1 !important;
     }
   }
 
   ::selection {
-    @apply bg-primary-500/20 text-primary-900 dark:text-primary-100;
+    @apply bg-primary-600/15 text-gray-900 dark:bg-primary-400/25 dark:text-white;
   }
 
   /* Hide number input spinner buttons */
@@ -69,25 +104,34 @@
 }
 
 @layer components {
-  /* ============ 按钮 ============ */
+  /* ============ 按钮（墨黑主操 + 纸白次操 + 精准动效） ============ */
   .btn {
     @apply inline-flex items-center justify-center gap-2 whitespace-nowrap;
-    @apply rounded-lg px-4 py-2 text-sm font-semibold;
-    @apply transition-colors duration-150 ease-out;
-    @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/50 focus-visible:ring-offset-1;
-    @apply disabled:transform-none disabled:cursor-not-allowed disabled:opacity-50;
+    @apply rounded-lg px-4 py-2 text-sm font-semibold tracking-[-0.01em];
+    transition:
+      background-color 160ms var(--mb-ease),
+      border-color 160ms var(--mb-ease),
+      color 160ms var(--mb-ease),
+      box-shadow 160ms var(--mb-ease),
+      transform 160ms var(--mb-ease);
+    @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-600/35 focus-visible:ring-offset-1;
+    @apply disabled:transform-none disabled:cursor-not-allowed disabled:opacity-45;
     @apply enabled:active:translate-y-px;
   }
   .btn-primary {
-    @apply border border-primary-600 bg-primary-600 text-white shadow-sm;
-    @apply hover:border-primary-700 hover:bg-primary-700;
+    @apply border border-gray-900 bg-gray-900 text-white;
+    box-shadow: 0 1px 2px rgba(17, 19, 24, 0.14);
+    @apply hover:border-gray-800 hover:bg-gray-800;
+    @apply dark:border-white dark:bg-white dark:text-gray-900 dark:hover:border-gray-200 dark:hover:bg-gray-200;
   }
   .btn-secondary {
-    @apply border border-gray-200 bg-white text-gray-700 shadow-sm dark:border-dark-600 dark:bg-dark-800 dark:text-gray-200;
-    @apply hover:border-gray-300 hover:bg-gray-50 dark:hover:border-dark-500 dark:hover:bg-dark-700;
+    @apply border border-gray-200 bg-white text-gray-800;
+    box-shadow: 0 1px 2px rgba(17, 19, 24, 0.03);
+    @apply hover:border-gray-300 hover:bg-gray-50 hover:text-gray-900;
+    @apply dark:border-dark-600 dark:bg-dark-800 dark:text-gray-100 dark:hover:border-dark-500 dark:hover:bg-dark-700;
   }
   .btn-ghost {
-    @apply bg-transparent text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-dark-800;
+    @apply border border-transparent bg-transparent text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-dark-800 dark:hover:text-white;
   }
   .btn-danger {
     @apply border border-red-600 bg-red-600 text-white shadow-sm;
@@ -98,17 +142,17 @@
     @apply hover:border-amber-700 hover:bg-amber-700;
   }
   .btn-danger-ghost {
-    @apply bg-transparent text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-900/20;
+    @apply border border-transparent bg-transparent text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-900/20;
   }
   .btn-warning-ghost {
-    @apply bg-transparent text-amber-700 hover:bg-amber-50 dark:text-amber-400 dark:hover:bg-amber-900/20;
+    @apply border border-transparent bg-transparent text-amber-700 hover:bg-amber-50 dark:text-amber-400 dark:hover:bg-amber-900/20;
   }
   .btn-success {
-    @apply border border-emerald-600 bg-emerald-600 text-white shadow-sm;
-    @apply hover:border-emerald-700 hover:bg-emerald-700;
+    @apply border border-bridge-600 bg-bridge-600 text-white shadow-sm;
+    @apply hover:border-bridge-700 hover:bg-bridge-700;
   }
   .btn-sm {
-    @apply rounded-lg px-3 py-1.5 text-xs;
+    @apply rounded-lg px-3 py-1.5 text-[13px];
   }
   .btn-xs {
     @apply rounded-md px-2 py-1 text-xs;
@@ -122,37 +166,48 @@
 
   /* ============ 输入框 ============ */
   .input {
-    @apply min-w-0 w-full rounded-lg px-3 py-2 text-sm shadow-sm;
+    @apply min-w-0 w-full rounded-lg px-3 py-2 text-sm;
     @apply border border-gray-200 bg-white text-gray-900 dark:border-dark-600 dark:bg-dark-800 dark:text-gray-100;
     @apply placeholder:text-gray-400 dark:placeholder:text-dark-400;
-    @apply transition-shadow duration-150 hover:border-gray-300 dark:hover:border-dark-500;
-    @apply focus:border-primary-500 focus:outline-none focus:ring-[3px] focus:ring-primary-500/15;
-    @apply disabled:cursor-not-allowed disabled:bg-gray-100 dark:disabled:bg-dark-900;
+    box-shadow: 0 1px 2px rgba(17, 19, 24, 0.02);
+    transition:
+      border-color 160ms var(--mb-ease),
+      box-shadow 160ms var(--mb-ease),
+      background-color 160ms var(--mb-ease);
+    @apply hover:border-gray-300 dark:hover:border-dark-500;
+    @apply focus:border-gray-900 focus:outline-none focus:ring-[3px] focus:ring-gray-900/10 dark:focus:border-primary-400 dark:focus:ring-primary-400/20;
+    @apply disabled:cursor-not-allowed disabled:bg-gray-100 disabled:text-gray-500 dark:disabled:bg-dark-900;
   }
   .input-error {
-    @apply border-red-500 hover:border-red-500 focus:border-red-500 focus:ring-red-500/30;
+    @apply border-red-500 hover:border-red-500 focus:border-red-500 focus:ring-red-500/20;
   }
   .field-label {
-    @apply mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300;
+    @apply mb-1.5 block text-[13px] font-semibold text-gray-800 dark:text-gray-200;
   }
   .field-hint {
-    @apply mt-1 text-xs text-gray-500 dark:text-dark-400;
+    @apply mt-1.5 text-xs leading-5 text-gray-500 dark:text-dark-400;
   }
   .field-error {
-    @apply mt-1 text-xs text-red-500;
+    @apply mt-1 text-xs font-medium text-red-600 dark:text-red-400;
   }
 }
 
 @layer components {
-  /* ============ 卡片 ============ */
-  .card, .surface-card, .table-card {
+  /* ============ 卡片与面板（纯净纸白 + 1px 建筑细线） ============ */
+  .card,
+  .surface-card,
+  .table-card {
     @apply min-w-0 rounded-2xl border border-gray-200 bg-white shadow-card dark:border-dark-700 dark:bg-dark-900;
   }
   .table-card {
     @apply w-full overflow-hidden;
   }
   .card-hover {
-    @apply transition-shadow hover:border-primary-200 hover:shadow-card-hover dark:hover:border-dark-600;
+    transition:
+      border-color 180ms var(--mb-ease),
+      box-shadow 180ms var(--mb-ease),
+      transform 180ms var(--mb-ease);
+    @apply hover:border-gray-300 hover:shadow-card-hover dark:hover:border-dark-500;
   }
   .card-body {
     @apply p-4 sm:p-5;
@@ -163,86 +218,105 @@
 
   /* ============ 页面头部 ============ */
   .page-head {
-    @apply mb-4 flex flex-wrap items-center justify-between gap-3 sm:gap-4;
+    @apply mb-5 flex flex-wrap items-center justify-between gap-3 sm:gap-4;
   }
   .page-title {
-    @apply text-xl font-bold text-gray-900 dark:text-white sm:text-2xl;
+    @apply text-xl font-bold tracking-[-0.025em] text-gray-900 dark:text-white sm:text-2xl;
   }
   .page-subtitle {
     @apply mt-1 text-sm text-gray-500 dark:text-dark-400;
   }
 
-  /* ============ 徽章 ============ */
+  /* ============ 状态标签（语义克制、高辨识度细边） ============ */
   .badge {
-    @apply inline-flex w-fit items-center gap-1 whitespace-nowrap rounded-md px-2 py-0.5 text-xs font-medium;
+    @apply inline-flex w-fit items-center gap-1 whitespace-nowrap rounded-md border px-2 py-0.5 text-xs font-medium leading-4;
   }
   .badge-primary {
-    @apply bg-primary-50 text-primary-700 dark:bg-primary-900/30 dark:text-primary-300;
+    @apply border-primary-200/80 bg-primary-50 text-primary-700 dark:border-primary-800/60 dark:bg-primary-950/60 dark:text-primary-300;
   }
   .badge-info {
-    @apply bg-sky-100 text-sky-700 dark:bg-sky-900/30 dark:text-sky-300;
+    @apply border-sky-200/80 bg-sky-50 text-sky-700 dark:border-sky-800/60 dark:bg-sky-950/50 dark:text-sky-300;
   }
   .badge-success {
-    @apply bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300;
+    @apply border-bridge-200/90 bg-bridge-50 text-bridge-700 dark:border-bridge-800/60 dark:bg-bridge-950/50 dark:text-bridge-300;
   }
   .badge-warning {
-    @apply bg-amber-50 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300;
+    @apply border-amber-200/90 bg-amber-50 text-amber-800 dark:border-amber-800/60 dark:bg-amber-950/50 dark:text-amber-300;
   }
   .badge-danger {
-    @apply bg-red-50 text-red-700 dark:bg-red-900/30 dark:text-red-300;
+    @apply border-red-200/90 bg-red-50 text-red-700 dark:border-red-800/60 dark:bg-red-950/50 dark:text-red-300;
   }
   .badge-gray {
-    @apply bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-dark-300;
+    @apply border-gray-200/90 bg-gray-100/80 text-gray-600 dark:border-dark-600 dark:bg-dark-800 dark:text-dark-300;
   }
 
-  /* ============ 表格 ============ */
-  .table-card > .card-body:has(> .table-scroll:only-child) { padding: 0; }
-  .table-card > .card-body > .table-scroll:only-child { border: 0; border-radius: 0; }
+  /* ============ 表格（等宽数字、建筑发丝线分隔） ============ */
+  .table-card > .card-body:has(> .table-scroll:only-child) {
+    padding: 0;
+  }
+  .table-card > .card-body > .table-scroll:only-child {
+    border: 0;
+    border-radius: 0;
+  }
 
   .data-table {
-    @apply w-full border-separate border-spacing-0 text-sm tabular-nums;
+    @apply w-full border-separate border-spacing-0 text-[13.5px] leading-snug tabular-nums;
   }
   .data-table th {
-    @apply whitespace-nowrap border-b border-gray-200 bg-gray-50 px-3.5 py-3 text-left text-xs font-semibold text-gray-600 dark:border-dark-700 dark:bg-dark-800/60 dark:text-dark-300;
+    @apply whitespace-nowrap border-b border-gray-200 px-4 py-2.5 text-left text-xs font-semibold tracking-[0.005em] text-gray-500 dark:border-dark-700 dark:text-dark-400;
+    background-color: var(--table-head-bg, #f4f5f1);
   }
   .data-table td {
-    @apply border-b border-gray-100 px-3.5 py-3 align-middle text-gray-700 dark:border-dark-800 dark:text-gray-300;
+    @apply border-b border-gray-100/90 px-4 py-3 align-middle text-gray-800 dark:border-dark-800 dark:text-gray-200;
   }
   .data-table th.is-fixed-left {
-    @apply bg-gray-50 dark:bg-dark-800;
-    box-shadow: 8px 0 12px -12px rgba(15, 23, 42, 0.45);
+    background-color: var(--table-head-bg, #f4f5f1);
   }
   .data-table td.is-fixed-left {
-    @apply bg-white dark:bg-dark-900;
-    box-shadow: 8px 0 12px -12px rgba(15, 23, 42, 0.35);
-  }
-  .data-table tbody tr:hover td.is-fixed-left {
-    @apply bg-gray-50 dark:bg-dark-800;
+    background-color: var(--current-row-bg, #ffffff);
   }
   .data-table th.is-fixed-right {
-    @apply bg-gray-50 dark:bg-dark-800;
-    box-shadow: -8px 0 12px -12px rgba(15, 23, 42, 0.45);
+    background-color: var(--table-head-bg, #f4f5f1);
   }
   .data-table td.is-fixed-right {
-    @apply bg-white dark:bg-dark-900;
-    box-shadow: -8px 0 12px -12px rgba(15, 23, 42, 0.35);
-  }
-  .data-table tbody tr:hover td.is-fixed-right {
-    @apply bg-gray-50 dark:bg-dark-800;
+    background-color: var(--current-row-bg, #ffffff);
   }
   .data-table tbody tr {
-    @apply transition-colors duration-150 hover:bg-gray-50/70 dark:hover:bg-dark-800/40;
+    transition: background-color 140ms var(--mb-ease);
+  }
+  .data-table tbody tr:hover td {
+    background-color: var(--table-row-hover, #fafaf8);
+  }
+  .dark .data-table tbody tr:hover td {
+    background-color: var(--table-row-hover, #171a22);
   }
   .data-table tbody tr:last-child td {
     @apply border-b-0;
   }
 
+  /* 表格内常用辅助文本类 */
+  .table-cell-primary {
+    @apply font-semibold text-gray-900 dark:text-white;
+  }
+  .table-cell-muted {
+    @apply text-xs text-gray-500 dark:text-dark-400;
+  }
+  .table-cell-mono {
+    @apply inline-flex items-center rounded border border-gray-200/80 bg-gray-50 px-1.5 py-0.5 font-mono text-xs text-gray-700 dark:border-dark-700 dark:bg-dark-800 dark:text-gray-300;
+  }
+  .table-cell-amount {
+    @apply font-semibold tabular-nums text-bridge-700 dark:text-bridge-400;
+  }
+  .table-cell-danger {
+    @apply font-semibold tabular-nums text-red-600 dark:text-red-400;
+  }
+
   /* ============ 行内代码 / 代码块 ============ */
   .code-inline {
-    @apply rounded-md bg-primary-50 px-1.5 py-0.5 font-mono text-[13px] text-primary-700 dark:bg-primary-900/20 dark:text-primary-300;
+    @apply rounded border border-gray-200/80 bg-gray-100/80 px-1.5 py-0.5 font-mono text-[13px] text-gray-800 dark:border-dark-700 dark:bg-dark-800 dark:text-primary-300;
   }
   .code-block {
-    @apply overflow-x-auto rounded-xl bg-gray-900 p-4 font-mono text-[13px] leading-relaxed text-gray-100;
+    @apply overflow-x-auto rounded-xl border border-gray-800 bg-gray-900 p-4 font-mono text-[13px] leading-relaxed text-gray-100;
   }
 
   /* ============ 分隔线 ============ */
@@ -259,47 +333,47 @@
 @layer components {
   /* ============ 模态框 ============ */
   .modal-overlay {
-    @apply fixed inset-0 z-50 flex items-center justify-center bg-gray-950/35 p-3 backdrop-blur-[3px] sm:p-4;
+    @apply fixed inset-0 z-50 flex items-center justify-center bg-gray-950/40 p-3 backdrop-blur-[4px] sm:p-4;
   }
   .modal-panel {
-    @apply flex max-h-[92vh] w-full flex-col rounded-2xl border border-gray-200 bg-white shadow-2xl dark:border-dark-700 dark:bg-dark-800;
+    @apply flex max-h-[92vh] w-full flex-col rounded-2xl border border-gray-200 bg-white shadow-elevated dark:border-dark-700 dark:bg-dark-900;
     max-height: calc(100dvh - 2rem);
     min-width: 0;
   }
   .modal-header {
-    @apply flex flex-shrink-0 items-center justify-between border-b border-gray-200 px-4 py-3.5 dark:border-dark-700 sm:px-5 sm:py-4;
+    @apply flex flex-shrink-0 items-center justify-between border-b border-gray-100 px-5 py-4 dark:border-dark-700;
   }
   .modal-title {
-    @apply min-w-0 break-words text-base font-semibold text-gray-900 dark:text-white sm:text-lg;
+    @apply min-w-0 break-words text-base font-bold tracking-[-0.015em] text-gray-900 dark:text-white sm:text-[17px];
   }
   .modal-body {
-    @apply flex-1 overflow-y-auto px-4 py-4 sm:px-5;
+    @apply flex-1 overflow-y-auto px-5 py-4;
     min-height: 0;
   }
   .modal-footer {
-    @apply flex flex-shrink-0 flex-wrap items-center justify-end gap-3 border-t border-gray-200 px-4 py-3.5 dark:border-dark-700 sm:px-5 sm:py-4;
+    @apply flex flex-shrink-0 flex-wrap items-center justify-end gap-2.5 border-t border-gray-100 bg-gray-50/50 px-5 py-3.5 dark:border-dark-700 dark:bg-dark-900/50;
   }
 
   /* 模态动画 */
   .modal-fade-enter-active {
-    @apply transition-opacity duration-200 ease-out;
+    transition: opacity 200ms var(--mb-ease);
   }
   .modal-fade-leave-active {
-    @apply transition-opacity duration-150 ease-in;
+    transition: opacity 150ms ease-out;
   }
   .modal-fade-enter-from,
   .modal-fade-leave-to {
     @apply opacity-0;
   }
   .modal-fade-enter-active .modal-panel {
-    @apply transition-transform duration-200 ease-out;
+    transition: transform 220ms var(--mb-ease);
   }
   .modal-fade-leave-active .modal-panel {
-    @apply transition-transform duration-150 ease-in;
+    transition: transform 150ms ease-out;
   }
   .modal-fade-enter-from .modal-panel,
   .modal-fade-leave-to .modal-panel {
-    transform: scale(0.96);
+    transform: translateY(6px) scale(0.98);
   }
 
   /* ============ 标签页 ============ */
@@ -307,47 +381,51 @@
     @apply flex flex-wrap gap-1 border-b border-gray-200 dark:border-dark-700;
   }
   .tab-item {
-    @apply -mb-px cursor-pointer border-b-2 border-transparent px-3.5 py-2 text-sm font-medium text-gray-500 transition-colors hover:text-gray-800 dark:text-dark-400 dark:hover:text-gray-200;
+    @apply -mb-px cursor-pointer border-b-2 border-transparent px-3.5 py-2 text-sm font-medium text-gray-500 hover:text-gray-900 dark:text-dark-400 dark:hover:text-gray-100;
+    transition:
+      color 160ms var(--mb-ease),
+      border-color 160ms var(--mb-ease);
   }
   .tab-item-active {
-    @apply border-primary-500 text-primary-600 dark:text-primary-400;
+    @apply border-gray-900 font-semibold text-gray-900 dark:border-white dark:text-white;
   }
 
   /* ============ 空状态 ============ */
   .empty-state {
-    @apply flex flex-col items-center justify-center px-4 py-14 text-center text-sm text-gray-400 dark:text-dark-400;
+    @apply flex flex-col items-center justify-center px-4 py-14 text-center text-sm text-gray-500 dark:text-dark-400;
   }
   .empty-state-title {
-    @apply mb-1 text-base font-medium text-gray-700 dark:text-gray-200;
+    @apply mb-1 text-base font-semibold text-gray-800 dark:text-gray-200;
   }
   .empty-state-desc {
     @apply max-w-sm text-sm text-gray-500 dark:text-dark-400;
   }
 
   /* ============ 批量操作条 ============ */
-  /* AccountsView / ApiKeysView / SubscriptionPlansView 共用。放在全局，
-     避免新增视图时忘记复制 scoped 样式导致操作条裸奔。 */
   .bulk-actions {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-wrap: wrap;
     gap: 12px;
-    margin: -8px -12px 16px;
-    padding: 10px 16px;
-    border-bottom: 1px solid rgba(37, 99, 235, 0.14);
-    background: rgba(239, 246, 255, 0.85);
+    margin-bottom: 14px;
+    padding: 10px 14px;
+    border: 1px solid #d5d8d0;
+    border-radius: 12px;
+    background: #ffffff;
+    box-shadow: 0 2px 8px -4px rgba(17, 19, 24, 0.08);
   }
   .bulk-summary {
     display: flex;
     align-items: center;
     gap: 10px;
     min-width: 0;
-    color: #0f172a;
+    color: #111318;
     font-size: 13px;
   }
   .bulk-summary strong {
     font-size: 13px;
-    font-weight: 800;
+    font-weight: 700;
     white-space: nowrap;
   }
   .bulk-buttons {
@@ -358,28 +436,27 @@
     justify-content: flex-end;
   }
   .bulk-count {
-    @apply flex h-6 w-6 items-center justify-center rounded-full bg-primary-100 text-xs font-bold text-primary-600 dark:bg-primary-900/40 dark:text-primary-300;
+    @apply flex h-6 min-w-6 items-center justify-center rounded-md bg-gray-900 px-1.5 text-xs font-bold tabular-nums text-white dark:bg-white dark:text-gray-900;
   }
   .dark .bulk-actions {
-    border-color: rgba(59, 130, 246, 0.24);
-    background: rgba(30, 41, 59, 0.82);
-    color: rgba(226, 232, 240, 0.9);
+    border-color: #2c323e;
+    background: #14171e;
+    color: #eff0ec;
   }
   .dark .bulk-summary,
   .dark .bulk-summary strong {
-    color: rgba(226, 232, 240, 0.9);
+    color: #eff0ec;
   }
 
-  /* <Transition name="fade"> —— 目前仅批量操作条使用 */
   .fade-enter-active,
   .fade-leave-active {
     transition:
-      opacity 0.2s ease,
-      transform 0.2s ease;
+      opacity 180ms var(--mb-ease),
+      transform 180ms var(--mb-ease);
   }
   .fade-enter-from,
   .fade-leave-to {
     opacity: 0;
-    transform: translateY(-10px);
+    transform: translateY(-8px);
   }
 }

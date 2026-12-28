@@ -320,13 +320,13 @@ async function resendRegistration() {
 
 <style scoped>
 .verification-hint { @apply mb-5 text-sm leading-relaxed text-gray-500; overflow-wrap: anywhere; }
-.verification-hint strong { @apply text-gray-800; }
+.verification-hint strong { @apply text-gray-900; }
 .verification-code { letter-spacing: .2em; font-variant-numeric: tabular-nums; }
-.form-switch { @apply text-center text-sm text-gray-500; }
+.form-switch { @apply mt-4 text-center text-sm text-gray-500; }
 .form-switch-link { @apply font-semibold text-primary-600 hover:underline disabled:text-gray-400; }
-.form-links { @apply mt-7 grid grid-cols-2 items-start border-t border-gray-100 pt-5 text-[13px] text-gray-500; }
+.form-links { @apply mt-7 grid grid-cols-2 items-start border-t border-gray-200 pt-5 text-[13px] text-gray-500; }
 .form-links summary { @apply cursor-pointer list-none text-right; }
 .form-links summary::-webkit-details-marker { display: none; }
-.form-links summary:hover, .form-links a:hover { @apply text-primary-600; }
-.form-links p { @apply mt-3 rounded-lg bg-gray-50 p-3 leading-relaxed; margin-left: -100%; }
+.form-links summary:hover, .form-links a:hover { @apply text-gray-900; }
+.form-links p { @apply mt-3 rounded-lg border border-gray-200 bg-gray-50 p-3 leading-relaxed text-gray-600; margin-left: -100%; }
 </style>

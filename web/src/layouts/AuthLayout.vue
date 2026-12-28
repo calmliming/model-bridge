@@ -10,75 +10,272 @@ onMounted(() => window.scrollTo({ top: 0, behavior: 'instant' }))
 
 <template>
   <div class="auth-layout">
-    <header>
-      <RouterLink to="/" class="brand" aria-label="返回 Model Bridge 首页"><BrandLogo :size="40" />Model Bridge</RouterLink>
-      <RouterLink to="/docs/api" class="docs">
-        API 文档
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M6 18 18 6M6 6h12v12"/></svg>
-      </RouterLink>
-    </header>
-    <aside>
-      <div>
-        <h2>一个 API，连接<span>主流大模型</span></h2>
-        <p>在 Model Bridge 集中管理密钥、用量和费用。</p>
-        <GatewayArt />
+    <aside class="auth-monolith">
+      <div class="monolith-grid" aria-hidden="true" />
+      <div class="monolith-top">
+        <RouterLink to="/" class="brand brand--dark" aria-label="返回 Model Bridge 首页">
+          <BrandLogo :size="34" />
+          <span>Model Bridge</span>
+        </RouterLink>
+      </div>
+      <div class="monolith-body">
+        <h2>一个接口，桥接所有前沿模型</h2>
+        <p>集中管理上游账号池、API 密钥权限与逐条调用账本。</p>
+        <div class="monolith-art">
+          <GatewayArt theme="dark" />
+        </div>
+      </div>
+      <div class="monolith-foot">
+        <span>OpenAI · Claude · Gemini · DeepSeek · Qwen · Kimi</span>
       </div>
     </aside>
-    <main>
-      <div class="form-shell">
-        <h1>{{ title }}</h1>
-        <p v-if="subtitle" class="subtitle">{{ subtitle }}</p>
-        <div class="form-content"><slot /></div>
-      </div>
-    </main>
+
+    <div class="auth-sheet">
+      <header class="sheet-header">
+        <RouterLink to="/" class="brand brand--mobile" aria-label="返回 Model Bridge 首页">
+          <BrandLogo :size="32" />
+          <span>Model Bridge</span>
+        </RouterLink>
+        <RouterLink to="/docs/api" class="docs-link">
+          API 文档
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <path d="M6 18 18 6M7 6h11v11" />
+          </svg>
+        </RouterLink>
+      </header>
+      <main>
+        <div class="form-shell">
+          <h1>{{ title }}</h1>
+          <p v-if="subtitle" class="subtitle">{{ subtitle }}</p>
+          <div class="form-content"><slot /></div>
+        </div>
+      </main>
+    </div>
   </div>
 </template>
 
 <style scoped>
 .auth-layout {
-  min-height: 100vh; min-height: 100dvh; position: relative; display: grid; grid-template-columns: 52% 48%;
-  background: white;
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: grid;
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+  background: #ffffff;
 }
-header, header a { display: flex; align-items: center; }
-header {
-  position: absolute; inset: 0 0 auto; z-index: 1; justify-content: space-between;
-  padding: 24px clamp(28px, 4vw, 72px);
+
+.auth-monolith {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 30px clamp(28px, 4vw, 56px);
+  overflow: hidden;
+  background: #111318;
+  color: #f7f7f5;
+  border-right: 1px solid #232833;
 }
-.brand { gap: 8px; font-size: 21px; letter-spacing: -.045em; font-weight: 750; }
-.docs { @apply gap-1 text-sm font-medium text-gray-600 hover:text-primary-600; }
-aside {
-  display: grid; place-items: center; text-align: center; padding: 108px 0 48px; overflow: hidden;
-  border-right: 1px solid #e4ecfa;
-  background: radial-gradient(ellipse at 58% 60%, #d9e7ff, transparent 66%), linear-gradient(135deg, #f8fbff, #edf4ff);
+
+.monolith-grid {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+  background-size: 40px 40px;
+  mask-image: radial-gradient(ellipse 80% 70% at 50% 45%, #000 35%, transparent 100%);
 }
-aside > div { width: min(86%, 670px); }
-aside h2 { font-weight: 750; font-size: clamp(26px, 2.55vw, 42px); letter-spacing: -.04em; }
-aside h2 span { @apply text-primary-600; }
-aside p { @apply mt-3 text-base text-gray-500; }
-aside svg { margin-top: 24px; }
-main { display: grid; place-items: center; padding: 100px 40px 54px; }
-.form-shell { width: min(100%, 378px); min-width: 0; }
-h1 { font-size: 32px; font-weight: 720; letter-spacing: -.03em; }
-.subtitle { @apply mt-2 text-sm leading-6 text-gray-500; }
-.form-content { margin-top: 30px; }
-.form-content :deep(.field-label) { @apply mb-2 text-sm font-medium text-gray-800; }
-.form-content :deep(.input) { min-height: 46px; font-size: 15px; }
-.form-content :deep(.btn-block) { min-height: 46px; margin-top: 24px; }
-.form-content :deep(.turnstile-box) { overflow-x: auto; }
+
+.monolith-top,
+.monolith-body,
+.monolith-foot {
+  position: relative;
+  z-index: 1;
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 19px;
+  font-weight: 800;
+  letter-spacing: -0.04em;
+  white-space: nowrap;
+}
+
+.brand--dark {
+  color: #ffffff;
+}
+
+.brand--mobile {
+  display: none;
+  color: #111318;
+}
+
+.monolith-body {
+  width: min(100%, 640px);
+  margin-inline: auto;
+  padding-block: 28px;
+}
+
+.monolith-body h2 {
+  font-size: clamp(1.75rem, 2.5vw, 2.5rem);
+  font-weight: 750;
+  line-height: 1.16;
+  letter-spacing: -0.035em;
+  color: #ffffff;
+  text-wrap: balance;
+}
+
+.monolith-body p {
+  margin-top: 12px;
+  font-size: 15px;
+  line-height: 1.7;
+  color: #9ba1ad;
+}
+
+.monolith-art {
+  margin-top: 28px;
+  padding: 14px;
+  border: 1px solid #242934;
+  border-radius: 14px;
+  background: rgba(24, 27, 34, 0.72);
+}
+
+.monolith-foot {
+  font-size: 13px;
+  color: #7c8391;
+  letter-spacing: 0.01em;
+}
+
+.auth-sheet {
+  display: flex;
+  flex-direction: column;
+  background: #ffffff;
+}
+
+.sheet-header {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 26px clamp(24px, 4vw, 48px) 0;
+}
+
+.docs-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 500;
+  color: #49505b;
+  transition:
+    color 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.docs-link:hover {
+  color: #111318;
+  background: #f7f7f5;
+}
+
+main {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: 36px 36px 56px;
+}
+
+.form-shell {
+  width: min(100%, 384px);
+  min-width: 0;
+}
+
+h1 {
+  font-size: 30px;
+  font-weight: 750;
+  letter-spacing: -0.035em;
+  color: #111318;
+}
+
+.subtitle {
+  margin-top: 8px;
+  font-size: 14px;
+  line-height: 1.65;
+  color: #636a75;
+}
+
+.form-content {
+  margin-top: 28px;
+}
+
+.form-content :deep(.field-label) {
+  @apply mb-2 text-[13px] font-semibold text-gray-800;
+}
+
+.form-content :deep(.input) {
+  min-height: 44px;
+  font-size: 14px;
+}
+
+.form-content :deep(.btn-block) {
+  min-height: 44px;
+  margin-top: 22px;
+}
+
+.form-content :deep(.turnstile-box) {
+  overflow-x: auto;
+}
+
 @media (max-width: 960px) {
-  .auth-layout { grid-template-columns: minmax(0, 1fr); }
-  aside { display: none; }
-  header { padding: 18px 24px; }
-  .brand { font-size: 18px; gap: 6px; }
-  .brand :deep(img) { max-width: 34px; }
-  main { padding: 114px 24px 44px; align-items: start; }
-  .form-shell { margin-top: min(8vh, 70px); }
-  h1 { font-size: 28px; }
-  .form-content :deep(input) { font-size: 16px; }
+  .auth-layout {
+    grid-template-columns: minmax(0, 1fr);
+    background: #f7f7f5;
+  }
+  .auth-monolith {
+    display: none;
+  }
+  .auth-sheet {
+    background: #f7f7f5;
+  }
+  .sheet-header {
+    justify-content: space-between;
+    padding: 18px 20px;
+    border-bottom: 1px solid #e2e4de;
+    background: #ffffff;
+  }
+  .brand--mobile {
+    display: inline-flex;
+    font-size: 17px;
+  }
+  main {
+    padding: 36px 20px 44px;
+    align-items: start;
+  }
+  .form-shell {
+    margin-top: min(6vh, 48px);
+    padding: 28px 24px;
+    border: 1px solid #e2e4de;
+    border-radius: 16px;
+    background: #ffffff;
+    box-shadow: 0 1px 3px rgba(17, 19, 24, 0.04);
+  }
+  h1 {
+    font-size: 26px;
+  }
+  .form-content :deep(input) {
+    font-size: 16px;
+  }
 }
+
 @media (max-width: 370px) {
-  main { padding: 92px 16px 30px; }
-  header { padding: 16px; }
-  .form-shell { margin-top: 0; }
+  main {
+    padding: 20px 14px 32px;
+  }
+  .form-shell {
+    margin-top: 0;
+    padding: 22px 18px;
+  }
 }
 </style>

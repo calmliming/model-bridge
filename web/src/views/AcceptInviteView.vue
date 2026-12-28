@@ -73,7 +73,7 @@ async function accept() {
       </div>
     </div>
     <template v-else-if="invite">
-      <div class="mb-5 rounded-xl bg-primary-50 p-3 text-sm text-primary-800 dark:bg-primary-900/20 dark:text-primary-200"><p class="break-all">受邀邮箱：<strong>{{ invite.email }}</strong></p><p class="mt-1 text-xs">有效至 {{ formatTime(invite.expiresAt) }}</p></div>
+      <div class="mb-5 rounded-xl border border-gray-200 bg-gray-50 p-3.5 text-sm text-gray-800 dark:border-dark-700 dark:bg-dark-800 dark:text-gray-200"><p class="break-all">受邀邮箱：<strong class="text-gray-900 dark:text-white">{{ invite.email }}</strong></p><p class="mt-1 text-xs text-gray-500">有效至 {{ formatTime(invite.expiresAt) }}</p></div>
       <UiForm label-placement="top" novalidate @submit="accept">
         <UiFormItem label="名称">
           <UiInput v-model:value="name" placeholder="可稍后修改" />

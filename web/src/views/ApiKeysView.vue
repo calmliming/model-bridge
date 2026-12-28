@@ -914,39 +914,42 @@ const columns = computed<TableColumn<ApiKey>[]>(() => [
   {
     title: '已用',
     key: 'quota',
-    minWidth: 100,
+    minWidth: 104,
+    align: 'right',
     render: renderUsage
   },
-  { title: '上限', key: 'quotaLimit', minWidth: 88, render: renderQuotaLimit },
-  { title: '限速', key: 'rateLimit', minWidth: 88, render: renderRateLimit },
+  { title: '上限', key: 'quotaLimit', minWidth: 92, align: 'right', render: renderQuotaLimit },
+  { title: '限速', key: 'rateLimit', minWidth: 92, align: 'right', render: renderRateLimit },
   {
     title: '并发',
     key: 'concurrencyLimit',
-    minWidth: 72,
+    minWidth: 74,
+    align: 'right',
     render: renderConcurrency
   },
   {
     title: '过期',
     key: 'expiresAt',
-    minWidth: 140,
+    minWidth: 144,
     render: (row) => renderTime(row.expiresAt)
   },
   {
     title: '最后使用',
     key: 'lastUsedAt',
-    minWidth: 140,
+    minWidth: 144,
     render: (row) => renderTime(row.lastUsedAt)
   },
   {
     title: '创建时间',
     key: 'createdAt',
-    minWidth: 140,
+    minWidth: 144,
     render: (row) => renderTime(row.createdAt)
   },
   {
     title: '状态',
     key: 'enabled',
     width: 76,
+    align: 'center',
     render: (row) =>
       h(UiSwitch, {
         value: row.enabled,
@@ -957,9 +960,10 @@ const columns = computed<TableColumn<ApiKey>[]>(() => [
   {
     title: '操作',
     key: 'actions',
-    width: 190,
+    width: 196,
+    align: 'right',
     fixed: 'right',
-    render: (row) => h(UiSpace, { size: 'small', wrap: false }, { default: () => [
+    render: (row) => h(UiSpace, { size: 'small', wrap: false, justify: 'end' }, { default: () => [
       h(UiButton, { size: 'small', secondary: true, disabled: !row.canReveal, onClick: () => openCcSwitch(row) }, { default: () => '导入 CC Switch' }),
       h(UiButton, { size: 'small', secondary: true, onClick: () => { actionKey.value = row } }, { default: () => '管理' }),
     ] })
@@ -1280,9 +1284,7 @@ pre code {
 
 :deep(.key-name) {
   overflow: hidden;
-  color: #0f172a;
-  font-size: 14px;
-  font-weight: 700;
+  @apply text-[13.5px] font-semibold text-gray-900 dark:text-white;
   line-height: 1.35;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1290,17 +1292,17 @@ pre code {
 
 :deep(.plain-cell),
 :deep(.muted-cell) {
-  font-size: 12px;
+  font-size: 12.5px;
   line-height: 1.35;
   white-space: nowrap;
 }
 
 :deep(.plain-cell) {
-  color: #0f172a;
+  @apply text-gray-800 dark:text-gray-200;
 }
 
 :deep(.muted-cell) {
-  color: rgba(15, 23, 42, 0.52);
+  @apply text-gray-500 dark:text-dark-400;
 }
 
 :deep(.owner-cell) {
@@ -1311,37 +1313,34 @@ pre code {
 }
 
 :deep(.key-prefix-cell) {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
-  color: rgba(15, 23, 42, 0.52);
-  font-size: 12px;
+  @apply font-mono text-xs text-gray-600 dark:text-dark-300;
   white-space: nowrap;
 }
 
 :deep(.inline-action) {
   flex: 0 0 auto;
-  padding: 0 4px;
+  padding: 0 5px;
   font-size: 12px;
 }
 
 :deep(.usage-value) {
-  color: #0f172a;
-  font-size: 13px;
-  font-weight: 700;
+  @apply text-[13px] font-semibold tabular-nums text-gray-900 dark:text-white;
   white-space: nowrap;
 }
 
 :deep(.usage-value.is-success) {
-  color: #18a058;
+  @apply text-bridge-700 dark:text-bridge-400;
 }
 
 :deep(.usage-value.is-warning) {
-  color: #f0a020;
+  @apply text-amber-700 dark:text-amber-400;
 }
 
 :deep(.usage-value.is-error) {
-  color: #d03050;
+  @apply text-red-600 dark:text-red-400;
 }
 </style>

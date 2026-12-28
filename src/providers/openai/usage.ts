@@ -1,3 +1,4 @@
+import { finalImageResult, imageOutputKey } from './imageOutput'
 import { hasReportedUsage } from '../usageSource'
 import { emptyUsage, parseCacheWrite1hTokens, usageWithCachedInput, type EphemeralCacheCreation, type UsageData } from '../types'
 
@@ -90,24 +91,27 @@ function recordOf(value: unknown): Record<string, unknown> | null {
     : null
 }
 
-function applyImageMetadata(usage: UsageData, response: OpenAIResponsePayload | undefined): UsageData {
+function observeImage(usage: UsageData, seen: Set<string>, raw: unknown): void {
+  const item = recordOf(raw)
+  const result = finalImageResult(item, true)
+  if (!item || !result) return
+  seen.add(imageOutputKey(result))
+  usage.imageCount = seen.size
+  if (!usage.imageSize && typeof item.size === 'string' && item.size) usage.imageSize = item.size
+  if (!usage.imageModel && typeof item.model === 'string' && item.model) usage.imageModel = item.model
+}
+
+function applyImageMetadata(usage: UsageData, response: OpenAIResponsePayload | undefined, seen: Set<string>): UsageData {
   if (!response) return usage
   if (typeof response.service_tier === 'string') usage.serviceTier = response.service_tier
-  const imageTool = response.tools
-    ?.map(recordOf)
-    .find((tool) => tool?.type === 'image_generation')
+  const imageTool = Array.isArray(response.tools)
+    ? response.tools.map(recordOf).find(tool => tool?.type === 'image_generation') : null
   if (imageTool) {
     if (typeof imageTool.model === 'string' && imageTool.model) usage.imageModel = imageTool.model
     if (typeof imageTool.size === 'string' && imageTool.size) usage.imageSize = imageTool.size
   }
-  const outputs = (response.output ?? [])
-    .map(recordOf)
-    .filter((item) => item?.type === 'image_generation_call' && typeof item.result === 'string' && item.result)
-  if (outputs.length > 0) {
-    usage.imageCount = outputs.length
-    const first = outputs[0]!
-    if (!usage.imageSize && typeof first.size === 'string' && first.size) usage.imageSize = first.size
-    if (!usage.imageModel && typeof first.model === 'string' && first.model) usage.imageModel = first.model
+  if (Array.isArray(response.output)) {
+    for (const item of response.output) observeImage(usage, seen, item)
   }
   return usage
 }
@@ -116,10 +120,11 @@ function applyImageMetadata(usage: UsageData, response: OpenAIResponsePayload | 
 export function parseJsonUsage(body: unknown): UsageData {
   const root = body as (OpenAIResponsePayload & { response?: OpenAIResponsePayload }) | null
   const response = root?.response ?? root ?? undefined
-  return applyImageMetadata(parseOpenAIUsagePayload(response?.usage), response)
+  return applyImageMetadata(parseOpenAIUsagePayload(response?.usage), response, new Set())
 }
 
 interface OpenAIStreamEvent {
+  item?: unknown
   type?: string
   response?: OpenAIResponsePayload
 }
@@ -135,11 +140,16 @@ function definedEntries<T extends object>(obj: T | undefined): Partial<T> {
  */
 export function createStreamParser() {
   const usage = emptyUsage()
+  const seen = new Set<string>()
   let reported: OpenAIUsage = {}
   return {
     feed(event: unknown): void {
       const e = event as OpenAIStreamEvent
-      if (typeof e?.response?.service_tier === 'string') usage.serviceTier = e.response.service_tier
+      if (e?.type === 'response.output_item.done') observeImage(usage, seen, e.item)
+      if (e?.response) {
+        const final = e.type === 'response.completed' || e.type === 'response.done'
+        applyImageMetadata(usage, final ? e.response : { service_tier: e.response.service_tier, tools: e.response.tools }, seen)
+      }
       if (e?.response?.usage && hasReportedUsage(e.response.usage)) {
         const nextUsage = definedEntries(e.response.usage)
         reported = {
@@ -156,7 +166,7 @@ export function createStreamParser() {
         }
         delete usage.cacheCreate1hTokens
         delete usage.cacheCreate12hTokens
-        Object.assign(usage, applyImageMetadata(parseOpenAIUsagePayload(reported), e.response))
+        Object.assign(usage, parseOpenAIUsagePayload(reported))
       }
     },
     result(): UsageData {

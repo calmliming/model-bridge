@@ -62,10 +62,13 @@ import { relayClaudeChatCompletions, relayClaudeMessages } from '../providers/cl
 import * as claudeUsage from '../providers/claude/usage'
 import {
   claudeSseToChatCompletion,
+  claudeMessageToChatCompletion,
   createClaudeChatCompletionsStreamTransform,
 } from '../providers/claude/chat'
 import { relayOpenaiChatCompletions, relayOpenaiResponses } from '../providers/openai/relay'
-import { isRetiredOpenAISubscriptionModel, normalizeOpenAITextRequest, validateOpenAISubscriptionModel } from '../providers/openai/models'
+import { selfContainedHistory } from '../providers/sub2api/history'
+import { withoutRejectedThinking } from '../providers/claude/thinkingDetails'
+import { isGpt63Model, isRetiredOpenAISubscriptionModel, normalizeOpenAITextRequest, validateOpenAISubscriptionModel } from '../providers/openai/models'
 import { CODEX_CLIENT_VERSION } from '../providers/openai/constants'
 import { createResponsesFieldNormalizer, publicResponsesPayload, rejectedMaxToolCalls, withResponsesFrameType } from '../providers/openai/responseFields'
 import { buildLocalCodexManifest, codexClientVersion, fetchCodexManifest, lastGoodCodexManifest, projectCodexManifest } from '../providers/openai/codexCatalog'
@@ -164,6 +167,7 @@ import {
   relaySub2ApiGemini,
   relaySub2ApiGeminiInteractions,
 } from '../providers/sub2api/relay'
+import { grokCompactResponse, hasCompactionTrigger } from '../providers/grok/compaction'
 import { mapGrokModel, relayGrokChatCompletions, relayGrokResponses } from '../providers/grok/relay'
 import { GROK_CONTEXT_WINDOW_HEADER, grokContextLengthError } from '../providers/grok/errors'
 import {
@@ -192,7 +196,9 @@ const OAUTH_ROTATION_PROVIDERS = new Set(['claude', 'openai', 'gemini', 'antigra
  * effort changes as `{ type: 'configuration_update', reasoning: { effort } }`
  * items in `input`.
  */
-export function extractRequestedReasoningEffort(body: Record<string, unknown>): string | null {
+export function extractRequestedReasoningEffort(body: Record<string, unknown>, model = body.model): string | null {
+  const gpt63 = isGpt63Model(model)
+  const normalize = (value: string) => gpt63 && value.trim().toLowerCase() === 'disabled' ? 'persistent' : value.trim()
   if (Array.isArray(body.input)) {
     let latest: string | null = null
     for (const rawItem of body.input) {
@@ -201,13 +207,15 @@ export function extractRequestedReasoningEffort(body: Record<string, unknown>): 
       const effort = jsonRecord(item.reasoning)?.effort
       if (typeof effort === 'string' && effort.trim()) latest = effort.trim()
     }
-    if (latest) return latest
+    if (latest) return normalize(latest)
   }
+  const reasoning = jsonRecord(body.reasoning)
+  if (gpt63 && jsonRecord(jsonRecord(reasoning?.experimental)?.persistent)) return 'persistent'
   const outputEffort = jsonRecord(body.output_config)?.effort
   if (typeof outputEffort === 'string' && outputEffort.trim()) return outputEffort.trim()
-  const topReasoning = jsonRecord(body.reasoning)?.effort
-  if (typeof topReasoning === 'string' && topReasoning.trim()) return topReasoning.trim()
-  if (typeof body.reasoning_effort === 'string' && body.reasoning_effort.trim()) return body.reasoning_effort.trim()
+  const topReasoning = reasoning?.effort
+  if (typeof topReasoning === 'string' && topReasoning.trim()) return normalize(topReasoning)
+  if (typeof body.reasoning_effort === 'string' && body.reasoning_effort.trim()) return normalize(body.reasoning_effort)
   return null
 }
 
@@ -423,7 +431,8 @@ const PROVIDERS: Record<string, ProviderHandler> = {
     parseStreamEventsFrom: 'upstream',
     streamStartVerdict: anthropicStreamStartVerdict,
     bufferSseResponse: (text, meta) => legacyChatBuffered(claudeSseToChatCompletion(text, meta.model), meta),
-    createStreamTransform: meta => legacyChatStream(createClaudeChatCompletionsStreamTransform(), meta),
+    bufferJsonResponse: (text, meta) => legacyChatBuffered(claudeMessageToChatCompletion(JSON.parse(text), meta.model), meta),
+    createStreamTransform: meta => legacyChatStream(createClaudeChatCompletionsStreamTransform(meta.model), meta),
   },
   openai: {
     id: 'openai',
@@ -879,6 +888,8 @@ interface RelayMeta {
   subscriptionQuotaMode?: 'spend' | 'usage'
   attemptCount: number
   upstreamRequestId?: string | null
+  compactUpstreamModel?: string | null
+  imageToolMode?: UsageData['imageBillingMode']
   geminiServiceTier?: string
   reasoningEffort?: string | null
   /** The Chat caller declared legacy `functions` only and reads `function_call` back. */
@@ -2201,6 +2212,16 @@ export function registerRelayRoutes(app: FastifyInstance): void {
   // Grok (xAI): OpenAI Responses-API surface for Codex CLI.
   // Codex: configure base_url=https://your-host/api/grok
   app.post('/api/grok/v1/responses', { preHandler: requireApiKey }, grokHandler)
+  for (const path of ['/api/grok/v1/responses/compact', '/v1/responses/compact', '/responses/compact']) {
+    app.post(path, { preHandler: requireApiKey, bodyLimit: multimodalBodyLimit }, (request, reply) => {
+      const model = jsonRecord(request.body)?.model
+      if (!path.startsWith('/api/grok/') &&
+          (typeof model !== 'string' || !/^grok/i.test(mapRequestedModel(model, request.apiKey!.modelMappings)))) {
+        return reply.code(404).send({ error: 'Compact endpoint unavailable for this model.' })
+      }
+      return grokHandler(request, reply)
+    })
+  }
   // Grok: OpenAI-compatible Chat Completions endpoint.
   // OpenAI clients: base URL=https://your-host/api/grok/v1
   app.post('/api/grok/v1/chat/completions', { preHandler: requireApiKey }, grokChatHandler)
@@ -2786,6 +2807,12 @@ async function runRelayLoop(
     provider = { ...original, createStreamParser: () => { const parser = original.createStreamParser(); return { ...parser, result: () => decorate(parser.result()) } }, parseJsonUsage: body => decorate(original.parseJsonUsage(body)),
       bufferSseResponse: original.bufferSseResponse && wrap(original.bufferSseResponse), bufferJsonResponse: original.bufferJsonResponse && wrap(original.bufferJsonResponse) }
   }
+  const grokCompact = provider.id === 'grok' && parsed.action === 'responses' &&
+    (request.routeOptions.url?.endsWith('/responses/compact') || hasCompactionTrigger(body.input))
+  if (grokCompact) {
+    provider = { ...provider, forceStream: false, streamStartVerdict: undefined,
+      callUpstream: (token, value) => relayGrokResponses(token, value, true) }
+  }
   const wantStream =
     provider.forceStream || body.stream === true || parsed.action === 'streamGenerateContent'
   const session = computeSessionInfo(provider.id, apiKey.id, request.headers, body)
@@ -2830,8 +2857,8 @@ async function runRelayLoop(
   const streamStartVerdict = canReplayOpenAi ? openAIResponsesStreamStartVerdict : provider.streamStartVerdict
   const acceptsResponsesJson = provider.responsesProtocol === true || provider.bufferedResponsesProtocol === true
   let connectionResetRetried = false
-  let maxToolCallsRetried = false
-  const upstreamAttemptCount = () => Math.max(1, attempts + Number(connectionResetRetried) + Number(maxToolCallsRetried))
+  let compatibilityRetried = false
+  const upstreamAttemptCount = () => Math.max(1, attempts + Number(connectionResetRetried) + Number(compatibilityRetried))
   const poolAvailability = () => accountAvailability(provider.id, tried, parsed.model, apiKey.accountGroupId ?? null, Date.now(), imageTier)
   while (attempts < maxAttempts) {
     // The previous attempt's finally has already released its account slots.
@@ -3012,15 +3039,23 @@ async function runRelayLoop(
       let upstream: Response
       try {
         upstream = await invokeUpstream(token)
-        // Compatible API-key gateways may support this limit. Preserve it on
-        // first send and remove it only for one same-account schema retry.
-        if (provider === PROVIDERS['sub2api-responses'] && upstream.status === 400 &&
-            !maxToolCallsRetried && Object.hasOwn(body, 'max_tool_calls') &&
-            rejectedMaxToolCalls(await readErrorText(upstream)) && !upstreamSignal()?.aborted) {
-          await cancelUpstreamResponse(upstream)
-          maxToolCallsRetried = true
-          const { max_tool_calls: _, ...retryBody } = body
-          upstream = await callUpstream(token, retryBody)
+        // Limit compatibility replays to one per request, always on the
+        // rejecting account and only before any response has been committed.
+        if (upstream.status === 400 && !compatibilityRetried && !upstreamSignal()?.aborted &&
+            (provider === PROVIDERS['sub2api-responses'] || provider === PROVIDERS['claude-chat'])) {
+          const text = await readErrorText(upstream)
+          const error = parsedErrorObject(text)
+          let retryBody: Record<string, unknown> | undefined
+          if (provider.id === 'claude') retryBody = withoutRejectedThinking(body, error)
+          else if (Object.hasOwn(body, 'max_tool_calls') && rejectedMaxToolCalls(text)) {
+            const { max_tool_calls: _, ...rest } = body
+            retryBody = rest
+          } else retryBody = selfContainedHistory(body, error)
+          if (retryBody && !upstreamSignal()?.aborted) {
+            await cancelUpstreamResponse(upstream)
+            compatibilityRetried = true
+            upstream = await callUpstream(token, retryBody)
+          }
         }
         // If a background refresh or another replica rotated this OAuth token
         // while our request was in flight, replay once with the freshly stored
@@ -3099,6 +3134,8 @@ async function runRelayLoop(
             parsed.thinkingLevel, parsed.preserveModel, parsed.thinkingExplicit)
         : parsed.model
       const meta: RelayMeta = {
+        imageToolMode: (provider.id === 'openai' || provider.id === 'sub2api') &&
+          (parsed.action === 'responses' || parsed.action === 'chat.completions') ? apiKey.imageBillingMode ?? 'both' : undefined,
         restoreInstructions: provider.id === 'openai' && provider.responsesProtocol === true,
         clientInstructions: (request.body as Record<string, unknown>)?.instructions ?? null,
         apiKeyId: apiKey.id,
@@ -3119,7 +3156,7 @@ async function runRelayLoop(
         upstreamRequestId: upstreamRequestId(upstream.headers, (account.metadata as Record<string, unknown> | null)?.upstreamRequestIdHeader),
         reasoningEffort: provider.id === 'antigravity' ? antigravityThinkingLevel(body, forwardedModel)
           : provider === PROVIDERS['zhipu-responses'] ? zhipuResponsesEffort(body, parsed.model) ?? null
-          : extractRequestedReasoningEffort(body),
+          : extractRequestedReasoningEffort(body, forwardedModel),
         legacyFunctionCall: usesLegacyFunctions(body),
       }
 
@@ -3142,13 +3179,24 @@ async function runRelayLoop(
 
       // Only the pre-reader sees errors here. Once content passes its
       // verdict, the streaming writer owns the response and cannot replay it.
+      const anthropicStream = streamStartVerdict === anthropicStreamStartVerdict && wantStream &&
+        upstream.ok && !isNonStreamContentType(upstream.headers.get('content-type'))
+      if (anthropicStream) {
+        preflight = await peekSseStart(upstream, anthropicStreamStartVerdict, STREAM_START_PEEK_MS)
+        upstream = preflight.response
+      }
       const readError = preflight?.readError
       if (readError instanceof UpstreamResourceError || readError instanceof UpstreamMemoryError) throw readError
-      if (readError && canReplayOpenAi && !reply.raw.headersSent && !upstreamSignal()?.aborted &&
+      const noMessage = anthropicStream && (!upstream.body || preflight?.retryReason === 'empty_stream')
+      if ((noMessage || (readError && (canReplayOpenAi || anthropicStream))) &&
+          !reply.raw.headersSent && !upstreamSignal()?.aborted &&
           !(readError instanceof Error && ['AbortError', 'TimeoutError'].includes(readError.name))) {
         await cancelUpstreamResponse(upstream)
-        const response = Response.json({ error: { type: 'upstream_error', code: 'upstream_stream_read_error',
-          message: 'Upstream stream was interrupted before output.' } }, { status: 502 })
+        const response = Response.json({
+          ...(anthropicStream && parsed.action === 'messages' ? { type: 'error' } : {}),
+          error: { type: anthropicStream ? 'api_error' : 'upstream_error', code: 'upstream_stream_read_error',
+            message: 'Upstream stream was interrupted before output.' },
+        }, { status: 502 })
         if (attempt < maxAttempts - 1) {
           lastRoutingFailure = { response, meta }
           continue
@@ -3184,6 +3232,21 @@ async function runRelayLoop(
         await cancelUpstreamResponse(upstream)
         retryDelayMs = scoped.retryDelayMs ?? 0
         continue
+      }
+
+      if (grokCompact && upstream.ok) {
+        const requested = jsonRecord(request.body)?.model
+        try {
+          const compact = await grokCompactResponse(upstream, typeof requested === 'string' ? requested : parsed.model, wantStream)
+          meta.compactUpstreamModel = compact.upstreamModel
+          upstream = compact.response
+        } catch (error) {
+          if (error instanceof UpstreamResourceError || error instanceof UpstreamMemoryError || upstreamSignal()?.aborted) throw error
+          // The upstream may already have generated and billed a summary.
+          // Never replay a broken conversion on a second account.
+          upstream = Response.json({ error: { type: 'upstream_error', code: 'upstream_stream_read_error',
+            message: 'Grok compaction response ended unexpectedly.' } }, { status: 502 })
+        }
       }
 
       // Some upstreams reply 200 with an empty stream (Antigravity's
@@ -3493,6 +3556,9 @@ function responsesJsonTerminal(response: Record<string, unknown>) {
 }
 
 function withReportedTier(usage: UsageData, meta: RelayMeta): UsageData {
+  if (meta.imageToolMode && ((usage.imageCount ?? 0) > 0 || (usage.imageOutputTokens ?? 0) > 0)) {
+    return { ...usage, imageTool: true, imageBillingMode: meta.imageToolMode }
+  }
   return meta.geminiServiceTier ? { ...usage, serviceTier: meta.geminiServiceTier } : usage
 }
 
@@ -3644,8 +3710,11 @@ async function sendStreaming(
   // SSE output means we can safely inject keepalive comment frames while the
   // upstream is silent (e.g. Codex processing a remote-compact) so idle-timeout
   // proxies don't drop the connection. Raw non-SSE passthrough can't take them.
+  const anthropicSse = upstream.ok && provider.streamStartVerdict === anthropicStreamStartVerdict &&
+    !isNonStreamContentType(upstream.headers.get('content-type'))
+  const rawMessages = anthropicSse && !useStreamTransform
   const sseOutput =
-    responsesProtocol ||
+    anthropicSse || responsesProtocol ||
     !!useStreamTransform ||
     (upstream.headers.get('content-type')?.includes('text/event-stream') ?? false)
   const omitComments = provider.geminiProtocol && geminiClientRejectsSseComments(reply.request.headers)
@@ -3779,8 +3848,10 @@ async function sendStreaming(
               const rawBlock = buffer.slice(0, sep)
               buffer = buffer.slice(sep + 2)
               if (responsesProtocol && isEmptyResponsesHeartbeatBlock(rawBlock)) continue
-              const block = responsesProtocol ? responseFields.sseBlock(rawBlock) : rawBlock
-              feedSseBlock(block, parser, streamState, modelAudit)
+              let block = responsesProtocol ? responseFields.sseBlock(rawBlock) : rawBlock
+              const eventType = feedSseBlock(block, parser, streamState, modelAudit)
+              if (rawMessages && eventType === 'message_stop') streamState.sawTerminal = true
+              if (rawMessages && eventType === 'error' && !/^event:/m.test(block)) block = `event: error\n${block}`
               if (!downstreamClosed && !await writeSseEventBlock(raw, omitComments ? withoutSseComments(block) : block)) {
                 // The request close listener aborts the upstream transport.
                 downstreamClosed = true
@@ -3801,13 +3872,13 @@ async function sendStreaming(
         }
       }
     } catch (error) {
-      streamReadFailed = true
+      streamReadFailed = !(rawMessages && streamState.sawTerminal)
       buffer = ''
-      if (error instanceof UpstreamResourceError || error instanceof UpstreamMemoryError) {
+      if (streamReadFailed && (error instanceof UpstreamResourceError || error instanceof UpstreamMemoryError)) {
         streamState.errorCode = error.code
         streamState.errorMessage = error.message
         streamState.sawFailure = true
-        if (!responsesProtocol && !downstreamClosed) await writeSseData(raw, { type: 'error', error: { type: 'upstream_error', code: error.code, message: error.message } })
+        if (!responsesProtocol && !anthropicSse && !downstreamClosed) await writeSseData(raw, { type: 'error', error: { type: 'upstream_error', code: error.code, message: error.message } })
       }
       void reader.cancel().catch(() => {})
     } finally {
@@ -3835,7 +3906,9 @@ async function sendStreaming(
     } else {
       if (!(responsesProtocol && isEmptyResponsesHeartbeatBlock(buffer))) {
         if (responsesProtocol) buffer = responseFields.sseBlock(buffer)
-        feedSseBlock(buffer, parser, streamState, modelAudit)
+        const eventType = feedSseBlock(buffer, parser, streamState, modelAudit)
+        if (rawMessages && eventType === 'message_stop') streamState.sawTerminal = true
+        if (rawMessages && eventType === 'error' && !/^event:/m.test(buffer)) buffer = `event: error\n${buffer}`
         if (!downstreamClosed && !await writeSseEventBlock(raw, buffer)) downstreamClosed = true
         markFirstToken()
       }
@@ -3848,6 +3921,17 @@ async function sendStreaming(
       markFirstToken()
       if (!downstreamClosed && !await writeSseData(raw, event)) downstreamClosed = true
     }
+  }
+  // Messages needs an explicit message_stop. After committing a frame we
+  // cannot replay or change the HTTP status, even on a clean premature EOF.
+  if (rawMessages && !streamState.sawTerminal && !upstreamSignal()?.aborted && !raw.destroyed) {
+    streamState.sawFailure = true
+    streamState.errorCode ??= streamReadFailed ? 'upstream_stream_closed' : 'upstream_stream_truncated'
+    streamState.errorMessage ??= 'Upstream Messages stream ended before message_stop.'
+    if (!downstreamClosed) await writeSseData(raw, {
+      __modelBridgeSseEvent: true, event: 'error',
+      data: { type: 'error', error: { type: 'api_error', code: streamState.errorCode, message: streamState.errorMessage } },
+    })
   }
   // Stream ended without a terminal event (upstream dropped mid-response) —
   // append one so Codex stops and reports it instead of reconnecting.
@@ -3879,6 +3963,7 @@ async function sendStreaming(
   const streamStatus = streamReadFailed || clientCanceled
     ? 'error'
     : providerFailure ? 'error' : streamTransform?.status?.() ?? responsesStreamStatus(upstream.ok, responsesProtocol, streamState)
+  if (meta.compactUpstreamModel !== undefined) modelAudit.upstreamModel = meta.compactUpstreamModel
   const finalUsage = withReportedTier(parser.result(streamReadFailed || !!clientCanceled), meta)
   // A committed stream that ended in error without producing output should roll
   // back a tentative sticky binding so the next turn does not stay stuck on a
@@ -4252,7 +4337,7 @@ async function sendBuffered(
   try {
     const rawJson: unknown = JSON.parse(text)
     let json = rawJson
-    upstreamModel = extractDeclaredModel(json)
+    upstreamModel = meta.compactUpstreamModel !== undefined ? meta.compactUpstreamModel : extractDeclaredModel(json)
     if (provider.transformEventData) {
       json = provider.transformEventData(json, meta)
       text = JSON.stringify(json)
@@ -4358,6 +4443,7 @@ function sanitizeRequestValue(value: unknown): unknown {
   for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
     const lower = key.toLowerCase()
     if (
+      lower === 'reasoning_details' || lower === 'encrypted_content' ||
       lower.includes('token') ||
       lower.includes('secret') ||
       lower.includes('password') ||
@@ -4382,7 +4468,7 @@ function feedSseBlock(
   parser: { feed(event: unknown): void },
   state: ResponsesStreamState,
   modelAudit?: ModelAuditState,
-): void {
+): unknown {
   const dataLines: string[] = []
   for (const line of block.split('\n')) {
     const trimmed = line.trimStart()
@@ -4392,10 +4478,11 @@ function feedSseBlock(
   const payload = dataLines.join('\n').trim()
   if (!payload || payload === '[DONE]') return
   try {
-    const parsed = JSON.parse(payload)
+    const parsed = withResponsesFrameType(JSON.parse(payload), block)
     noteDeclaredModel(parsed, modelAudit)
     parser.feed(parsed)
     noteResponsesTerminal(parsed, state)
+    return jsonRecord(parsed)?.type
   } catch {
     // Ignore non-JSON data blocks.
   }

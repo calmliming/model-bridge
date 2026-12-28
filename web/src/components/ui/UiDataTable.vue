@@ -1,5 +1,5 @@
 <script setup lang="ts" generic="T extends Record<string, any>">
-import { computed } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { TableColumn } from './types'
 
 const props = withDefaults(
@@ -13,13 +13,51 @@ const props = withDefaults(
     rowKey?: (row: T) => string | number
     scrollX?: number
     emptyText?: string
+    compact?: boolean
+    stickyHeader?: boolean
+    maxHeight?: number | string
   }>(),
-  { emptyText: '暂无数据' },
+  { emptyText: '暂无数据', compact: false, stickyHeader: false },
 )
 
 const emit = defineEmits<{
   (e: 'update:checkedRowKeys', keys: Array<string | number>): void
 }>()
+
+const scroller = ref<HTMLElement | null>(null)
+const hasOverflow = ref(false)
+const scrolledLeft = ref(false)
+const scrolledRight = ref(false)
+let resizeObserver: ResizeObserver | null = null
+
+function syncScrollState() {
+  const el = scroller.value
+  if (!el) return
+  const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth)
+  hasOverflow.value = maxScroll > 2
+  scrolledLeft.value = el.scrollLeft > 2
+  scrolledRight.value = maxScroll - el.scrollLeft > 2
+}
+
+onMounted(() => {
+  void nextTick(syncScrollState)
+  if (typeof ResizeObserver !== 'undefined' && scroller.value) {
+    resizeObserver = new ResizeObserver(syncScrollState)
+    resizeObserver.observe(scroller.value)
+    if (scroller.value.firstElementChild) {
+      resizeObserver.observe(scroller.value.firstElementChild)
+    }
+  }
+})
+
+onBeforeUnmount(() => {
+  resizeObserver?.disconnect()
+})
+
+watch(
+  () => [props.columns.length, props.data.length, props.scrollX],
+  () => void nextTick(syncScrollState),
+)
 
 function keyOf(row: T, index: number): string | number {
   return props.rowKey ? props.rowKey(row) : (row.id ?? index)
@@ -68,6 +106,16 @@ function isFixedRight(col: TableColumn<T>): boolean {
   return col.fixed === 'right'
 }
 
+const lastFixedLeftIndex = computed(() => {
+  let idx = -1
+  props.columns.forEach((col, i) => {
+    if (isFixedLeft(col)) idx = i
+  })
+  return idx
+})
+
+const firstFixedRightIndex = computed(() => props.columns.findIndex((col) => isFixedRight(col)))
+
 function numericColumnWidth(col: TableColumn<T>): number {
   const raw = col.width ?? col.minWidth
   if (typeof raw === 'number') return raw
@@ -76,7 +124,7 @@ function numericColumnWidth(col: TableColumn<T>): number {
 }
 
 function fixedLeftOffset(index: number): number {
-  let offset = props.selectable ? 42 : 0
+  let offset = props.selectable ? 44 : 0
   for (let i = 0; i < index; i += 1) {
     const previous = props.columns[i]
     if (previous && isFixedLeft(previous)) offset += numericColumnWidth(previous)
@@ -102,31 +150,62 @@ function cellStyle(col: TableColumn<T>, index: number, section: 'head' | 'body')
   if (isFixedLeft(col)) {
     style.position = 'sticky'
     style.left = `${fixedLeftOffset(index)}px`
-    style.zIndex = section === 'head' ? '4' : '3'
+    style.zIndex = section === 'head' ? '5' : '3'
   }
   if (isFixedRight(col)) {
     style.position = 'sticky'
     style.right = `${fixedRightOffset(index)}px`
-    style.zIndex = section === 'head' ? '4' : '3'
+    style.zIndex = section === 'head' ? '5' : '3'
   }
   return style
 }
 
-function cellClass(col: TableColumn<T>) {
-  if (isFixedLeft(col)) return 'is-fixed-left'
-  if (isFixedRight(col)) return 'is-fixed-right'
-  return undefined
+function cellClass(col: TableColumn<T>, index: number) {
+  return [
+    isFixedLeft(col) && 'is-fixed-left',
+    index === lastFixedLeftIndex.value && 'is-fixed-left-edge',
+    isFixedRight(col) && 'is-fixed-right',
+    index === firstFixedRightIndex.value && 'is-fixed-right-edge',
+    col.align === 'right' && 'text-right',
+    col.align === 'center' && 'text-center',
+  ]
 }
 
 const tableStyle = computed(() => (props.scrollX ? { minWidth: `${props.scrollX}px` } : {}))
+const scrollerStyle = computed(() =>
+  props.maxHeight
+    ? { maxHeight: typeof props.maxHeight === 'number' ? `${props.maxHeight}px` : props.maxHeight }
+    : {},
+)
+const showInitialSkeleton = computed(() => props.loading && props.data.length === 0)
+const showRefreshBar = computed(() => props.loading && props.data.length > 0)
 </script>
 
 <template>
-  <div class="table-scroll relative overflow-x-auto rounded-xl border border-gray-200 dark:border-dark-700" :aria-busy="loading">
-    <table class="data-table" :style="tableStyle">
+  <div
+    ref="scroller"
+    class="table-scroll relative overflow-x-auto rounded-xl border border-gray-200 dark:border-dark-700"
+    :class="[
+      compact && 'is-compact',
+      stickyHeader && 'has-sticky-header',
+      hasOverflow && 'has-overflow',
+      scrolledLeft && 'is-scrolled-left',
+      scrolledRight && 'is-scrolled-right',
+    ]"
+    :style="scrollerStyle"
+    :aria-busy="loading"
+    @scroll.passive="syncScrollState"
+  >
+    <div v-if="showRefreshBar" class="table-loading-bar" role="status" aria-label="正在刷新数据" />
+
+    <table class="data-table" :class="showRefreshBar && 'opacity-65'" :style="tableStyle">
       <thead>
         <tr>
-          <th v-if="selectable" class="selection-cell">
+          <th
+            v-if="selectable"
+            class="selection-cell"
+            :class="lastFixedLeftIndex === -1 && 'is-fixed-left-edge'"
+          >
             <input
               type="checkbox"
               class="selection-checkbox"
@@ -141,16 +220,35 @@ const tableStyle = computed(() => (props.scrollX ? { minWidth: `${props.scrollX}
           <th
             v-for="(col, colIndex) in columns"
             :key="col.key"
-            :class="cellClass(col)"
+            :class="cellClass(col, colIndex)"
             :style="cellStyle(col, colIndex, 'head')"
           >
             {{ col.title }}
           </th>
         </tr>
       </thead>
-      <tbody>
-        <tr v-for="(row, index) in data" :key="keyOf(row, index)">
-          <td v-if="selectable" class="selection-cell">
+      <tbody v-if="showInitialSkeleton" aria-label="正在加载">
+        <tr v-for="n in 5" :key="`skeleton-${n}`" class="skeleton-row">
+          <td v-if="selectable" class="selection-cell"><span class="skeleton-box h-3.5 w-3.5" /></td>
+          <td v-for="(col, colIndex) in columns" :key="`${n}-${col.key}`" :class="cellClass(col, colIndex)">
+            <span
+              class="skeleton-box"
+              :style="{ width: colIndex === 0 ? '68%' : colIndex % 2 === 0 ? '54%' : '42%' }"
+            />
+          </td>
+        </tr>
+      </tbody>
+      <tbody v-else>
+        <tr
+          v-for="(row, index) in data"
+          :key="keyOf(row, index)"
+          :class="selectable && checkedSet.has(keyOf(row, index)) && 'is-row-selected'"
+        >
+          <td
+            v-if="selectable"
+            class="selection-cell"
+            :class="lastFixedLeftIndex === -1 && 'is-fixed-left-edge'"
+          >
             <input
               type="checkbox"
               class="selection-checkbox"
@@ -163,7 +261,7 @@ const tableStyle = computed(() => (props.scrollX ? { minWidth: `${props.scrollX}
           <td
             v-for="(col, colIndex) in columns"
             :key="col.key"
-            :class="cellClass(col)"
+            :class="cellClass(col, colIndex)"
             :style="cellStyle(col, colIndex, 'body')"
           >
             <component :is="() => col.render!(row, index)" v-if="col.render" />
@@ -174,62 +272,187 @@ const tableStyle = computed(() => (props.scrollX ? { minWidth: `${props.scrollX}
     </table>
 
     <div v-if="!data.length && !loading" class="empty-state sticky left-0" role="status">
-      <svg class="mb-3 text-gray-400" width="40" height="40" viewBox="0 0 40 40" fill="none" aria-hidden="true">
-        <path d="M5 23 11 10h18l6 13v9H5z" fill="currentColor" opacity=".09"/>
-        <path d="m5 23 6-13h18l6 13m-30 0h10l2 4h6l2-4h10m-30 0v9h30v-9M16 15h8m-10 4h12" stroke="currentColor" stroke-linejoin="round" stroke-width="1.5" stroke-linecap="round" />
+      <svg class="mb-3 text-gray-300 dark:text-dark-600" width="38" height="38" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+        <path d="M5 23 11 10h18l6 13v9H5z" fill="currentColor" opacity=".2" />
+        <path
+          d="m5 23 6-13h18l6 13m-30 0h10l2 4h6l2-4h10m-30 0v9h30v-9M16 15h8m-10 4h12"
+          stroke="currentColor"
+          stroke-linejoin="round"
+          stroke-width="1.5"
+          stroke-linecap="round"
+        />
       </svg>
       <p class="empty-state-desc">{{ emptyText }}</p>
-    </div>
-
-    <div
-      v-if="loading"
-      class="absolute inset-0 flex items-center justify-center bg-white/60 backdrop-blur-sm dark:bg-dark-900/60"
-    >
-      <span class="spinner h-7 w-7 text-primary-500" role="status" aria-label="正在加载" />
     </div>
   </div>
 </template>
 
 <style scoped>
-.table-scroll:has(.spinner) { min-height: 160px; }
-tbody tr:has(.selection-checkbox:checked) td { @apply bg-primary-50 dark:bg-primary-950; }
+.table-scroll {
+  --table-head-bg: #f4f5f1;
+  --table-row-bg: #ffffff;
+  --table-row-hover: #fafaf8;
+  --table-row-selected: #f1f4fd;
+  --table-edge-shadow-left: 10px 0 14px -12px rgba(17, 19, 24, 0.24);
+  --table-edge-shadow-right: -10px 0 14px -12px rgba(17, 19, 24, 0.24);
+}
 
+.dark .table-scroll {
+  --table-head-bg: #161920;
+  --table-row-bg: #111318;
+  --table-row-hover: #171a22;
+  --table-row-selected: #182034;
+  --table-edge-shadow-left: 10px 0 16px -10px rgba(0, 0, 0, 0.65);
+  --table-edge-shadow-right: -10px 0 16px -10px rgba(0, 0, 0, 0.65);
+}
+
+.table-scroll.has-sticky-header {
+  overflow-y: auto;
+}
+
+.table-scroll.has-sticky-header thead th {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+}
+
+.table-scroll.has-sticky-header thead th.is-fixed-left,
+.table-scroll.has-sticky-header thead th.is-fixed-right,
+.table-scroll.has-sticky-header thead th.selection-cell {
+  z-index: 6;
+}
+
+/* 顶部刷新细进度条 */
+.table-loading-bar {
+  position: sticky;
+  top: 0;
+  left: 0;
+  z-index: 8;
+  height: 2px;
+  width: 100%;
+  margin-bottom: -2px;
+  overflow: hidden;
+  background: rgba(31, 79, 224, 0.12);
+}
+
+.table-loading-bar::after {
+  content: '';
+  display: block;
+  width: 36%;
+  height: 100%;
+  background: linear-gradient(90deg, #1f4fe0, #0d8a7e);
+  animation: table-bar-slide 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@keyframes table-bar-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}
+
+.data-table {
+  transition: opacity 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* 紧凑密度 */
+.is-compact :deep(th) {
+  padding: 9px 12px;
+}
+.is-compact :deep(td) {
+  padding: 8px 12px;
+}
+
+/* 行状态与固定列无缝继承背景 */
+tbody tr {
+  --current-row-bg: var(--table-row-bg);
+}
+
+tbody tr:hover {
+  --current-row-bg: var(--table-row-hover);
+}
+
+tbody tr.is-row-selected,
+tbody tr:has(.selection-checkbox:checked) {
+  --current-row-bg: var(--table-row-selected);
+}
+
+tbody tr td {
+  background-color: var(--current-row-bg);
+}
+
+tbody tr.is-row-selected td:first-child,
+tbody tr:has(.selection-checkbox:checked) td:first-child {
+  box-shadow: inset 2.5px 0 0 0 #1f4fe0;
+}
+
+/* 固定列与动态滚动边缘阴影（仅在发生横向滚动时显示） */
+thead th {
+  background-color: var(--table-head-bg);
+}
+
+th.is-fixed-left,
+td.is-fixed-left,
+th.is-fixed-right,
+td.is-fixed-right {
+  box-shadow: none;
+  transition: box-shadow 160ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+th.is-fixed-left-edge,
+td.is-fixed-left-edge {
+  border-right: 1px solid transparent;
+}
+
+th.is-fixed-right-edge,
+td.is-fixed-right-edge {
+  border-left: 1px solid transparent;
+}
+
+.is-scrolled-left th.is-fixed-left-edge,
+.is-scrolled-left td.is-fixed-left-edge {
+  border-right-color: #e2e4de;
+  box-shadow: var(--table-edge-shadow-left);
+}
+
+.dark .is-scrolled-left th.is-fixed-left-edge,
+.dark .is-scrolled-left td.is-fixed-left-edge {
+  border-right-color: #272c35;
+}
+
+.is-scrolled-right th.is-fixed-right-edge,
+.is-scrolled-right td.is-fixed-right-edge {
+  border-left-color: #e2e4de;
+  box-shadow: var(--table-edge-shadow-right);
+}
+
+.dark .is-scrolled-right th.is-fixed-right-edge,
+.dark .is-scrolled-right td.is-fixed-right-edge {
+  border-left-color: #272c35;
+}
+
+/* 复选框列 */
 .selection-cell {
-  width: 42px;
-  min-width: 42px;
+  width: 44px;
+  min-width: 44px;
   text-align: center;
+  padding-inline: 10px !important;
 }
 
 thead .selection-cell {
   position: sticky;
   left: 0;
   z-index: 5;
-  background: theme(colors.gray.50);
-  box-shadow: 8px 0 12px -12px rgba(15, 23, 42, 0.45);
+  background-color: var(--table-head-bg);
 }
 
 tbody .selection-cell {
   position: sticky;
   left: 0;
   z-index: 4;
-  background: #fff;
-  box-shadow: 8px 0 12px -12px rgba(15, 23, 42, 0.35);
-}
-
-tbody tr:hover .selection-cell {
-  background: theme(colors.gray.50);
-}
-
-.dark thead .selection-cell {
-  background: #1e293b;
-}
-
-.dark tbody .selection-cell {
-  background: #0f172a;
-}
-
-.dark tbody tr:hover .selection-cell {
-  background: #1e293b;
+  background-color: var(--current-row-bg);
 }
 
 .selection-checkbox {
@@ -238,11 +461,51 @@ tbody tr:hover .selection-cell {
   border-radius: 4px;
   cursor: pointer;
   vertical-align: middle;
-  accent-color: theme(colors.primary.600);
+  accent-color: #111318;
+}
+
+.dark .selection-checkbox {
+  accent-color: #3362f0;
 }
 
 .selection-checkbox:disabled {
   cursor: not-allowed;
-  opacity: 0.5;
+  opacity: 0.45;
+}
+
+/* 初次加载骨架行 */
+.skeleton-row td {
+  padding-block: 14px;
+}
+
+.skeleton-box {
+  display: inline-block;
+  height: 13px;
+  min-width: 28px;
+  border-radius: 5px;
+  background: linear-gradient(90deg, #eff0ec 25%, #e5e7e1 50%, #eff0ec 75%);
+  background-size: 200% 100%;
+  animation: table-skeleton 1.4s ease-in-out infinite;
+}
+
+.dark .skeleton-box {
+  background: linear-gradient(90deg, #1a1e26 25%, #242934 50%, #1a1e26 75%);
+  background-size: 200% 100%;
+}
+
+@keyframes table-skeleton {
+  0% {
+    background-position: 180% 0;
+  }
+  100% {
+    background-position: -20% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .table-loading-bar::after,
+  .skeleton-box {
+    animation: none;
+  }
 }
 </style>

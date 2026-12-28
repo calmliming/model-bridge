@@ -403,3 +403,26 @@ describe('claudeSseToChatCompletion', () => {
     expect(buffered.usage).toMatchObject({ inputTokens: 12, outputTokens: 20, reasoningTokens: 7 })
   })
 })
+
+describe('signed thinking model boundaries', () => {
+  const signed = { type: 'thinking', thinking: 'demo', signature: 'testsig' }
+  const redacted = { type: 'redacted_thinking', data: 'testdata' }
+  const message = { model: 'claude-sonnet-4-5', content: [signed, redacted], stop_reason: 'end_turn' }
+  it.each(['claude-opus-5-6', 'claude-sonnet-5.6', 'claude-haiku-5-5', 'anthropic/claude-opus-5.5', 'claude-fable-5-2'])(
+    'uses the mapped model and reconstructs a thinking-only turn at %s', model => {
+      const response = claudeMessageToChatCompletion(message, model)
+      const assistant = (response.body.choices as any[])[0].message
+      const details = [...assistant.reasoning_details, { ...assistant.reasoning_details[0], data: 'broken' }, null]
+      const converted = chatCompletionsToClaudeMessages({ model, messages: [{ role: 'assistant', reasoning_details: details }] })
+      expect(converted.messages).toEqual([{ role: 'assistant', content: [signed, redacted] }])
+    })
+  it('does not infer support from the echoed model or replay plain text reasoning', () => {
+    const result = claudeMessageToChatCompletion({ ...message, model: 'claude-opus-5-6' }, 'claude-sonnet-4-5')
+    expect(JSON.stringify(result.body)).not.toContain('reasoning_details')
+    const converted = chatCompletionsToClaudeMessages({ model: 'claude-opus-5-6', messages: [
+      { role: 'assistant', reasoning: 'private', reasoning_details: [{ type: 'reasoning.text', text: 'private' }],
+        content: [{ type: 'thinking', text: 'private' }, { type: 'text', text: 'public' }] },
+    ] })
+    expect(converted.messages).toEqual([{ role: 'assistant', content: [{ type: 'text', text: 'public' }] }])
+  })
+})

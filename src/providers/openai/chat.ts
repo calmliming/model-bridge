@@ -5,11 +5,11 @@ import { normalizeUpstreamError, type UpstreamErrorDetails } from '../../http/up
 import { emptyUsage, parseCacheWrite1hTokens, usageWithCachedInput, type EphemeralCacheCreation, type UsageData } from '../types'
 import { createFunctionCallTracker } from './toolCalls'
 import { withResponsesFrameType } from './responseFields'
-import { acceptsOpenAISamplingParams, parseGpt63Astra, usesCacheableCodexDeveloperPrefix } from './models'
+import { acceptsOpenAISamplingParams, isGpt63Model, parseGpt63Astra, usesCacheableCodexDeveloperPrefix } from './models'
 import { ProviderRequestError } from '../requestError'
 import type { PeekVerdict } from '../streamPeek'
 import { upgradeLegacyFunctionCalling } from '../legacyFunctions'
-import { applyCacheWriteDetails, reportedCacheWrites, type CacheWriteDetails, type CacheWriteUsage } from './usage'
+import { createStreamParser as createResponsesUsageParser, applyCacheWriteDetails, reportedCacheWrites, type CacheWriteDetails, type CacheWriteUsage } from './usage'
 
 interface ChatMessage {
   role?: string
@@ -340,7 +340,11 @@ export function chatCompletionsToResponses(request: Record<string, unknown>): Re
     out.max_output_tokens = body.max_tokens
   }
   if (body.tool_choice != null) out.tool_choice = convertToolChoice(body.tool_choice)
-  if (typeof body.reasoning_effort === 'string') out.reasoning = { effort: body.reasoning_effort }
+  const reasoning = responseRecord(body.reasoning)
+  if (isGpt63Model(body.model) && reasoning) {
+    out.reasoning = { ...reasoning,
+      ...(typeof body.reasoning_effort === 'string' ? { effort: body.reasoning_effort } : {}) }
+  } else if (typeof body.reasoning_effort === 'string') out.reasoning = { effort: body.reasoning_effort }
   for (const field of ['service_tier', 'prompt_cache_key', 'prompt_cache_options', 'safety_identifier']) {
     if (body[field] !== undefined) out[field] = body[field]
   }
@@ -374,24 +378,6 @@ export function chatCompletionsToResponses(request: Record<string, unknown>): Re
   }
 
   return out
-}
-
-function usageDataFromResponses(usage: ResponsesUsage | undefined): UsageData {
-  const d = usage?.input_tokens_details
-  const cacheWrites = reportedCacheWrites(usage, d)
-  const parsed = usageWithCachedInput(
-    usage?.input_tokens,
-    usage?.output_tokens,
-    d?.cached_tokens ?? usage?.cached_tokens ?? usage?.prompt_cache_hit_tokens,
-    undefined,
-    cacheWrites,
-  )
-  const cacheCreation = d?.cache_creation ?? usage?.cache_creation
-  if (cacheCreation !== undefined && parsed.cacheCreateTokens === cacheWrites) {
-    const tokens1h = parseCacheWrite1hTokens(parsed.cacheCreateTokens, cacheCreation)
-    if (tokens1h !== undefined) parsed.cacheCreate1hTokens = tokens1h
-  }
-  return applyCacheWriteDetails(parsed, cacheWrites, d)
 }
 
 function chatUsageFromResponses(usage: ResponsesUsage | undefined): ChatUsage | undefined {
@@ -923,6 +909,7 @@ export function responsesSseToChatCompletion(
   let output: ResponsesOutputItem[] | undefined
   const doneItems = new Map<number, ResponsesOutputItem>()
   let nextDoneFallbackIndex = 0
+  const usageParser = createResponsesUsageParser()
   let rawUsage: ResponsesUsage | undefined
   let failure: { error: UpstreamErrorDetails; httpStatus?: number } | undefined
   let incompleteFinish: 'length' | 'content_filter' | null = null
@@ -933,6 +920,7 @@ export function responsesSseToChatCompletion(
     [...doneItems.entries()].sort(([a], [b]) => a - b).map(([, item]) => item)
 
   for (const event of parseResponsesSseEvents(text)) {
+    usageParser.feed(event)
     calls.feed(event)
     const e = event as ResponsesStreamEvent
     if (e.response?.service_tier) serviceTier = e.response.service_tier
@@ -983,7 +971,7 @@ export function responsesSseToChatCompletion(
   }
 
   const chatUsage = chatUsageFromResponses(rawUsage)
-  const parsedUsage = usageDataFromResponses(rawUsage)
+  const parsedUsage = usageParser.result()
   if (serviceTier) parsedUsage.serviceTier = serviceTier
   const toolCalls = toolCallsFromOutputItems(calls.output())
   const hasToolCalls = toolCalls.length > 0

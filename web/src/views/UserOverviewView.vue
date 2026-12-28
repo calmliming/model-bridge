@@ -209,27 +209,27 @@ const trendOption = computed(() => ({
     type: 'category',
     boundaryGap: false,
     data: trendRows.value.map((row) => compactChart.value ? `${Number(row.day.slice(5, 7))}/${Number(row.day.slice(8))}` : row.day.slice(5)),
-    axisLine: { lineStyle: { color: '#cbd5e1' } },
-    axisLabel: { color: '#64748b', fontSize: 11, interval: compactChart.value ? (trendDays.value === 7 ? 1 : 6) : (trendDays.value === 7 ? 0 : 4) },
+    axisLine: { lineStyle: { color: '#e2e4de' } },
+    axisLabel: { color: '#636a75', fontSize: 11, interval: compactChart.value ? (trendDays.value === 7 ? 1 : 6) : (trendDays.value === 7 ? 0 : 4) },
   },
   yAxis: {
     type: 'value',
     minInterval: trendMetric.value === 'requests' ? 1 : undefined,
-    axisLabel: { show: !compactChart.value, color: '#64748b', fontSize: 11, formatter: (value: number) => trendMetric.value === 'cost' ? `$${value}` : formatNumber(value) },
-    splitLine: { lineStyle: { color: '#dfe5ef', type: 'dashed' } },
+    axisLabel: { show: !compactChart.value, color: '#636a75', fontSize: 11, formatter: (value: number) => trendMetric.value === 'cost' ? `$${value}` : formatNumber(value) },
+    splitLine: { lineStyle: { color: '#e9ebe5', type: 'dashed' } },
   },
   series: [{
     type: 'line',
     data: trendRows.value.map((row) => trendMetric.value === 'cost' ? row.cost : row.requests),
     smooth: true,
     symbol: 'circle',
-    symbolSize: trendDays.value === 7 ? 7 : 5,
+    symbolSize: trendDays.value === 7 ? 6 : 4.5,
     showSymbol: true,
     cursor: 'pointer',
-    lineStyle: { color: '#3166f4', width: 2.5 },
-    itemStyle: { color: '#fff', borderColor: '#3166f4', borderWidth: 2 },
+    lineStyle: { color: '#1f4fe0', width: 2.2 },
+    itemStyle: { color: '#fff', borderColor: '#1f4fe0', borderWidth: 2 },
     areaStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
-      colorStops: [{ offset: 0, color: '#4274ff55' }, { offset: 1, color: '#4274ff04' }],
+      colorStops: [{ offset: 0, color: 'rgba(31, 79, 224, 0.16)' }, { offset: 1, color: 'rgba(31, 79, 224, 0.01)' }],
     } },
   }],
 }))
@@ -881,26 +881,38 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.recent-summary-row { display: flex; justify-content: space-between; align-items: start; gap: 16px; padding: 12px 0; border-bottom: 1px solid #e5e7eb; font-size: 13px; }
-.recent-summary-row strong { overflow-wrap: anywhere; }
-.recent-summary-row p { margin-top: 4px; font-size: 12px; color: #64748b; }
-.dark .recent-summary-row { border-color: #334155; }
+.recent-summary-row { display: flex; justify-content: space-between; align-items: start; gap: 16px; padding: 12px 0; border-bottom: 1px solid #eff0ec; font-size: 13px; }
+.recent-summary-row:last-of-type { border-bottom: 0; }
+.recent-summary-row strong { overflow-wrap: anywhere; color: #111318; }
+.recent-summary-row p { margin-top: 3px; font-size: 12px; color: #636a75; }
+.dark .recent-summary-row { border-color: #272c35; }
+.dark .recent-summary-row strong { color: #f7f7f5; }
 
 .user-overview { width: 100%; max-width: 1440px; margin-inline: auto; }
-.overview-hero { display: grid; grid-template-columns: minmax(268px, 1fr) minmax(0, 2fr); gap: 16px; margin-bottom: 16px; }
+.overview-hero { display: grid; grid-template-columns: minmax(276px, 1fr) minmax(0, 2fr); gap: 16px; margin-bottom: 16px; }
 .wallet-card {
   position: relative; isolation: isolate; display: flex; flex-direction: column; overflow: hidden;
-  color: white; background: linear-gradient(115deg, #2048cf, #2c60f5 68%, #4b80ff); border: 0;
+  color: #ffffff;
+  background: linear-gradient(145deg, #111318 0%, #191e27 65%, #121821 100%);
+  border: 1px solid #242934;
 }
-.wallet-pattern { position: absolute; right: 0; bottom: 0; height: 100%; z-index: -1; pointer-events: none; }
+.wallet-card::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 3px;
+  background: linear-gradient(90deg, #1f4fe0 0%, #0d8a7e 100%);
+}
+.wallet-pattern { position: absolute; right: 0; bottom: 0; height: 100%; z-index: -1; pointer-events: none; opacity: 0.45; }
 .wallet-card :deep(.card-body) { display: flex; flex: 1; flex-direction: column; padding: 24px; }
-.wallet-label { display: flex; gap: 8px; align-items: center; font-size: 14px; font-weight: 500; }
-.wallet-card strong { margin-top: 18px; font-size: clamp(30px, 3vw, 44px); line-height: 1.15; letter-spacing: -.04em; font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.wallet-hint { margin-top: 9px; color: #e3edff; font-size: 12px; line-height: 1.6; }
+.wallet-label { display: flex; gap: 8px; align-items: center; font-size: 13px; font-weight: 500; color: #c3c7bf; }
+.wallet-card strong { margin-top: 16px; font-size: clamp(30px, 3vw, 42px); line-height: 1.12; letter-spacing: -.04em; font-weight: 750; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; color: #ffffff; }
+.wallet-hint { margin-top: 8px; color: #8b919c; font-size: 12px; line-height: 1.6; }
 .wallet-actions { margin-top: auto; padding-top: 22px; }
-.wallet-actions :deep(.btn) { @apply min-h-9 border-white px-4 text-[13px] text-primary-700; }
-.wallet-actions :deep(.btn:last-child) { @apply border-white/40 bg-white/10 text-white hover:bg-white/20; }
-.mcp-link { @apply flex items-center gap-3 p-5 text-primary-600 hover:border-primary-300 hover:shadow-card-hover; }
+.wallet-actions :deep(.btn) { @apply min-h-9 border-white bg-white px-4 text-[13px] font-semibold text-gray-900 hover:bg-gray-100; }
+.wallet-actions :deep(.btn:last-child) { @apply border-white/25 bg-white/10 text-white hover:border-white/40 hover:bg-white/15; }
+.mcp-link { @apply flex items-center gap-3 p-5 text-gray-900 transition-colors hover:border-gray-300 hover:shadow-card-hover dark:text-white; }
+.mcp-link svg { @apply text-bridge-600 dark:text-bridge-400; }
 .subscription-card { margin-bottom: 16px; }
 .subscription-card :deep(.card-header) { flex-wrap: wrap; }
 .subscription-actions { margin-left: auto; }
@@ -996,22 +1008,30 @@ onUnmounted(() => {
 
 .trend-segment {
   display: inline-flex;
-  gap: 4px;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid #e2e4de;
+  border-radius: 9px;
+  background: #eff0ec;
 }
 
 .trend-segment button {
-  padding: 4px 10px;
-  border: 1px solid #e2e8f0;
+  padding: 4px 11px;
+  border: 0;
   border-radius: 7px;
-  background: #fff;
-  color: #64748b;
+  background: transparent;
+  color: #636a75;
   cursor: pointer;
   font-size: 12px;
+  font-weight: 500;
+  transition: background-color 150ms cubic-bezier(0.22, 1, 0.36, 1), color 150ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .trend-segment button.active {
-  @apply border-primary-500 bg-primary-50 text-primary-700;
-  font-weight: 700;
+  background: #ffffff;
+  color: #111318;
+  font-weight: 650;
+  box-shadow: 0 1px 2px rgba(17, 19, 24, 0.08);
 }
 
 .trend-segment button:focus-visible,
@@ -1181,22 +1201,22 @@ onUnmounted(() => {
 
 .preset-btn {
   padding: 2px 8px;
-  border: 1px solid var(--n-border-color, #e5e7eb);
-  border-radius: 4px;
-  background: var(--n-color, #fff);
-  color: var(--n-text-color-2, #6b7280);
+  border: 1px solid #e2e4de;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #636a75;
   font-size: 11px;
   cursor: pointer;
-  transition: all 0.2s;
+  transition: border-color 160ms cubic-bezier(0.22, 1, 0.36, 1), color 160ms cubic-bezier(0.22, 1, 0.36, 1), background-color 160ms cubic-bezier(0.22, 1, 0.36, 1);
   white-space: nowrap;
 }
 
 .preset-btn:hover {
-  @apply border-primary-500 text-primary-600;
+  @apply border-gray-400 text-gray-900;
 }
 
 .preset-btn.active {
-  @apply border-primary-500 bg-primary-500 text-white;
+  @apply border-gray-900 bg-gray-900 text-white;
 }
 
 .preset-btn:focus-visible,

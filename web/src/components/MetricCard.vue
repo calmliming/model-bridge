@@ -24,30 +24,67 @@ defineProps<{ metric: Metric; loading: boolean }>()
 
 <template>
   <div class="card metric" :aria-busy="loading">
-    <span class="metric-label">{{ metric.label }}</span>
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" :class="metric.icon" aria-hidden="true">
-      <path :d="icons[metric.icon]" />
-    </svg>
+    <div class="metric-top">
+      <span class="metric-label">{{ metric.label }}</span>
+      <svg
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.65"
+        stroke-linejoin="round"
+        stroke-linecap="round"
+        aria-hidden="true"
+      >
+        <path :d="icons[metric.icon]" />
+      </svg>
+    </div>
     <strong>{{ loading ? '—' : metric.value }}</strong>
     <small>{{ loading ? '正在加载…' : metric.hint }}</small>
   </div>
 </template>
 
 <style scoped>
-.metric { @apply relative flex flex-col overflow-hidden p-5 tabular-nums; }
-.metric-label { @apply pr-8 text-[13px] font-medium text-gray-600 dark:text-dark-300; }
-strong { @apply mt-2 text-[clamp(24px,2.1vw,32px)] font-semibold leading-tight tracking-tight; overflow-wrap: anywhere; }
-small { @apply mt-auto pt-1.5 text-xs leading-5 text-gray-500 dark:text-dark-400; overflow-wrap: anywhere; }
-svg { @apply absolute right-4 top-4 h-8 w-8 rounded-xl bg-primary-50 p-[7px] text-primary-600; }
-.cube, .dollar { @apply bg-teal-50 text-teal-700; }
-.cache, .zap, .calendar { @apply bg-violet-50 text-violet-600; }
-.clock { @apply bg-orange-50 text-orange-600; }
-.success { @apply bg-emerald-50 text-emerald-600; }
+.metric {
+  @apply relative flex flex-col overflow-hidden p-5 tabular-nums;
+  transition: border-color 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.metric:hover {
+  @apply border-gray-300 dark:border-dark-500;
+}
+.metric-top {
+  @apply flex items-center justify-between gap-2;
+}
+.metric-label {
+  @apply text-[13px] font-medium text-gray-500 dark:text-dark-400;
+}
+svg {
+  @apply h-[18px] w-[18px] shrink-0 text-gray-400 dark:text-dark-400;
+}
+strong {
+  @apply mt-2.5 text-[clamp(24px,2.1vw,32px)] font-bold leading-[1.15] tracking-[-0.03em] text-gray-900 dark:text-white;
+  overflow-wrap: anywhere;
+}
+small {
+  @apply mt-auto pt-2 text-xs leading-5 text-gray-500 dark:text-dark-400;
+  overflow-wrap: anywhere;
+}
 @media (max-width: 639px) {
-  .metric { padding: 13px; }
-  .metric-label { font-size: 12px; padding: 0; }
-  strong { font-size: clamp(18px, 5.5vw, 24px); }
-  small { font-size: 11px; line-height: 1.55; }
-  svg { display: none; }
+  .metric {
+    padding: 14px;
+  }
+  .metric-label {
+    font-size: 12px;
+  }
+  strong {
+    margin-top: 8px;
+    font-size: clamp(19px, 5.5vw, 24px);
+  }
+  small {
+    font-size: 11px;
+    line-height: 1.5;
+  }
+  svg {
+    display: none;
+  }
 }
 </style>

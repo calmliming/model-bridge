@@ -1,3 +1,4 @@
+import { createThinkingCollector, replayThinking, thinkingDetails } from './thinkingDetails'
 import { parseToolJson } from '../../http/losslessJson'
 import { anthropicContent } from '../toolMedia'
 import { CLAUDE_56, CLAUDE_OPUS_56, canonicalClaude56 } from './models'
@@ -31,6 +32,7 @@ interface ChatToolCall {
 }
 
 interface ChatMessage {
+  reasoning_details?: unknown
   role?: string
   content?: unknown
   tool_calls?: ChatToolCall[]
@@ -52,6 +54,7 @@ function contentToText(content: unknown): string {
       .map((part) => {
         if (typeof part === 'string') return part
         if (part && typeof part === 'object' && typeof (part as { text?: unknown }).text === 'string') {
+          if (['thinking', 'redacted_thinking', 'reasoning', 'reasoning_text'].includes(String((part as AnthropicBlock).type))) return ''
           return (part as { text: string }).text
         }
         return ''
@@ -147,7 +150,7 @@ export function chatCompletionsToClaudeMessages(
     }
     if (role === 'assistant') {
       seenAssistant = true
-      const blocks: AnthropicBlock[] = []
+      const blocks = replayThinking(body.model, msg.reasoning_details)
       const text = contentToText(msg.content)
       if (text) blocks.push({ type: 'text', text })
       for (const call of msg.tool_calls ?? []) {
@@ -285,6 +288,7 @@ export function claudeMessageToChatCompletion(
     }
   }
   const hasToolCalls = toolCalls.length > 0
+  const details = thinkingDetails(fallbackModel, msg?.content)
   const usage = parseClaudeUsage(msg?.usage)
   const chatUsage = msg?.usage ? chatUsageFromCounts(usage) : undefined
   return {
@@ -299,6 +303,7 @@ export function claudeMessageToChatCompletion(
           message: {
             role: 'assistant',
             content: hasToolCalls && !text ? null : text,
+            ...(details.length ? { reasoning_details: details } : {}),
             ...(hasToolCalls ? { tool_calls: toolCalls } : {}),
           },
           finish_reason: hasToolCalls ? 'tool_calls' : mapStopReason(msg?.stop_reason),
@@ -343,11 +348,12 @@ interface AnthropicStreamEvent {
  * Maps Anthropic content-block indexes to OpenAI tool_call indexes so
  * input_json_delta fragments attach to the right call.
  */
-export function createClaudeChatCompletionsStreamTransform(): {
+export function createClaudeChatCompletionsStreamTransform(mappedModel = ''): {
   transform(data: unknown): unknown[]
   flush(context?: { interrupted?: boolean; clientCanceled?: boolean }): unknown[]
   status(): 'success' | 'error'
 } {
+  const collect = createThinkingCollector(mappedModel)
   let failed = false
   let sawStopReason = false
   const state = {
@@ -373,6 +379,8 @@ export function createClaudeChatCompletionsStreamTransform(): {
   return {
     transform(data: unknown): unknown[] {
       const e = data as AnthropicStreamEvent
+      const detail = collect(e)
+      if (detail) return [chatChunk(state.id, state.created, state.model, roleDelta({ reasoning_details: [detail] }), null)]
       switch (e.type) {
         case 'message_start':
           if (e.message?.model) state.model = e.message.model
@@ -514,8 +522,12 @@ export function claudeSseToChatCompletion(
   let failure: { code: string; message: string } | undefined
   const toolByBlock = new Map<number, { id: string; name: string; args: string }>()
   const usageParser = createStreamParser()
+  const collect = createThinkingCollector(fallbackModel)
+  const details = []
 
   for (const event of parseAnthropicSseEvents(text)) {
+    const detail = collect(event)
+    if (detail) details.push(detail)
     usageParser.feed(event)
     const e = event as AnthropicStreamEvent
     switch (e.type) {
@@ -587,6 +599,7 @@ export function claudeSseToChatCompletion(
           message: {
             role: 'assistant',
             content: hasToolCalls && !content ? null : content,
+            ...(details.length ? { reasoning_details: details } : {}),
             ...(hasToolCalls ? { tool_calls: toolCalls } : {}),
           },
           finish_reason: hasToolCalls ? 'tool_calls' : mapStopReason(stopReason),

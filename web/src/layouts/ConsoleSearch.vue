@@ -82,10 +82,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onShortcut))
 
 <style scoped>
 .search-button {
-  @apply flex h-9 w-9 items-center justify-center gap-2 rounded-lg text-[13px] text-gray-500 transition-colors hover:bg-gray-100 md:w-48 md:justify-start md:border md:border-gray-200 md:bg-gray-50 md:px-2.5 md:hover:border-primary-300 dark:border-dark-700 dark:bg-dark-800 dark:text-dark-300;
+  @apply flex h-9 w-9 items-center justify-center gap-2 rounded-lg text-[13px] text-gray-500 transition-colors hover:bg-gray-200/60 hover:text-gray-900 md:w-52 md:justify-start md:border md:border-gray-200 md:bg-white md:px-2.5 md:shadow-card md:hover:border-gray-300 dark:border-dark-700 dark:bg-dark-900 dark:text-dark-300 dark:hover:border-dark-500;
 }
 .result {
-  @apply flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:text-dark-200 dark:hover:bg-dark-800;
+  @apply flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-100/80 dark:text-dark-200 dark:hover:bg-dark-800;
 }
-.result[aria-selected="true"] { @apply bg-primary-50 text-primary-700 dark:bg-dark-700 dark:text-primary-300; }
+.result[aria-selected="true"] {
+  @apply bg-gray-900 text-white dark:bg-white dark:text-gray-900;
+}
+.result[aria-selected="true"] span {
+  @apply text-gray-300 dark:text-gray-600;
+}
 </style>

@@ -18,19 +18,20 @@ const emit = defineEmits<{ (event: 'update:modelValue', value: number): void }>(
 </template>
 
 <style scoped>
-legend { font-size: 13px; font-weight: 500; margin-bottom: 10px; }
+legend { font-size: 13px; font-weight: 600; color: #111318; margin-bottom: 10px; }
 .recharge-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-label { display: flex; position: relative; flex-direction: column; gap: 3px; padding: 14px 12px; border: 1px solid #dce5e3; background: #fff; border-radius: 10px; cursor: pointer; transition: background .2s, border-color .2s; }
-label:hover { border-color: #599f93; }
-label.selected { border-color: #0d9488; background: #effaf6; }
+label { display: flex; position: relative; flex-direction: column; gap: 3px; padding: 14px 12px; border: 1px solid #e2e4de; background: #fff; border-radius: 10px; cursor: pointer; transition: background-color 160ms cubic-bezier(0.22, 1, 0.36, 1), border-color 160ms cubic-bezier(0.22, 1, 0.36, 1); }
+label:hover { border-color: #9fa5af; }
+label.selected { border-color: #111318; background: #f7f7f5; box-shadow: inset 0 0 0 1px #111318; }
 input { position: absolute; opacity: 0; width: 1px; height: 1px; }
-label:focus-within { outline: 2px solid #0d9488; outline-offset: 3px; }
-strong { font-size: 21px; font-weight: 600; font-variant-numeric: tabular-nums; }
-span, p { font-size: 11px; color: #6c8179; }
-p { margin: 12px 0 20px; line-height: 1.8; }
-.dark label { border-color: #3a504a; background: #162b29; }
-.dark label.selected { border-color: #55b7a6; background: #1b3932; }
-.dark span, .dark p { color: #a7bfb6; }
+label:focus-within { outline: 2px solid #1f4fe0; outline-offset: 2px; }
+strong { font-size: 21px; font-weight: 700; letter-spacing: -0.02em; color: #111318; font-variant-numeric: tabular-nums; }
+span, p { font-size: 12px; color: #636a75; }
+p { margin: 12px 0 20px; line-height: 1.7; }
+.dark legend, .dark strong { color: #f7f7f5; }
+.dark label { border-color: #272c35; background: #181b22; }
+.dark label.selected { border-color: #f7f7f5; background: #111318; box-shadow: inset 0 0 0 1px #f7f7f5; }
+.dark span, .dark p { color: #8b919c; }
 @media (max-width: 360px) { .recharge-options { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (prefers-reduced-motion: reduce) { label { transition: none; } }
 </style>

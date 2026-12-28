@@ -1,125 +1,347 @@
 <script setup lang="ts">
+import { computed, useId } from 'vue'
 import { providerIcons } from '../catalog/providerIcons'
 
-// Coordinates use a 2:1 isometric grid. The paths run underneath each tile.
-const nodes = [
-  { id: 'openai', x: 173, y: 108, wire: 'M173 130v20q0 9 12 15l185 93' },
-  { id: 'claude', x: 554, y: 86, wire: 'M554 108v24q0 10-12 16l-172 86' },
-  { id: 'gemini', x: 648, y: 253, wire: 'M648 275l-76 38q-12 6-24 0l-120-60' },
-  { id: 'grok', x: 80, y: 260, wire: 'M80 282l76 38q12 6 24 0l120-60' },
-  { id: 'qwen', x: 207, y: 425, wire: 'M207 447v-39q0-10 12-16l151-76' },
-  { id: 'deepseek', x: 538, y: 415, wire: 'M538 437v-32q0-10-12-16l-156-78' },
+export type GatewayProviderId = 'openai' | 'claude' | 'gemini' | 'deepseek' | 'qwen' | 'kimi'
+
+const props = withDefaults(
+  defineProps<{
+    theme?: 'light' | 'dark'
+    activeProvider?: GatewayProviderId | null
+  }>(),
+  {
+    theme: 'light',
+    activeProvider: null,
+  },
+)
+
+const uid = useId()
+const isDark = computed(() => props.theme === 'dark')
+
+const nodes: Array<{
+  id: GatewayProviderId
+  label: string
+  protocol: string
+  x: number
+  y: number
+  wire: string
+}> = [
+  { id: 'openai', label: 'OpenAI', protocol: 'Responses / Chat', x: 646, y: 42, wire: 'M 474 146 H 532 Q 546 146 546 132 V 56 Q 546 42 560 42 H 604' },
+  { id: 'claude', label: 'Claude', protocol: 'Messages API', x: 646, y: 98, wire: 'M 474 155 H 556 Q 570 155 570 141 V 112 Q 570 98 584 98 H 604' },
+  { id: 'gemini', label: 'Gemini', protocol: 'GenerateContent', x: 646, y: 154, wire: 'M 474 164 H 604' },
+  { id: 'deepseek', label: 'DeepSeek', protocol: 'OpenAI Compat', x: 646, y: 210, wire: 'M 474 176 H 570 Q 584 176 584 190 V 196 Q 584 210 598 210 H 604' },
+  { id: 'qwen', label: 'Qwen', protocol: 'DashScope Compat', x: 646, y: 266, wire: 'M 474 185 H 552 Q 566 185 566 199 V 252 Q 566 266 580 266 H 604' },
+  { id: 'kimi', label: 'Kimi', protocol: 'Moonshot Compat', x: 646, y: 322, wire: 'M 474 194 H 528 Q 542 194 542 208 V 308 Q 542 322 556 322 H 604' },
 ]
+
+function isHighlighted(id: GatewayProviderId) {
+  return !props.activeProvider || props.activeProvider === id
+}
+
+function isFocused(id: GatewayProviderId) {
+  return props.activeProvider === id
+}
 </script>
 
 <template>
-  <svg class="gateway-art" viewBox="0 0 740 540" fill="none" aria-hidden="true">
+  <svg
+    class="gateway-art"
+    :class="isDark ? 'gateway-art--dark' : 'gateway-art--light'"
+    viewBox="0 0 800 364"
+    fill="none"
+    aria-hidden="true"
+  >
     <defs>
-      <pattern id="mb-grid" width="96" height="48" patternUnits="userSpaceOnUse" x="34">
-        <path d="M0 0 96 48M0 48 96 0" stroke="#759aff" stroke-opacity=".21" stroke-width=".85" />
-        <circle cx="48" cy="24" r="1.6" fill="#99b6ff" />
+      <pattern :id="`${uid}-grid`" width="32" height="32" patternUnits="userSpaceOnUse">
+        <path
+          d="M 32 0 L 0 0 0 32"
+          :stroke="isDark ? '#272c35' : '#e2e4de'"
+          stroke-width="0.75"
+          :stroke-opacity="isDark ? 0.55 : 0.72"
+        />
       </pattern>
-      <radialGradient id="mb-fade">
-        <stop offset=".37" stop-color="white" />
-        <stop offset="1" stop-color="white" stop-opacity="0" />
+      <radialGradient :id="`${uid}-mask-grad`" cx="50%" cy="50%" r="54%">
+        <stop offset="45%" stop-color="white" />
+        <stop offset="100%" stop-color="white" stop-opacity="0" />
       </radialGradient>
-      <mask id="mb-plane">
-        <ellipse cx="370" cy="284" rx="505" ry="290" fill="url(#mb-fade)" />
+      <mask :id="`${uid}-grid-mask`">
+        <rect width="800" height="364" :fill="`url(#${uid}-mask-grad)`" />
       </mask>
-      <linearGradient id="mb-porcelain" x1="0" y1="0" x2=".25" y2="1">
-        <stop stop-color="#e5efff" />
-        <stop offset=".26" stop-color="white" />
-        <stop offset=".63" stop-color="#fdfdff" />
-        <stop offset="1" stop-color="#dbe7ff" />
+      <linearGradient :id="`${uid}-bridge-beam`" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0%" stop-color="#1f4fe0" />
+        <stop offset="55%" stop-color="#1683ba" />
+        <stop offset="100%" stop-color="#0d8a7e" />
       </linearGradient>
-      <linearGradient id="mb-edge">
-        <stop stop-color="#aac2fa" />
-        <stop offset=".045" stop-color="#e3ecff" />
-        <stop offset=".46" stop-color="#bbd0ff" />
-        <stop offset=".5" stop-color="#e8f2ff" />
-        <stop offset=".54" stop-color="#a5c1ff" />
-        <stop offset=".94" stop-color="#d2e1ff" />
-        <stop offset="1" stop-color="#9ab7f3" />
+      <linearGradient :id="`${uid}-bridge-beam-dark`" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0%" stop-color="#5d8af0" />
+        <stop offset="55%" stop-color="#2ea6cb" />
+        <stop offset="100%" stop-color="#37beb1" />
       </linearGradient>
-      <linearGradient id="mb-core">
-        <stop stop-color="#1754ea" />
-        <stop offset=".035" stop-color="#4e91ff" />
-        <stop offset=".14" stop-color="#336eff" />
-        <stop offset=".45" stop-color="#1144ea" />
-        <stop offset=".5" stop-color="#6d9fff" />
-        <stop offset=".56" stop-color="#2c62ff" />
-        <stop offset=".92" stop-color="#1647d7" />
-        <stop offset="1" stop-color="#588cff" />
-      </linearGradient>
-      <linearGradient id="mb-glass" x2="0" y2="1">
-        <stop stop-color="#678dff" stop-opacity=".12" />
-        <stop offset=".7" stop-color="#659eff" stop-opacity=".38" />
-        <stop offset="1" stop-color="#ecfcff" stop-opacity=".9" />
-      </linearGradient>
-      <filter id="mb-blur" x="-60%" y="-80%" width="220%" height="260%" color-interpolation-filters="sRGB">
-        <feGaussianBlur stdDeviation="18" />
-      </filter>
-      <path id="mb-top" d="M-129 -12 -22 -68Q0 -79 22 -68L129 -12Q151 0 129 12L22 68Q0 79 -22 68L-129 12Q-151 0 -129 -12Z" />
-      <path id="mb-side" d="M-140 0Q-140 6 -129 12L-22 68Q0 79 22 68L129 12Q140 6 140 0V26Q140 32 129 38L22 94Q0 105 -22 94L-129 38Q-140 32 -140 26Z" />
-      <g id="mb-tile">
-        <use href="#mb-top" y="38" fill="#3063cf" opacity=".32" filter="url(#mb-blur)" />
-        <use href="#mb-side" fill="url(#mb-edge)" stroke="#a6c1f8" stroke-width="1.5" />
-        <use href="#mb-top" fill="url(#mb-porcelain)" stroke="#bccffd" stroke-width="2" />
-        <use href="#mb-top" transform="scale(.98)" stroke="white" stroke-width="3" />
-      </g>
     </defs>
 
-    <g mask="url(#mb-plane)">
-      <path d="M-200 0h1140v540H-200z" fill="url(#mb-grid)" />
-      <g stroke="#89adff" stroke-width="1.5">
-        <path d="M-50 360 188 241Q200 235 212 241L300 285M174 0 404 115Q416 121 428 115L658 0M780 398 605 311" />
-        <path d="M-15 94 160 181M632 152 742 97M80 480 166 437M329 330 622 477M242 553 420 464Q432 458 444 464L560 522" stroke-dasharray="4 6" />
-      </g>
+    <!-- 建筑制图底层网格 -->
+    <rect width="800" height="364" :fill="`url(#${uid}-grid)`" :mask="`url(#${uid}-grid-mask)`" />
+
+    <!-- 四角精密校准十字丝 -->
+    <g :stroke="isDark ? '#3a404c' : '#ced1c8'" stroke-width="1">
+      <path d="M 18 24 H 30 M 24 18 V 30" />
+      <path d="M 770 24 H 782 M 776 18 V 30" />
+      <path d="M 18 340 H 30 M 24 334 V 346" />
+      <path d="M 770 340 H 782 M 776 334 V 346" />
     </g>
-    <g fill="#84aaff" stroke="white" stroke-width="2">
-      <circle cx="106" cy="282" r="4" /><circle cx="265" cy="46" r="4" />
-      <circle cx="616" cy="317" r="4.5" /><circle cx="425" cy="463" r="4" />
+
+    <!-- 左侧统一入口到网关核心的连接线 -->
+    <g stroke-linecap="round">
+      <path
+        d="M 192 170 H 314"
+        :stroke="isDark ? '#2f3642' : '#d5d8d0'"
+        stroke-width="2"
+      />
+      <path
+        d="M 192 170 H 314"
+        :stroke="isDark ? `url(#${uid}-bridge-beam-dark)` : `url(#${uid}-bridge-beam)`"
+        stroke-width="2"
+        stroke-dasharray="28 110"
+        class="signal-in"
+      />
+      <circle cx="192" cy="170" r="3.5" :fill="isDark ? '#5d8af0' : '#1f4fe0'" />
+      <circle cx="314" cy="170" r="3.5" :fill="isDark ? '#37beb1' : '#0d8a7e'" />
     </g>
-    <g v-for="node in nodes" :key="node.id" stroke-linecap="round">
-      <path :d="node.wire" stroke="#d0e0ff" stroke-width="7" />
-      <path :d="node.wire" stroke="#fff" stroke-width="5" />
-      <path :d="node.wire" stroke="#709eff" stroke-width="2" />
-      <path :d="node.wire" class="signal" stroke="#1455ff" stroke-width="4" stroke-dasharray="6 95" />
+
+    <!-- 网关核心到右侧各模型服务商的路由总线 -->
+    <g v-for="node in nodes" :key="node.id" stroke-linecap="round" stroke-linejoin="round">
+      <path
+        :d="node.wire"
+        :stroke="isFocused(node.id)
+          ? (isDark ? `url(#${uid}-bridge-beam-dark)` : `url(#${uid}-bridge-beam)`)
+          : (isDark ? '#2a303c' : '#d8dbd3')"
+        :stroke-width="isFocused(node.id) ? 2.2 : 1.35"
+        :stroke-opacity="isHighlighted(node.id) ? 1 : 0.45"
+        class="route-wire"
+      />
+      <path
+        v-if="isHighlighted(node.id)"
+        :d="node.wire"
+        :stroke="isDark ? `url(#${uid}-bridge-beam-dark)` : `url(#${uid}-bridge-beam)`"
+        :stroke-width="isFocused(node.id) ? 2.6 : 1.8"
+        stroke-dasharray="18 140"
+        class="signal-out"
+      />
+      <circle
+        cx="604"
+        :cy="node.y"
+        :r="isFocused(node.id) ? 3.5 : 2.5"
+        :fill="isFocused(node.id) ? (isDark ? '#37beb1' : '#0d8a7e') : (isDark ? '#49505b' : '#b7bbb0')"
+      />
     </g>
-    <g transform="translate(370 294)">
-      <use href="#mb-top" y="34" fill="#366ef5" filter="url(#mb-blur)" opacity=".44" />
-      <use href="#mb-side" fill="url(#mb-edge)" stroke="#779efb" />
-      <use href="#mb-top" fill="url(#mb-glass)" stroke="#779efb" />
-      <use href="#mb-top" transform="scale(.98)" stroke="white" stroke-width="2" />
-      <use href="#mb-top" y="-6" transform="scale(.75)" fill="#2768ff" filter="url(#mb-blur)" />
-      <g transform="translate(0 -48)">
-        <use href="#mb-side" fill="url(#mb-core)" stroke="#467cfb" />
-        <use href="#mb-top" fill="#89c1ff" stroke="#d3f3ff" stroke-width="2" />
-        <use href="#mb-top" transform="scale(.87)" fill="#2251ed" />
-        <g fill="#bff" transform="matrix(1 .52 0 1 -117 32)">
-          <rect width="17" height="4" rx="2" /><circle cx="25" cy="2" r="2" /><circle cx="33" cy="2" r="2" />
-        </g>
-        <g stroke="#a2d9ff" stroke-width="2" stroke-linecap="round" transform="matrix(1 -.52 0 1 84 35)">
-          <path v-for="n in 8" :key="n" :d="`M${n * 4} 0v8`" />
-        </g>
-      </g>
-      <g transform="translate(0 -100)">
-        <use href="#mb-tile" />
-        <use href="#mb-top" transform="scale(.87)" stroke="#dbe7ff" stroke-width="1.4" />
-        <image href="/brand/model-bridge-mark-320-v2.png" x="-68" y="-68" width="136" height="136" transform="matrix(1 .16 -.3 .65 0 -2)" />
-      </g>
+
+    <!-- 左侧：应用接入端卡片 -->
+    <g transform="translate(26 112)">
+      <rect
+        width="166"
+        height="116"
+        rx="12"
+        :fill="isDark ? '#181b22' : '#ffffff'"
+        :stroke="isDark ? '#303642' : '#d7dad2'"
+        stroke-width="1"
+      />
+      <rect x="0" y="0" width="166" height="3" rx="1.5" :fill="isDark ? '#5d8af0' : '#1f4fe0'" />
+      <text
+        x="16"
+        y="30"
+        :fill="isDark ? '#f7f7f5' : '#111318'"
+        font-size="13"
+        font-weight="700"
+        font-family="inherit"
+      >
+        应用客户端
+      </text>
+      <text
+        x="16"
+        y="50"
+        :fill="isDark ? '#8b919c' : '#636a75'"
+        font-size="11.5"
+        font-family="inherit"
+      >
+        OpenAI / Claude SDK
+      </text>
+      <rect
+        x="16"
+        y="66"
+        width="134"
+        height="32"
+        rx="7"
+        :fill="isDark ? '#111318' : '#f7f7f5'"
+        :stroke="isDark ? '#272c35' : '#e2e4de'"
+      />
+      <text
+        x="26"
+        y="86"
+        :fill="isDark ? '#c3c7bf' : '#30353f'"
+        font-size="11.5"
+        font-weight="600"
+        font-family="'JetBrains Mono', ui-monospace, monospace"
+      >
+        POST /v1/chat
+      </text>
     </g>
-    <g v-for="node in nodes" :key="node.id" :transform="`translate(${node.x} ${node.y})`">
-      <use href="#mb-tile" transform="scale(.5 .58)" />
-      <image :href="providerIcons[node.id]" x="-25" y="-25" width="50" height="50" transform="matrix(1 .14 -.2 .8 0 -1)" />
+
+    <!-- 中央：Model Bridge 建筑核心枢纽 -->
+    <g transform="translate(314 78)">
+      <!-- 外层精密双线框 -->
+      <rect
+        width="160"
+        height="184"
+        rx="16"
+        :fill="isDark ? '#14171e' : '#ffffff'"
+        :stroke="isDark ? '#38404f' : '#111318'"
+        stroke-width="1.25"
+      />
+      <!-- 顶部钴蓝到翡翠青桥接线 -->
+      <rect
+        x="14"
+        y="14"
+        width="132"
+        height="3"
+        rx="1.5"
+        :fill="isDark ? `url(#${uid}-bridge-beam-dark)` : `url(#${uid}-bridge-beam)`"
+      />
+      <!-- 品牌标识 -->
+      <rect
+        x="52"
+        y="30"
+        width="56"
+        height="56"
+        rx="12"
+        :fill="isDark ? '#1c2028' : '#f7f7f5'"
+        :stroke="isDark ? '#2c323e' : '#e2e4de'"
+      />
+      <image href="/brand/model-bridge-mark-320-v2.png" x="62" y="40" width="36" height="36" />
+      <text
+        x="80"
+        y="108"
+        text-anchor="middle"
+        :fill="isDark ? '#f7f7f5' : '#111318'"
+        font-size="13.5"
+        font-weight="750"
+        letter-spacing="-0.02em"
+        font-family="inherit"
+      >
+        Model Bridge
+      </text>
+      <!-- 三项内核能力分隔线 -->
+      <line x1="16" y1="122" x2="144" y2="122" :stroke="isDark ? '#272c35' : '#eff0ec'" />
+      <text
+        x="80"
+        y="141"
+        text-anchor="middle"
+        :fill="isDark ? '#c3c7bf' : '#49505b'"
+        font-size="11.5"
+        font-family="inherit"
+      >
+        协议转换 · 密钥鉴权
+      </text>
+      <text
+        x="80"
+        y="162"
+        text-anchor="middle"
+        :fill="isDark ? '#8b919c' : '#636a75'"
+        font-size="11.5"
+        font-family="inherit"
+      >
+        加权路由 · 实时计量
+      </text>
+    </g>
+
+    <!-- 右侧：6 大上游模型服务商节点 -->
+    <g
+      v-for="node in nodes"
+      :key="`card-${node.id}`"
+      :transform="`translate(604 ${node.y - 22})`"
+      :opacity="isHighlighted(node.id) ? 1 : 0.42"
+      class="provider-node"
+    >
+      <rect
+        width="172"
+        height="44"
+        rx="10"
+        :fill="isFocused(node.id)
+          ? (isDark ? '#1d222c' : '#ffffff')
+          : (isDark ? '#151820' : '#ffffff')"
+        :stroke="isFocused(node.id)
+          ? (isDark ? '#37beb1' : '#111318')
+          : (isDark ? '#272c35' : '#e2e4de')"
+        :stroke-width="isFocused(node.id) ? 1.4 : 1"
+      />
+      <rect
+        x="8"
+        y="8"
+        width="28"
+        height="28"
+        rx="7"
+        :fill="isDark ? '#f7f7f5' : '#f7f7f5'"
+        :stroke="isDark ? 'transparent' : '#e2e4de'"
+      />
+      <image :href="providerIcons[node.id]" x="13" y="13" width="18" height="18" />
+      <text
+        x="45"
+        y="21"
+        :fill="isDark ? '#f7f7f5' : '#111318'"
+        font-size="12.5"
+        font-weight="650"
+        font-family="inherit"
+      >
+        {{ node.label }}
+      </text>
+      <text
+        x="45"
+        y="35"
+        :fill="isDark ? '#8b919c' : '#636a75'"
+        font-size="10.5"
+        font-family="'JetBrains Mono', ui-monospace, monospace"
+      >
+        {{ node.protocol }}
+      </text>
     </g>
   </svg>
 </template>
 
 <style scoped>
-.gateway-art { display: block; width: 100%; overflow: visible; pointer-events: none; }
+.gateway-art {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.route-wire,
+.provider-node {
+  transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 @media (prefers-reduced-motion: no-preference) {
-  .signal { animation: transmit 4s linear infinite; }
-  @keyframes transmit { to { stroke-dashoffset: -101; } }
+  .signal-in {
+    animation: mb-flow-in 2.6s linear infinite;
+  }
+  .signal-out {
+    animation: mb-flow-out 3.2s linear infinite;
+  }
+  @keyframes mb-flow-in {
+    from {
+      stroke-dashoffset: 138;
+    }
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+  @keyframes mb-flow-out {
+    from {
+      stroke-dashoffset: 158;
+    }
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
 }
 </style>

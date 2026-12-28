@@ -64,7 +64,38 @@ onMounted(() => { void run(load) })
         <p class="text-xs text-gray-500">账号与分组范围同时填写时，必须同时满足。用户与审计权限为独立的全站读取权限。通过 x-admin-api-key 调用 /api/management 接口。</p>
         <button class="btn btn-primary" :disabled="busy || !selectedPermissions.length">创建密钥</button>
       </form>
-      <div class="overflow-x-auto"><table class="w-full text-left text-sm"><thead><tr><th class="py-2">名称</th><th>前缀</th><th>有效期</th><th>操作</th></tr></thead><tbody><tr v-for="key in keys" :key="key.id" class="border-t border-gray-200 dark:border-gray-700"><td class="py-3">{{ key.name }}<span v-if="key.revoked_at" class="ml-2 text-gray-500">已撤销</span></td><td>{{ key.prefix }}…</td><td>{{ key.expires_at ? new Date(Number(key.expires_at)).toLocaleDateString() : '永久' }}</td><td><button v-if="!key.revoked_at" class="mr-3 text-primary-600" :disabled="busy" @click="rotate(key.id)">轮换</button><button v-if="!key.revoked_at" class="text-red-600" :disabled="busy" @click="revoke(key.id)">撤销</button></td></tr></tbody></table></div>
+      <div class="table-scroll overflow-x-auto rounded-xl border border-gray-200 dark:border-dark-700">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>名称</th>
+              <th>前缀</th>
+              <th>有效期</th>
+              <th class="text-right">操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="key in keys" :key="key.id">
+              <td>
+                <span class="table-cell-primary">{{ key.name }}</span>
+                <span v-if="key.revoked_at" class="badge badge-gray ml-2">已撤销</span>
+              </td>
+              <td><code class="table-cell-mono">{{ key.prefix }}…</code></td>
+              <td class="whitespace-nowrap text-gray-600 dark:text-dark-300">{{ key.expires_at ? new Date(Number(key.expires_at)).toLocaleDateString() : '永久' }}</td>
+              <td class="whitespace-nowrap text-right">
+                <template v-if="!key.revoked_at">
+                  <button type="button" class="btn btn-ghost btn-xs mr-1 text-primary-600" :disabled="busy" @click="rotate(key.id)">轮换</button>
+                  <button type="button" class="btn btn-danger-ghost btn-xs" :disabled="busy" @click="revoke(key.id)">撤销</button>
+                </template>
+                <span v-else class="table-cell-muted">—</span>
+              </td>
+            </tr>
+            <tr v-if="!keys.length">
+              <td colspan="4" class="py-8 text-center text-sm text-gray-500">暂无受限管理员 API Key</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </section>
     <section class="card space-y-4 p-5"><h2 class="text-lg font-semibold">生图账号尺寸</h2><p class="text-sm text-gray-500">为选中的 OpenAI 账号设置可承接的尺寸档位。新账号默认不限。</p><div class="grid max-h-48 gap-2 overflow-y-auto sm:grid-cols-2"><label v-for="account in accounts" :key="account.id" class="flex items-center gap-2 text-sm"><input v-model="accountIds" type="checkbox" :value="account.id" />{{ account.name }} <span class="text-xs text-gray-500">{{ account.imageSizeTiers?.join('/') || '不限' }}</span></label></div><div class="flex flex-wrap gap-4"><label v-for="tier in ['1K','2K','4K','8K']" :key="tier" class="flex gap-2"><input v-model="tiers" type="checkbox" :value="tier" />{{ tier }}</label></div><button class="btn btn-primary" :disabled="busy || !accountIds.length || !tiers.length" @click="run(async () => { await api.post('/admin/accounts/bulk-update', { ids: accountIds, patch: { imageSizeTiers: tiers } }); await load(); notice = '尺寸档位已更新。' })">应用到选中账号</button></section>
     <section class="card space-y-4 p-5">
@@ -78,6 +109,43 @@ onMounted(() => { void run(load) })
     </section>
     <section class="card space-y-4 p-5"><h2 class="text-lg font-semibold">注册邮箱黑名单</h2><p class="text-sm text-gray-500">每行一个邮箱。Gmail 的点号、加号及 googlemail 别名按同一收件箱匹配。保存名单后，可预览并单独确认停用历史用户。</p><textarea v-model="emails" rows="7" maxlength="6000000" class="input w-full" aria-label="邮箱黑名单" /><div class="flex flex-wrap gap-3"><button class="btn btn-primary" :disabled="busy" @click="saveBlacklist">保存名单</button><button class="btn btn-secondary" :disabled="busy" @click="checkMatches">检查已注册用户</button></div><div v-if="matches.length" class="space-y-3"><ul class="max-h-48 overflow-y-auto text-sm"><li v-for="user in matches" :key="user.id" class="py-1">{{ user.email }} · {{ user.name }} · {{ user.id }}</li></ul><button class="btn btn-secondary text-red-700" :disabled="busy" @click="disableMatches">确认停用以上用户</button></div></section>
     <section class="card space-y-4 p-5"><h2 class="text-lg font-semibold">管理 MCP</h2><p class="text-sm text-gray-500">支持浏览器 OAuth 授权和只读查询，可随时撤销授权应用。</p><a class="text-primary-600" href="/mcp/authorize">打开 MCP 接入与授权管理 →</a></section>
-    <section class="card space-y-4 p-5"><h2 class="text-lg font-semibold">管理操作审计</h2><div class="overflow-x-auto"><table class="w-full text-left text-sm"><thead><tr><th>时间</th><th>身份</th><th>操作</th><th>状态</th></tr></thead><tbody><tr v-for="entry in audit" :key="entry.id" class="border-t border-gray-200 dark:border-gray-700"><td class="py-2">{{ new Date(Number(entry.created_at)).toLocaleString() }}</td><td class="max-w-40 truncate">{{ entry.actor }}</td><td>{{ entry.operation }}</td><td>{{ entry.status }}</td></tr></tbody></table></div><div class="flex items-center gap-3"><button :disabled="auditPage === 1 || busy" @click="auditPage--; run(loadAudit)">上一页</button><span>{{ auditPage }}</span><button :disabled="audit.length < 25 || busy" @click="auditPage++; run(loadAudit)">下一页</button></div></section>
+    <section class="card space-y-4 p-5">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h2 class="text-lg font-semibold">管理操作审计</h2>
+        <span class="text-xs text-gray-500">第 {{ auditPage }} 页</span>
+      </div>
+      <div class="table-scroll overflow-x-auto rounded-xl border border-gray-200 dark:border-dark-700">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>时间</th>
+              <th>身份</th>
+              <th>操作</th>
+              <th class="text-right">状态</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="entry in audit" :key="entry.id">
+              <td class="whitespace-nowrap text-gray-600 dark:text-dark-300">{{ new Date(Number(entry.created_at)).toLocaleString() }}</td>
+              <td class="max-w-44 truncate font-medium text-gray-900 dark:text-white">{{ entry.actor }}</td>
+              <td><code class="table-cell-mono">{{ entry.operation }}</code></td>
+              <td class="whitespace-nowrap text-right">
+                <span class="badge" :class="entry.status === 'ok' || entry.status === 'success' ? 'badge-success' : entry.status === 'error' || entry.status === 'failed' ? 'badge-danger' : 'badge-gray'">
+                  {{ entry.status }}
+                </span>
+              </td>
+            </tr>
+            <tr v-if="!audit.length">
+              <td colspan="4" class="py-8 text-center text-sm text-gray-500">暂无审计记录</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="flex items-center justify-end gap-2">
+        <button type="button" class="btn btn-secondary btn-sm" :disabled="auditPage === 1 || busy" @click="auditPage--; run(loadAudit)">上一页</button>
+        <span class="px-2 text-xs font-semibold tabular-nums text-gray-600 dark:text-dark-300">第 {{ auditPage }} 页</span>
+        <button type="button" class="btn btn-secondary btn-sm" :disabled="audit.length < 25 || busy" @click="auditPage++; run(loadAudit)">下一页</button>
+      </div>
+    </section>
   </div>
 </template>

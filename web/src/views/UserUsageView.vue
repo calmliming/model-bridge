@@ -353,28 +353,39 @@ onMounted(() => { void loadWallet(); void loadUsage() })
 }
 
 .filter-presets {
-  display: flex;
-  gap: 4px;
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid #e2e4de;
+  border-radius: 9px;
+  background: #eff0ec;
 }
 
 .preset-btn {
-  padding: 4px 12px;
-  border: 1px solid var(--n-border-color, #e5e7eb);
-  border-radius: 6px;
-  background: var(--n-color, #fff);
-  color: var(--n-text-color-2, #6b7280);
+  padding: 5px 12px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #636a75;
   font-size: 13px;
+  font-weight: 500;
   cursor: pointer;
-  transition: all 0.2s;
+  transition:
+    background-color 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 160ms cubic-bezier(0.22, 1, 0.36, 1);
   white-space: nowrap;
 }
 
 .preset-btn:hover {
-  @apply border-primary-500 text-primary-600;
+  color: #111318;
 }
 
 .preset-btn.active {
-  @apply border-primary-500 bg-primary-500 text-white;
+  background: #ffffff;
+  color: #111318;
+  font-weight: 650;
+  box-shadow: 0 1px 2px rgba(17, 19, 24, 0.08);
 }
 
 .filter-dates {
@@ -384,21 +395,33 @@ onMounted(() => { void loadWallet(); void loadUsage() })
   gap: 8px;
 }
 
+.filter-dates .preset-btn {
+  border: 1px solid #e2e4de;
+  background: #ffffff;
+}
+
+.filter-dates .preset-btn.active {
+  border-color: #111318;
+  background: #111318;
+  color: #ffffff;
+  box-shadow: none;
+}
+
 .date-input {
   min-width: 0;
   flex: 1;
-  padding: 4px 10px;
-  border: 1px solid var(--n-border-color, #e5e7eb);
-  border-radius: 6px;
+  padding: 5px 10px;
+  border: 1px solid #e2e4de;
+  border-radius: 8px;
   font-size: 13px;
-  color: var(--n-text-color, #374151);
-  background: var(--n-color, #fff);
+  color: #111318;
+  background: #ffffff;
   outline: none;
-  transition: border-color 0.2s;
+  transition: border-color 160ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .date-input:focus {
-  @apply border-primary-500;
+  @apply border-gray-900;
 }
 
 .date-sep {

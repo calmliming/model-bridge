@@ -347,51 +347,67 @@ const columns = computed<TableColumn<UserRow>[]>(() => [
   {
     title: '用户',
     key: 'user',
-    minWidth: 210,
+    minWidth: 220,
+    fixed: 'left',
     render: (row) =>
-      h('div', [h('div', { class: 'user-title' }, [h('strong', row.name), row.isAdmin ? h(UiTag, { size: 'small', type: 'info', bordered: false }, { default: () => 'Admin' }) : null]), h('span', { class: 'subtext' }, row.email)])
+      h('div', [
+        h('div', { class: 'user-title' }, [
+          h('strong', { class: 'user-name' }, row.name),
+          row.isAdmin ? h(UiTag, { size: 'small', type: 'info', bordered: false }, { default: () => 'Admin' }) : null,
+        ]),
+        h('span', { class: 'subtext' }, row.email),
+      ]),
   },
   {
     title: '余额',
     key: 'balance',
-    minWidth: 96,
-    render: (row) => h('span', { class: row.balance <= 0 ? 'danger' : 'amount' }, formatUsd(row.balance))
+    minWidth: 104,
+    align: 'right',
+    render: (row) => h('span', { class: row.balance <= 0 ? 'danger' : 'amount' }, formatUsd(row.balance)),
   },
   {
     title: '并发',
     key: 'concurrencyLimit',
-    width: 72,
-    render: (row) => (row.concurrencyLimit == null ? h('span', { class: 'subtext' }, '不限') : row.concurrencyLimit)
+    width: 76,
+    align: 'right',
+    render: (row) => (row.concurrencyLimit == null ? h('span', { class: 'subtext inline' }, '不限') : row.concurrencyLimit),
   },
-  { title: 'Keys', key: 'keyCount', width: 72 },
+  { title: 'Keys', key: 'keyCount', width: 72, align: 'right' },
   {
     title: '请求',
     key: 'requestCount',
-    width: 80,
-    render: (row) => row.requestCount.toLocaleString('en-US')
+    width: 88,
+    align: 'right',
+    render: (row) => row.requestCount.toLocaleString('en-US'),
   },
   {
     title: '成本',
     key: 'totalCost',
-    width: 96,
-    render: (row) => formatUsd(row.totalCost)
+    width: 100,
+    align: 'right',
+    render: (row) => formatUsd(row.totalCost),
   },
-  { title: '状态', key: 'status', width: 92, render: renderStatus },
+  { title: '状态', key: 'status', width: 92, align: 'center', render: renderStatus },
   {
     title: '最后登录',
     key: 'lastLoginAt',
-    minWidth: 140,
-    render: (row) => formatTime(row.lastLoginAt)
+    minWidth: 146,
+    render: (row) => formatTime(row.lastLoginAt),
   },
   {
     title: '创建',
     key: 'createdAt',
-    minWidth: 140,
-    render: (row) => formatTime(row.createdAt)
+    minWidth: 146,
+    render: (row) => formatTime(row.createdAt),
   },
-  { title: '操作', key: 'actions', width: 96, fixed: 'right',
-    render: row => h(UiButton, { size: 'small', secondary: true, onClick: () => { managedUser.value = row } }, { default: () => '查看' }),
-  }
+  {
+    title: '操作',
+    key: 'actions',
+    width: 96,
+    align: 'right',
+    fixed: 'right',
+    render: (row) => h(UiButton, { size: 'small', secondary: true, onClick: () => { managedUser.value = row } }, { default: () => '管理' }),
+  },
 ])
 
 function manageUser(action: 'credit' | 'debit' | 'wallet' | 'usage' | 'subscriptions' | 'concurrency' | 'password' | 'status') {
@@ -419,12 +435,14 @@ const walletColumns: TableColumn<WalletTransaction>[] = [
     title: '金额',
     key: 'amount',
     width: 110,
+    align: 'right',
     render: (row) => h('span', { class: row.amount < 0 ? 'danger' : 'amount' }, formatUsd(row.amount))
   },
   {
     title: '余额',
     key: 'balanceAfter',
     width: 110,
+    align: 'right',
     render: (row) => formatUsd(row.balanceAfter)
   },
   {
@@ -455,17 +473,19 @@ const usageColumns: TableColumn<UsageLog>[] = [
     minWidth: 160,
     render: (row) => row.model || '—'
   },
-  { title: 'Tokens', key: 'tokens', width: 100, render: formatTokens },
+  { title: 'Tokens', key: 'tokens', width: 100, align: 'right', render: formatTokens },
   {
     title: '成本',
     key: 'cost',
     width: 100,
+    align: 'right',
     render: (row) => formatUsd(row.cost)
   },
   {
     title: '首字',
     key: 'firstTokenMs',
     width: 90,
+    align: 'right',
     render: (row) => (row.firstTokenMs == null ? '—' : `${row.firstTokenMs}ms`)
   },
   { title: '状态', key: 'status', width: 90 }
@@ -662,13 +682,12 @@ onMounted(load)
   font-weight: 600;
 }
 
-:deep(strong) {
+:deep(.user-name) {
   display: block;
-  color: #0f172a;
-  font-size: 14px;
+  @apply text-[13.5px] font-semibold text-gray-900 dark:text-white;
 }
 
-.user-title {
+:deep(.user-title) {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -676,24 +695,25 @@ onMounted(load)
 
 :deep(.subtext) {
   display: block;
-  margin-top: 3px;
-  color: rgba(15, 23, 42, 0.5);
-  font-size: 12px;
+  margin-top: 2px;
+  @apply text-xs text-gray-500 dark:text-dark-400;
+}
+
+:deep(.subtext.inline) {
+  display: inline;
+  margin-top: 0;
 }
 
 :deep(.amount) {
-  color: #16a34a;
-  font-weight: 700;
+  @apply font-semibold tabular-nums text-bridge-700 dark:text-bridge-400;
 }
 
 :deep(.danger) {
-  color: #dc2626;
-  font-weight: 700;
+  @apply font-semibold tabular-nums text-red-600 dark:text-red-400;
 }
 
 .subline {
   margin-top: 10px;
-  color: rgba(15, 23, 42, 0.58);
-  font-size: 12px;
+  @apply text-xs text-gray-500 dark:text-dark-400;
 }
 </style>

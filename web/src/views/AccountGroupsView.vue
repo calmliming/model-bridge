@@ -360,6 +360,7 @@ const columns = computed<TableColumn<GroupInfo>[]>(() => [
     title: '计费倍率',
     key: 'rateMultiplier',
     minWidth: 100,
+    align: 'center',
     render: (row) =>
       h(
         UiTag,
@@ -370,11 +371,18 @@ const columns = computed<TableColumn<GroupInfo>[]>(() => [
   {
     title: '成员数',
     key: 'accountCount',
-    minWidth: 90,
-    render: (row) => row.accountCount ? h('span', { class: 'plain-cell' }, `${row.accountCount}`)
+    minWidth: 104,
+    align: 'right',
+    render: (row) => row.accountCount ? h('span', { class: 'plain-cell font-semibold' }, `${row.accountCount}`)
       : h(UiTag, { type: 'warning' }, { default: () => '待添加账号' }),
   },
-  { title: '关联 Key', key: 'keyCount', width: 100, render: row => relatedKeys.value == null ? '—' : keysForGroup(row.id).length },
+  {
+    title: '关联 Key',
+    key: 'keyCount',
+    width: 104,
+    align: 'right',
+    render: row => relatedKeys.value == null ? '—' : h('span', { class: 'plain-cell font-semibold' }, `${keysForGroup(row.id).length}`),
+  },
   {
     title: '创建时间',
     key: 'createdAt',
@@ -384,10 +392,11 @@ const columns = computed<TableColumn<GroupInfo>[]>(() => [
   {
     title: '操作',
     key: 'actions',
-    width: 160,
+    width: 156,
+    align: 'right',
     fixed: 'right',
     render: (row) =>
-      h(UiSpace, { size: 4, wrap: false }, {
+      h(UiSpace, { size: 4, wrap: false, justify: 'end' }, {
         default: () => [
           h(UiButton, { size: 'small', quaternary: true, onClick: () => openMembers(row) }, { default: () => '成员' }),
           h(UiButton, { size: 'small', secondary: true, onClick: () => { groupDetails.value = row } }, { default: () => '详情' }),
@@ -501,57 +510,59 @@ onMounted(() => {
         <div v-if="members.length === 0" class="member-empty">
           该分组暂无成员，先从上方添加账户。
         </div>
-        <table v-else class="member-table">
-          <thead>
-            <tr>
-              <th>账户</th>
-              <th>服务商</th>
-              <th>状态</th>
-              <th>组内权重</th>
-              <th class="member-actions-col">操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="m in members" :key="m.accountId">
-              <td>
-                <span class="group-name">{{ m.name }}</span>
-              </td>
-              <td>
-                <UiTag size="small" :type="providerTagType[m.provider] ?? 'default'" :bordered="false">
-                  {{ providerLabel[m.provider] ?? m.provider }}
-                </UiTag>
-              </td>
-              <td>
-                <UiTag size="small" :type="statusTagType[m.status] ?? 'default'" :bordered="false">
-                  {{ statusLabel[m.status] ?? m.status }}
-                </UiTag>
-              </td>
-              <td>
-                <div class="weight-cell">
-                  <UiInputNumber
-                    v-model:value="m.draftWeight"
-                    size="small"
-                    :min="1"
-                    :max="100"
-                    :step="1"
-                    style="width: 92px"
-                  />
-                  <UiTag v-if="m.overridden" size="small" type="info" :bordered="false">覆盖</UiTag>
-                  <UiTag v-else size="small" :bordered="false">继承</UiTag>
-                </div>
-              </td>
-              <td>
-                <UiSpace :size="4" :wrap="false">
-                  <UiButton size="tiny" quaternary @click="applyWeight(m)">应用</UiButton>
-                  <UiButton size="tiny" quaternary :disabled="!m.overridden" @click="clearWeight(m)">
-                    继承
-                  </UiButton>
-                  <UiButton size="tiny" type="error" quaternary @click="removeMember(m)">移除</UiButton>
-                </UiSpace>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+        <div v-else class="table-scroll overflow-x-auto rounded-xl border border-gray-200 dark:border-dark-700">
+          <table class="data-table member-table">
+            <thead>
+              <tr>
+                <th>账户</th>
+                <th>服务商</th>
+                <th>状态</th>
+                <th>组内权重</th>
+                <th class="member-actions-col text-right">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="m in members" :key="m.accountId">
+                <td>
+                  <span class="group-name">{{ m.name }}</span>
+                </td>
+                <td>
+                  <UiTag size="small" :type="providerTagType[m.provider] ?? 'default'" :bordered="false">
+                    {{ providerLabel[m.provider] ?? m.provider }}
+                  </UiTag>
+                </td>
+                <td>
+                  <UiTag size="small" :type="statusTagType[m.status] ?? 'default'" :bordered="false">
+                    {{ statusLabel[m.status] ?? m.status }}
+                  </UiTag>
+                </td>
+                <td>
+                  <div class="weight-cell">
+                    <UiInputNumber
+                      v-model:value="m.draftWeight"
+                      size="small"
+                      :min="1"
+                      :max="100"
+                      :step="1"
+                      style="width: 92px"
+                    />
+                    <UiTag v-if="m.overridden" size="small" type="info" :bordered="false">覆盖</UiTag>
+                    <UiTag v-else size="small" :bordered="false">继承</UiTag>
+                  </div>
+                </td>
+                <td class="text-right">
+                  <UiSpace :size="4" :wrap="false" justify="end">
+                    <UiButton size="tiny" quaternary @click="applyWeight(m)">应用</UiButton>
+                    <UiButton size="tiny" quaternary :disabled="!m.overridden" @click="clearWeight(m)">
+                      继承
+                    </UiButton>
+                    <UiButton size="tiny" type="error" quaternary @click="removeMember(m)">移除</UiButton>
+                  </UiSpace>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </UiSpin>
 
       <template #footer>
@@ -566,23 +577,19 @@ onMounted(() => {
 <style scoped>
 :deep(.group-name) {
   overflow: hidden;
-  color: #0f172a;
-  font-size: 14px;
-  font-weight: 700;
+  @apply text-sm font-semibold text-gray-900 dark:text-white;
   line-height: 1.35;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 :deep(.plain-cell) {
-  color: #0f172a;
-  font-size: 12px;
+  @apply text-[13px] text-gray-800 dark:text-gray-200;
   white-space: nowrap;
 }
 
 :deep(.muted-cell) {
-  color: rgba(15, 23, 42, 0.52);
-  font-size: 12px;
+  @apply text-xs text-gray-500 dark:text-dark-400;
 }
 
 .member-add {
@@ -597,33 +604,11 @@ onMounted(() => {
 
 .member-empty {
   padding: 28px 0;
-  color: rgba(15, 23, 42, 0.52);
-  font-size: 13px;
-  text-align: center;
-}
-
-.member-table {
-  width: 100%;
-  border-collapse: collapse;
-}
-
-.member-table th,
-.member-table td {
-  padding: 9px 10px;
-  text-align: left;
-  border-bottom: 1px solid rgba(15, 23, 42, 0.08);
-  font-size: 13px;
-  vertical-align: middle;
-}
-
-.member-table th {
-  color: rgba(15, 23, 42, 0.55);
-  font-size: 12px;
-  font-weight: 600;
+  @apply text-center text-sm text-gray-500 dark:text-dark-400;
 }
 
 .member-actions-col {
-  width: 200px;
+  width: 184px;
 }
 
 .weight-cell {

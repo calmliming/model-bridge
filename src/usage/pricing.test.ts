@@ -1119,3 +1119,16 @@ describe('Gemini Flash-Lite and native grounding', () => {
     expect(estimateCost('sub2api', 'gemini-4-neon', usage)).toBe(0)
   })
 })
+
+it('prices a Responses tool separately from main text, including zero outputs and token-only mode', () => {
+  const price = { input: 1, output: 2, cacheRead: 0, cacheWrite: 0, imageRequest: 0.2, imageOutput: 20 }
+  const usage = { ...emptyUsage(), imageTool: true, imageOutputTokens: 10_000, inputTokens: 100_000, imageCount: 2 }
+  const cost = (imageBillingMode: 'tokens' | 'both' | 'per_image', count = 2) =>
+    calculateUsageCost('openai', 'gpt-6.3-astra', { ...usage, imageBillingMode, imageCount: count }, undefined, price)
+  expect(cost('tokens')).toBeCloseTo(0.3)
+  expect(cost('per_image')).toBeCloseTo(0.5)
+  expect(cost('both')).toBeCloseTo(0.7)
+  expect(cost('per_image', 0)).toBeCloseTo(0.1)
+  expect(calculateUsageCost('openai', 'gpt-image-2', { ...usage, imageTool: false, imageCount: 0,
+    imageBillingMode: 'per_image' }, undefined, price)).toBe(0)
+})

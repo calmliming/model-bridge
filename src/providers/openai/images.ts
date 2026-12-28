@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { finalImageResult, imageOutputKey as resultKey } from './imageOutput'
 
 import { dispositionFields, findConflictingRequestField, RequestFieldConflictError } from '../../http/requestFieldConflict'
 import { parseOpenAIUsagePayload } from './usage'
@@ -440,7 +440,7 @@ function mergeMeta(target: ImageMeta, source: ImageMeta): void {
 }
 
 function metaFromResponse(response: Record<string, unknown>): ImageMeta {
-  const tool = recordOf(arrayOf(response.tools)[0])
+  const tool = arrayOf(response.tools).map(recordOf).find(item => item?.type === 'image_generation')
   return {
     outputFormat: stringField(tool?.output_format),
     size: stringField(tool?.size),
@@ -452,12 +452,10 @@ function metaFromResponse(response: Record<string, unknown>): ImageMeta {
 
 function imageResultFromItem(value: unknown, meta: ImageMeta): ImageResult | null {
   const item = recordOf(value)
-  if (!item || item.type !== 'image_generation_call') return null
-  const result = stringField(item.result)
-  if (!result) return null
+  const final = finalImageResult(item)
+  if (!item || !final) return null
   return {
-    id: stringField(item.id) || stringField(item.call_id) || undefined,
-    result,
+    ...final,
     revisedPrompt: stringField(item.revised_prompt) || undefined,
     outputFormat: stringField(item.output_format) || meta.outputFormat,
     size: stringField(item.size) || meta.size,
@@ -465,10 +463,6 @@ function imageResultFromItem(value: unknown, meta: ImageMeta): ImageResult | nul
     quality: stringField(item.quality) || meta.quality,
     model: stringField(item.model) || meta.model,
   }
-}
-
-function resultKey(result: ImageResult): string {
-  return result.id || createHash('sha256').update(result.result).digest('hex')
 }
 
 function upstreamErrorFromEvent(event: Record<string, unknown>): ImageUpstreamError | null {
@@ -605,7 +599,7 @@ export function convertOpenAIImagesSse(
       const result = imageResultFromItem(event.item, meta)
       if (result) results.set(resultKey(result), result)
     }
-    if (type === 'response.completed' && response) {
+    if ((type === 'response.completed' || type === 'response.done') && response) {
       completedResponse = response
       for (const item of arrayOf(response.output)) {
         const result = imageResultFromItem(item, meta)
@@ -753,7 +747,7 @@ export function createOpenAIImagesStreamTransform(request: OpenAIImagesRequestBo
         if (result) pending.set(resultKey(result), result)
         return []
       }
-      if (type !== 'response.completed' || !response) return []
+      if ((type !== 'response.completed' && type !== 'response.done') || !response) return []
 
       for (const item of arrayOf(response.output)) {
         const result = imageResultFromItem(item, meta)
@@ -817,7 +811,7 @@ export function createOpenAIImagesUsageParser(request: OpenAIImagesRequestBody) 
         const result = imageResultFromItem(event.item, { size, model })
         if (result) seen.add(resultKey(result))
       }
-      if (event.type === 'response.completed' && response) {
+      if ((event.type === 'response.completed' || event.type === 'response.done') && response) {
         for (const item of arrayOf(response.output)) {
           const result = imageResultFromItem(item, { size, model })
           if (result) seen.add(resultKey(result))
@@ -826,7 +820,7 @@ export function createOpenAIImagesUsageParser(request: OpenAIImagesRequestBody) 
       }
     },
     result(): UsageData {
-      return { ...usage, imageCount: usage.imageCount ?? seen.size, imageSize: usage.imageSize ?? size, imageModel: usage.imageModel ?? model }
+      return { ...usage, imageCount: usage.imageCount ?? 0, imageSize: usage.imageSize ?? size, imageModel: usage.imageModel ?? model }
     },
   }
 }

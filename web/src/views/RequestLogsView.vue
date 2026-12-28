@@ -174,17 +174,40 @@ onBeforeUnmount(() => { ++version; controller?.abort(); clearInterval(timer) })
     </UiCard>
 
     <UiAlert v-if="error" type="error" :title="error" />
-    <UiCard :bordered="false" class="surface-card">
-      <div class="logs-count"><strong>共 {{ total.toLocaleString() }} 条记录</strong><span v-if="lastUpdated">更新于 {{ formatTime(lastUpdated) }}</span></div>
-      <div class="logs-table-wrap hidden md:block">
-        <table class="logs-table">
-          <thead><tr><th>时间</th><th>模型 / 厂家</th><th>类型</th><th>API Key<span v-if="isAdmin"> / 用户</span></th><th>状态 / 进度</th><th>规格 / 用量</th><th>费用</th><th>耗时</th><th>详情</th></tr></thead>
+    <UiCard :bordered="false" :padding="false" class="table-card overflow-hidden">
+      <div class="logs-count">
+        <strong>共 {{ total.toLocaleString() }} 条记录</strong>
+        <span v-if="lastUpdated">更新于 {{ formatTime(lastUpdated) }}</span>
+      </div>
+      <div class="logs-table-wrap hidden md:block" :aria-busy="loading">
+        <div v-if="loading && rows.length" class="logs-loading-bar" role="status" aria-label="正在刷新日志" />
+        <table class="data-table logs-table" :class="{ 'opacity-65': loading && rows.length > 0 }">
+          <thead>
+            <tr>
+              <th>时间</th>
+              <th>模型 / 厂家</th>
+              <th>类型</th>
+              <th>API Key<span v-if="isAdmin"> / 用户</span></th>
+              <th>状态 / 进度</th>
+              <th>规格 / 用量</th>
+              <th class="text-right">费用</th>
+              <th class="text-right">耗时</th>
+              <th class="text-right">详情</th>
+            </tr>
+          </thead>
           <tbody>
             <tr v-for="row in rows" :key="row.id" :class="{ 'is-running': row.status === 'running' }" :data-log-id="row.id">
               <td class="time-cell">{{ formatTime(row.createdAt) }}</td>
-              <td><strong class="model-name">{{ row.model || '未知模型' }}</strong><small>{{ manufacturerLabel(row.manufacturer) }}</small><small v-if="row.requestedModel && row.requestedModel !== row.model">调用别名：{{ row.requestedModel }}</small></td>
+              <td>
+                <strong class="model-name">{{ row.model || '未知模型' }}</strong>
+                <small>{{ manufacturerLabel(row.manufacturer) }}</small>
+                <small v-if="row.requestedModel && row.requestedModel !== row.model">调用别名：{{ row.requestedModel }}</small>
+              </td>
               <td><span class="kind-badge" :class="row.kind">{{ kindLabel(row.kind) }}</span></td>
-              <td>{{ row.apiKeyName || '—' }}<small v-if="isAdmin">{{ row.userName || '—' }}</small></td>
+              <td>
+                <span class="font-medium text-gray-900 dark:text-gray-100">{{ row.apiKeyName || '—' }}</span>
+                <small v-if="isAdmin">{{ row.userName || '—' }}</small>
+              </td>
               <td>
                 <span class="status-badge" :class="row.status"><i v-if="row.status === 'running'" />{{ logStatusLabel(row) }}</span>
                 <div v-if="row.progress != null && (row.status === 'running' || row.status === 'settling')" class="log-progress" role="progressbar" :aria-label="`${row.model} 生成进度`" :aria-valuenow="row.progress" aria-valuemin="0" aria-valuemax="100">
@@ -193,24 +216,26 @@ onBeforeUnmount(() => { ++version; controller?.abort(); clearInterval(timer) })
                 <small v-if="row.status === 'error'" class="log-error" :title="row.errorMessage || ''">{{ errorSummary(row) }}</small>
                 <small v-if="isAdmin && row.errorCode">{{ row.errorCode }}</small>
               </td>
-              <td>{{ logUsageLabel(row) }}</td>
-              <td class="cost-cell">{{ costLabel(row) }}</td>
-              <td class="duration-cell">{{ durationLabel(row) }}</td>
-              <td><UiButton size="small" quaternary @click="selected = row">查看</UiButton></td>
+              <td class="text-gray-700 dark:text-gray-300">{{ logUsageLabel(row) }}</td>
+              <td class="cost-cell text-right">{{ costLabel(row) }}</td>
+              <td class="duration-cell text-right">{{ durationLabel(row) }}</td>
+              <td class="text-right"><UiButton size="small" secondary @click="selected = row">查看</UiButton></td>
             </tr>
-            <tr v-if="!rows.length"><td colspan="9" class="logs-empty">{{ loading ? '正在加载日志…' : '暂无匹配的调用日志' }}</td></tr>
+            <tr v-if="!rows.length">
+              <td colspan="9" class="logs-empty">{{ loading ? '正在加载日志…' : '暂无匹配的调用日志' }}</td>
+            </tr>
           </tbody>
         </table>
       </div>
-      <div class="grid gap-3 md:hidden">
+      <div class="grid gap-3 p-4 md:hidden">
         <p v-if="!rows.length" class="logs-empty">{{ loading ? '正在加载日志…' : '暂无匹配的调用日志' }}</p>
         <article v-for="row in rows" :key="row.id" class="mobile-log" :data-log-id="row.id">
           <div class="flex items-start justify-between gap-3"><strong class="min-w-0 break-all">{{ row.model || '未知模型' }}</strong><span class="status-badge" :class="row.status">{{ logStatusLabel(row) }}</span></div>
           <p class="mt-2 text-xs text-gray-500">{{ formatTime(row.createdAt) }} · {{ manufacturerLabel(row.manufacturer) }}</p>
           <p class="mt-1 break-words text-xs text-gray-500">{{ row.apiKeyName || '无 Key' }}<template v-if="isAdmin"> · {{ row.userName || '未知用户' }}</template></p>
-          <div class="mt-3 flex flex-wrap justify-between gap-2 text-sm"><span>{{ logUsageLabel(row) }}</span><strong>{{ costLabel(row) }}</strong></div>
+          <div class="mt-3 flex flex-wrap justify-between gap-2 text-sm tabular-nums"><span>{{ logUsageLabel(row) }}</span><strong>{{ costLabel(row) }}</strong></div>
           <p v-if="row.status === 'error'" class="mt-2 text-xs text-red-600">{{ errorSummary(row) }}</p>
-          <div v-if="row.progress != null && (row.status === 'running' || row.status === 'settling')" class="mt-3"><progress class="w-full accent-primary-500" :value="Math.min(100, Math.max(0, row.progress))" max="100" :aria-label="`${row.model} 生成进度`" /><p class="text-xs text-gray-500">{{ Math.round(row.progress) }}%</p></div>
+          <div v-if="row.progress != null && (row.status === 'running' || row.status === 'settling')" class="mt-3"><progress class="w-full accent-primary-600" :value="Math.min(100, Math.max(0, row.progress))" max="100" :aria-label="`${row.model} 生成进度`" /><p class="text-xs text-gray-500">{{ Math.round(row.progress) }}%</p></div>
           <div class="mt-3 flex items-center justify-between"><span class="text-xs text-gray-500">{{ durationLabel(row) }}</span><UiButton size="small" secondary @click="selected = row">查看详情</UiButton></div>
         </article>
       </div>
@@ -240,59 +265,68 @@ onBeforeUnmount(() => { ++version; controller?.abort(); clearInterval(timer) })
 </template>
 
 <style scoped>
-.logs-page { display: grid; gap: 18px; min-width: 0; }
-.logs-page > .surface-card { min-width: 0; }
+.logs-page { display: grid; gap: 16px; min-width: 0; }
+.logs-page > .surface-card, .logs-page > .table-card { min-width: 0; }
 .logs-heading, .logs-actions, .logs-count { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
-.logs-heading h2 { margin: 0; color: #182338; font-size: 16px; font-weight: 600; }
+.logs-heading h2 { margin: 0; @apply text-[15px] font-bold tracking-[-0.015em] text-gray-900 dark:text-white; }
 .logs-actions { justify-content: flex-end; }
-.refresh-toggle { display: flex; align-items: center; gap: 7px; color: #64748b; font-size: 12px; cursor: pointer; }
-.logs-filters { margin-top: 16px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: end; }
-.logs-filters label { display: grid; gap: 7px; min-width: 0; }
-.logs-filters label > span { font-size: 12px; color: #475569; font-weight: 650; }
-.advanced-filters { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.refresh-toggle { display: flex; align-items: center; gap: 7px; @apply text-xs font-medium text-gray-500 dark:text-dark-400; cursor: pointer; }
+.logs-filters { margin-top: 14px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: end; }
+.logs-filters label { display: grid; gap: 6px; min-width: 0; }
+.logs-filters label > span { @apply text-xs font-semibold text-gray-600 dark:text-dark-300; }
+.advanced-filters { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .logs-filters input[type=date] { min-width: 0; width: 100%; min-height: 38px; }
 .filter-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
-.mobile-log { min-width: 0; border: 1px solid #e2e8f0; border-radius: 12px; padding: 14px; }
-.dark .mobile-log { border-color: #334155; }
-.logs-count { margin-bottom: 18px; font-size: 13px; color: #334155; }
-.logs-count > span { font-size: 12px; color: #64748b; }
-.logs-table-wrap { min-width: 0; max-width: 100%; overflow-x: auto; }
-.logs-table { width: 100%; min-width: 1060px; border-collapse: collapse; text-align: left; font-size: 13px; }
-.logs-table th { padding: 11px 12px; font-weight: 650; color: #64748b; background: #f8fafc; border-bottom: 1px solid #e2e8f0; white-space: nowrap; }
-.logs-table td { padding: 12px; color: #334155; border-bottom: 1px solid #f1f5f9; vertical-align: middle; }
-.logs-table th:last-child, .logs-table td:last-child { position: sticky; right: 0; background: #fff; border-left: 1px solid #f1f5f9; }
-.logs-table th:last-child { background: #f8fafc; }
-.logs-table tbody tr:hover td { @apply bg-gray-50; }
-.logs-table tr.is-running { background: #f5faff; }
-.logs-table small { display: block; margin-top: 5px; font-size: 11px; color: #64748b; }
-.model-name { display: block; max-width: 260px; overflow-wrap: anywhere; color: #182338; }
-.time-cell, .cost-cell, .duration-cell { white-space: nowrap; }
-.time-cell { font-size: 12px; }
-.kind-badge, .status-badge { display: inline-flex; align-items: center; gap: 6px; border-radius: 6px; padding: 4px 8px; white-space: nowrap; font-size: 11px; font-weight: 650; }
-.kind-badge { color: #475569; background: #f1f5f9; }
-.kind-badge.image { color: #7c3aed; background: #f5f3ff; }
-.kind-badge.video { color: #be185d; background: #fdf2f8; }
-.status-badge.running { background: #dbeafe; color: #1d4ed8; }
-.status-badge.running i { width: 6px; height: 6px; background: #2563eb; border-radius: 50%; }
-.status-badge.settling { background: #fef3c7; color: #92400e; }
-.status-badge.success { background: #dcfce7; color: #15803d; }
-.status-badge.error { background: #fee2e2; color: #b91c1c; }
+.mobile-log { min-width: 0; @apply rounded-xl border border-gray-200 p-4 dark:border-dark-700; }
+.logs-count { @apply border-b border-gray-100 px-5 py-3.5 text-[13px] text-gray-800 dark:border-dark-800 dark:text-gray-200; }
+.logs-count > span { @apply text-xs tabular-nums text-gray-500 dark:text-dark-400; }
+.logs-table-wrap { position: relative; min-width: 0; max-width: 100%; overflow-x: auto; }
+.logs-loading-bar { position: sticky; top: 0; left: 0; z-index: 6; height: 2px; width: 100%; margin-bottom: -2px; overflow: hidden; background: rgba(31, 79, 224, 0.12); }
+.logs-loading-bar::after { content: ''; display: block; width: 35%; height: 100%; background: linear-gradient(90deg, #1f4fe0, #0d8a7e); animation: logs-bar 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
+@keyframes logs-bar { 0% { transform: translateX(-100%); } 100% { transform: translateX(300%); } }
+.logs-table { min-width: 1080px; }
+.logs-table th:last-child, .logs-table td:last-child { position: sticky; right: 0; z-index: 3; border-left: 1px solid #eff0ec; }
+.logs-table th:last-child { z-index: 4; background-color: #f4f5f1; }
+.logs-table td:last-child { background-color: #ffffff; }
+.logs-table tbody tr:hover td:last-child { background-color: #fafaf8; }
+.logs-table tr.is-running td { background-color: #f1f4fd; }
+.dark .logs-table th:last-child { background-color: #161920; border-left-color: #272c35; }
+.dark .logs-table td:last-child { background-color: #111318; border-left-color: #1e222b; }
+.dark .logs-table tbody tr:hover td:last-child { background-color: #171a22; }
+.dark .logs-table tr.is-running td { background-color: #182034; }
+.logs-table small { display: block; margin-top: 3px; @apply text-xs text-gray-500 dark:text-dark-400; }
+.model-name { display: block; max-width: 260px; overflow-wrap: anywhere; @apply font-semibold text-gray-900 dark:text-white; }
+.time-cell, .cost-cell, .duration-cell { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.time-cell { @apply text-xs text-gray-600 dark:text-dark-300; }
+.cost-cell { @apply font-semibold text-gray-900 dark:text-white; }
+.duration-cell { @apply text-xs text-gray-600 dark:text-dark-300; }
+.kind-badge, .status-badge { display: inline-flex; align-items: center; gap: 5px; border-radius: 6px; padding: 2px 8px; white-space: nowrap; font-size: 12px; font-weight: 500; border: 1px solid transparent; }
+.kind-badge { @apply border-gray-200 bg-gray-100 text-gray-700 dark:border-dark-600 dark:bg-dark-800 dark:text-dark-200; }
+.kind-badge.image { @apply border-primary-200/80 bg-primary-50 text-primary-700 dark:border-primary-800/60 dark:bg-primary-950/60 dark:text-primary-300; }
+.kind-badge.video { @apply border-violet-200/80 bg-violet-50 text-violet-700 dark:border-violet-800/60 dark:bg-violet-950/60 dark:text-violet-300; }
+.status-badge.running { @apply border-primary-200 bg-primary-50 text-primary-700 dark:border-primary-800 dark:bg-primary-950/60 dark:text-primary-300; }
+.status-badge.running i { width: 6px; height: 6px; background: #1f4fe0; border-radius: 50%; }
+.status-badge.settling { @apply border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800/60 dark:bg-amber-950/50 dark:text-amber-300; }
+.status-badge.success { @apply border-bridge-200 bg-bridge-50 text-bridge-700 dark:border-bridge-800/60 dark:bg-bridge-950/50 dark:text-bridge-300; }
+.status-badge.error { @apply border-red-200 bg-red-50 text-red-700 dark:border-red-800/60 dark:bg-red-950/50 dark:text-red-300; }
 .log-progress { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
-.log-progress > div { width: 66px; height: 4px; overflow: hidden; border-radius: 9px; background: #dbeafe; }
-.log-progress > div > span { display: block; height: 100%; background: #3b82f6; border-radius: 9px; }
-.log-progress small { margin: 0; color: #2563eb; }
-.logs-table .log-error { max-width: 170px; overflow-wrap: anywhere; color: #b91c1c; }
-.logs-table .logs-empty { padding: 48px; text-align: center; color: #64748b; }
-.logs-pagination { margin-top: 18px; }
+.log-progress > div { width: 64px; height: 4px; overflow: hidden; border-radius: 9px; background: #dce6fd; }
+.log-progress > div > span { display: block; height: 100%; background: #1f4fe0; border-radius: 9px; }
+.log-progress small { margin: 0; color: #1f4fe0; font-variant-numeric: tabular-nums; }
+.logs-table .log-error { max-width: 180px; overflow-wrap: anywhere; @apply text-red-600 dark:text-red-400; }
+.logs-table .logs-empty { padding: 48px; text-align: center; @apply text-sm text-gray-500 dark:text-dark-400; }
+.logs-pagination { @apply border-t border-gray-100 px-5 py-3.5 dark:border-dark-800; }
+.logs-pagination:empty { display: none; }
 .log-detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-bottom: 20px; }
-.log-detail-grid > div { display: grid; gap: 6px; min-width: 0; }
-.log-detail-grid span { color: #64748b; font-size: 12px; }
-.log-detail-grid strong { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; color: #334155; }
+.log-detail-grid > div { display: grid; gap: 5px; min-width: 0; }
+.log-detail-grid span { @apply text-xs text-gray-500 dark:text-dark-400; }
+.log-detail-grid strong { @apply text-[13px] font-semibold text-gray-900 dark:text-white; overflow-wrap: anywhere; }
 .detail-error { margin-bottom: 18px; }
-.detail-title { margin: 18px 0 10px; font-size: 13px; font-weight: 700; color: #475569; }
-.request-input { max-height: 300px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 14px; border-radius: 10px; background: #f8fafc; color: #475569; font: 12px/1.8 ui-monospace, monospace; }
+.detail-title { margin: 18px 0 10px; @apply text-[13px] font-bold text-gray-800 dark:text-gray-200; }
+.request-input { max-height: 300px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 14px; border-radius: 10px; @apply border border-gray-200 bg-gray-50 font-mono text-xs leading-relaxed text-gray-700 dark:border-dark-700 dark:bg-dark-800 dark:text-gray-200; }
 .result-links { display: flex; flex-wrap: wrap; gap: 10px; }
-.result-links a { padding: 8px 12px; border: 1px solid #dbeafe; border-radius: 8px; color: #2563eb; font-size: 13px; text-decoration: none; }
+.result-links a { @apply rounded-lg border border-gray-200 bg-white px-3 py-2 text-[13px] font-medium text-primary-600 no-underline transition-colors hover:border-gray-300 hover:bg-gray-50 dark:border-dark-700 dark:bg-dark-800 dark:text-primary-400; }
 @media (min-width: 1280px) { .logs-filters { grid-template-columns: repeat(2, minmax(0, 1fr)) auto; } .filter-actions { grid-column: auto; } .advanced-filters { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @media (max-width: 520px) { .log-detail-grid { grid-template-columns: minmax(0, 1fr); } .logs-actions { justify-content: flex-start; } .logs-count { gap: 8px; } }
+@media (prefers-reduced-motion: reduce) { .logs-loading-bar::after { animation: none; } }
 </style>

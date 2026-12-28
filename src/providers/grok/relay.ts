@@ -1,3 +1,4 @@
+import { grokCompactBody, restoreGrokHistory } from './compaction'
 import { agentMessageText } from '../agentMessage'
 import {
   GROK_CHAT_COMPLETIONS_URL,
@@ -336,7 +337,7 @@ export function normalizeGrokResponsesBody(
   }
   delete out.metadata
   if (Array.isArray(out.tools)) out.tools = sanitizeGrokResponsesTools(out.tools)
-  if (out.input !== undefined) out.input = withoutRelayReasoningItems(out.input)
+  if (out.input !== undefined) out.input = withoutRelayReasoningItems(restoreGrokHistory(out.input))
   if (Array.isArray(out.input)) out.input = sanitizeGrokResponsesInput(out.input)
   out.stream = true
   out.store = false
@@ -347,16 +348,18 @@ export function normalizeGrokResponsesBody(
 export function relayGrokResponses(
   accessToken: string,
   body: Record<string, unknown>,
+  compact = false,
 ): Promise<Response> {
+  const normalized = normalizeGrokResponsesBody(body)
   return fetchWithConnectTimeout(GROK_RESPONSES_URL, {
     method: 'POST',
     headers: {
       authorization: `Bearer ${accessToken}`,
       'content-type': 'application/json',
-      accept: 'text/event-stream',
+      accept: compact ? 'application/json' : 'text/event-stream',
       'user-agent': GROK_USER_AGENT,
     },
-    body: JSON.stringify(normalizeGrokResponsesBody(body)),
+    body: JSON.stringify(compact ? grokCompactBody(normalized) : normalized),
   })
 }
 

@@ -16,7 +16,7 @@ const done = computed(() => (ctx ? index.value <= ctx.current.value : false))
         class="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full border-2 text-sm font-semibold transition-colors"
         :class="
           done
-            ? 'border-primary-500 bg-primary-500 text-white'
+            ? 'border-gray-900 bg-gray-900 text-white dark:border-white dark:bg-white dark:text-gray-900'
             : 'border-gray-300 bg-white text-gray-400 dark:border-dark-500 dark:bg-dark-800'
         "
       >
@@ -28,7 +28,7 @@ const done = computed(() => (ctx ? index.value <= ctx.current.value : false))
       <span
         v-if="ctx?.vertical"
         class="mt-1 w-0.5 flex-1"
-        :class="done ? 'bg-primary-500' : 'bg-gray-200 dark:bg-dark-600'"
+        :class="done ? 'bg-gray-900 dark:bg-white' : 'bg-gray-200 dark:bg-dark-600'"
       />
     </div>
     <div class="pb-1 pt-1">

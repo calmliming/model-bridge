@@ -1,3 +1,4 @@
+import { gunzipSync } from 'node:zlib'
 import { upstreamSignal } from '../http/cancellation'
 import * as settings from '../db/settings'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -78,6 +79,11 @@ function sse(events: unknown[]): Response {
 function events(body: string): Array<Record<string, any>> {
   return body.split('\n').filter(line => line.startsWith('data: ') && line !== 'data: [DONE]')
     .map(line => JSON.parse(line.slice(6)))
+}
+
+function antigravityBody(init: { headers: Record<string, string>; body: Buffer }) {
+  expect(new Headers(init.headers).get('content-encoding')).toBe('gzip')
+  return JSON.parse(gunzipSync(init.body).toString('utf8'))
 }
 
 function openaiResponse(): Response {
@@ -2183,7 +2189,7 @@ describe('upstream compatibility regressions', () => {
     mocks.fetch.mockResolvedValueOnce(Response.json({ response: { candidates: [{ content: { parts: [{ text: 'Hello' }] }, finishReason: 'STOP' }] } }))
     const response = await request({ model: 'gemini-4-argon', stream: false, messages: [], thinking: { type: 'adaptive' }, output_config: { effort: level } }, '/api/antigravity/v1/messages')
     expect(response.status).toBe(200)
-    const body = JSON.parse(mocks.fetch.mock.calls[0]![1].body)
+    const body = antigravityBody(mocks.fetch.mock.calls[0]![1])
     expect(body.model).toBe(`gemini-4-argon-${level}`)
     expect(body.request.generationConfig.thinkingConfig).toMatchObject({ thinkingLevel: level, includeThoughts: true })
     expect(mocks.logs[0]?.[33]).toBe(level)
@@ -2217,7 +2223,8 @@ describe('upstream compatibility regressions', () => {
       : { contents: [], generationConfig: { thinkingConfig: { thinkingBudget: 512 } } },
     messages ? '/api/antigravity/v1/messages' : '/api/antigravity/v1beta/models/gemini-3.8-flash:generateContent')
     expect(response.status).toBe(200)
-    expect(JSON.parse(mocks.fetch.mock.calls[0]![1].body).model).toBe('gemini-3.8-flash-low')
+    const init = mocks.fetch.mock.calls[0]![1]
+    expect((messages ? antigravityBody(init) : JSON.parse(init.body)).model).toBe('gemini-3.8-flash-low')
   }))
 
   it.each([
@@ -2795,7 +2802,7 @@ describe('native Antigravity relay', () => {
     if (stream) expect(response.body).toContain('message_start')
     else expect(JSON.parse(response.body)).toMatchObject({ type: 'message', stop_reason: 'end_turn' })
     expect(mocks.fetch.mock.calls[0]?.[0]).toBe('https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse')
-    expect(JSON.parse(mocks.fetch.mock.calls[0]?.[1].body)).toMatchObject({ project: 'google-project', model: 'claude-sonnet-5', request: { contents: [{ role: 'user', parts: [{ text: 'Hello' }] }] } })
+    expect(antigravityBody(mocks.fetch.mock.calls[0]![1])).toMatchObject({ project: 'google-project', model: 'claude-sonnet-5', request: { contents: [{ role: 'user', parts: [{ text: 'Hello' }] }] } })
     expect(mocks.logs[0]?.[4]).toBe('antigravity')
     expect(mocks.logs[0]?.slice(27, 29)).toEqual(['claude-sonnet-5', false])
     expect(mocks.logs[0]?.slice(9, 12)).toEqual([70, 25, 5])
@@ -2857,7 +2864,7 @@ describe('native Antigravity relay', () => {
     mocks.key.allowedProviders = ['antigravity']
     mocks.accounts[0]!.metadata = { project: 'project' }
     mocks.fetch.mockImplementationOnce(async (_url, options) => {
-      const forwarded = JSON.parse(options.body)
+      const forwarded = antigravityBody(options)
       expect(forwarded.request.contents[1].parts).toEqual([
         { functionResponse: { id: 'view-1', name: 'view_image', response: { result: '[media attached]' } } },
         { functionResponse: { id: 'exec-1', name: 'exec_command', response: { result: 'Tests passed' } } },
@@ -3868,4 +3875,257 @@ describe('Sub2API main relay compatibility after v0.2.32', () => {
     const snapshot = JSON.parse(String(mocks.logs[0]![34]))
     expect(snapshot.geminiSearch).toEqual(action === 'countTokens' ? undefined : { count: 2, pricePer1k: 12 })
   }))
+})
+
+describe('v0.2.33 Messages stream boundaries', () => {
+  const prompt = { model: 'claude-sonnet-5-6', stream: true, messages: [{ role: 'user', content: 'hi' }] }
+  const frame = (type: string, extra = {}) => `event: ${type}\ndata: ${JSON.stringify({ type, ...extra })}\n\n`
+  const ping = frame('ping')
+  const start = frame('message_start', { message: { id: 'm1', role: 'assistant', usage: { input_tokens: 30 } } })
+  const partial = start + frame('content_block_delta', { index: 0, delta: { type: 'text_delta', text: 'Partial' } }) +
+    frame('message_delta', { usage: { output_tokens: 5 } })
+  const stream = (data: string, broken = false) => {
+    let first = true
+    return new Response(new ReadableStream<Uint8Array>({ pull(c) {
+      if (first) { first = false; c.enqueue(new TextEncoder().encode(data)); return }
+      if (broken) c.error(Object.assign(new Error('read failed'), { code: 'ERR_HTTP2_STREAM_ERROR' }))
+      else c.close()
+    } }, { highWaterMark: 0 }), { headers: { 'content-type': 'text/event-stream' } })
+  }
+  it.each([true, false])('rotates after only ping (read error=%s) before committing or charging', broken => withRelay(async request => {
+    mocks.accounts.push({ ...mocks.accounts[0]!, id: 'second' })
+    mocks.fetch.mockResolvedValueOnce(stream(ping, broken)).mockImplementationOnce(claudeResponse)
+    const r = await request(prompt, '/v1/messages')
+    expect(r.body).toContain('Hello')
+    expect(r.body).not.toContain('event: ping')
+    expect(mocks.ensureFreshToken.mock.calls.map(([a]) => a.id)).toEqual(['account-1', 'second'])
+    expect(mocks.penalizeAccount).not.toHaveBeenCalled()
+    expect(mocks.logs).toHaveLength(1)
+    expect(mocks.logs[0]![26]).toBe(2)
+  }))
+  it('surfaces an exhausted pre-output error as HTTP 502', () => withRelay(async request => {
+    mocks.fetch.mockResolvedValueOnce(stream(ping, true))
+    const r = await request(prompt, '/api/claude/v1/messages')
+    expect(r.status).toBe(502)
+    expect(JSON.parse(r.body)).toMatchObject({ type: 'error', error: { code: 'upstream_stream_read_error' } })
+    expect(mocks.logs[0]![22]).toBe('error')
+  }))
+  it.each([true, false].flatMap(broken => ['claude', 'sub2api'].map(provider => ({ provider, broken }))))(
+    'sends one Messages error after partial output and retains usage %j', ({ provider, broken }) => withRelay(async request => {
+      mocks.accounts[0]!.proxyUrl = 'https://gateway.example'
+      mocks.accounts.push({ ...mocks.accounts[0]!, id: 'second' })
+      mocks.fetch.mockResolvedValueOnce(stream(partial, broken))
+      const r = await request(prompt, `/api/${provider}/v1/messages`)
+      const code = broken ? 'upstream_stream_closed' : 'upstream_stream_truncated'
+      expect(r.body).toContain('Partial')
+      expect(r.body.match(/event: error/g)).toHaveLength(1)
+      expect(events(r.body).at(-1)).toMatchObject({ type: 'error', error: { type: 'api_error', code } })
+      expect(mocks.fetch).toHaveBeenCalledOnce()
+      expect(mocks.logs).toHaveLength(1)
+      expect(mocks.logs[0]!.slice(9, 11)).toEqual([30, 5])
+      expect(mocks.logs[0]!.slice(22, 24)).toEqual(['error', code])
+    }))
+  it('retains explicit errors exactly once and accepts a message_stop without a trailing separator', () => withRelay(async request => {
+    mocks.fetch.mockResolvedValueOnce(stream(partial + frame('error', { error: { type: 'api_error', message: 'failed' } })))
+    const r = await request(prompt, '/v1/messages')
+    expect(r.body.match(/event: error/g)).toHaveLength(1)
+    expect(r.body).not.toContain('upstream_stream_truncated')
+    mocks.balance = 100000
+    mocks.fetch.mockResolvedValueOnce(stream(partial + frame('message_stop').trim()))
+    const good = await request(prompt, '/v1/messages')
+    expect(good.body).not.toContain('event: error')
+    expect(mocks.logs.at(-1)?.[22]).toBe('success')
+  }))
+})
+
+describe('v0.2.33 Responses history and effort', () => {
+  const error = { message: 'This request contains account-bound history or file references. Please retry.' }
+  const history = { type: 'reasoning', id: 'rs-old', encrypted_content: 'synthetic' }
+  const text = { type: 'message', id: 'msg-old', role: 'user', content: 'continue' }
+  const path = '/api/sub2api/v1/responses'
+  it('retries explicit account-bound history once on the same gateway, retaining tool pairs', () => withRelay(async request => {
+    mocks.accounts[0]!.proxyUrl = 'https://gateway.example'
+    mocks.fetch.mockResolvedValueOnce(Response.json({ error }, { status: 400 })).mockImplementationOnce(openaiResponse)
+    const messages = [history, { type: 'compaction', encrypted_content: 'old' }, text,
+      { type: 'function_call', id: 'fc-old', call_id: 'call1', name: 'lookup', arguments: '{}' },
+      { type: 'function_call_output', id: 'o-old', call_id: 'call1', output: 'ok' }]
+    const result = await request({ model: 'gpt-6.2-sol', input: messages }, path)
+    expect(result.body).toContain('Paid answer')
+    expect(mocks.fetch).toHaveBeenCalledTimes(2)
+    expect(mocks.pickAccount).toHaveBeenCalledOnce()
+    const [first, second] = mocks.fetch.mock.calls.map(call => JSON.parse(call[1].body))
+    expect(first.input).toEqual(messages)
+    expect(second.input).toEqual([
+      { type: 'message', role: 'user', content: 'continue' },
+      { type: 'function_call', call_id: 'call1', name: 'lookup', arguments: '{}' },
+      { type: 'function_call_output', call_id: 'call1', output: 'ok' },
+    ])
+    expect(mocks.logs).toHaveLength(1)
+    expect(mocks.logs[0]![26]).toBe(2)
+    expect(mocks.penalizeAccount).not.toHaveBeenCalled()
+  }))
+  it.each([
+    { previous_response_id: 'prev' }, { conversation: 'thread' }, { input: [history] }, { input: [text] },
+    { input: [history, text, { type: 'item_reference', id: 'ref' }] },
+    { input: [history, text, { type: 'function_call_output', call_id: 'lost', output: 'value' }] },
+    { input: [history, { ...text, content: [{ type: 'input_file', file_id: 'file' }] }] },
+    { tools: [{ type: 'file_search', vector_store_ids: ['store'] }] },
+  ])('keeps a rejection that needs the original references %j', fields => withRelay(async request => {
+    mocks.accounts[0]!.proxyUrl = 'https://gateway.example'
+    mocks.fetch.mockResolvedValueOnce(Response.json({ error }, { status: 400 }))
+    const result = await request({ model: 'gpt-6.2-sol', input: [history, text], ...fields }, path)
+    expect(result.body).toContain('response.failed')
+    expect(mocks.fetch).toHaveBeenCalledOnce()
+  }))
+  it.each([false, true])('bounds retry and does not match quoted customer text (quoted=%s)', quoted => withRelay(async request => {
+    mocks.accounts[0]!.proxyUrl = 'https://gateway.example'
+    mocks.fetch.mockImplementation(async () => Response.json({ error: { message: (quoted ? 'Quoted: ' : '') + error.message } }, { status: 400 }))
+    await request({ model: 'gpt-6.2-sol', input: [history, text] }, path)
+    expect(mocks.fetch).toHaveBeenCalledTimes(quoted ? 1 : 2)
+  }))
+  it.each(['/v1/responses', '/v1/chat/completions'])('keeps mapped GPT-6.3 persistent and records the mode at %s', url => withRelay(async request => {
+    mocks.key.modelMappings = { coding: 'gpt-6.3-astra' }
+    mocks.fetch.mockImplementationOnce(openaiResponse)
+    const reasoning = { summary: 'auto', experimental: { persistent: { deadline: '24h' } } }
+    const r = await request({ model: 'coding', messages: [text], input: 'hi', reasoning }, url)
+    expect(r.status).toBe(200)
+    expect(JSON.parse(mocks.fetch.mock.calls[0]![1].body).reasoning).toEqual(reasoning)
+    expect(mocks.logs[0]![33]).toBe('persistent')
+  }))
+})
+
+describe('v0.2.33 Claude Chat signed history', () => {
+  const model = 'claude-opus-5-5'
+  const signed = { type: 'thinking', thinking: 'opaque-test', signature: 'signature-a-b' }
+  const redacted = { type: 'redacted_thinking', data: 'redacted-blob' }
+  const tool = { type: 'tool_use', id: 'call-weather', name: 'weather', input: {} }
+  const first = { role: 'user', content: 'weather?' }
+  const history = () => sse([
+    { type: 'message_start', message: { id: 'msg-1', model: 'echo', usage: { input_tokens: 3 } } },
+    { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '', signature: '' } },
+    { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: signed.thinking } },
+    { type: 'content_block_delta', index: 0, delta: { type: 'signature_delta', signature: 'signature-a' } },
+    { type: 'content_block_delta', index: 0, delta: { type: 'signature_delta', signature: '-b' } },
+    { type: 'content_block_stop', index: 0 },
+    { type: 'content_block_start', index: 1, content_block: redacted },
+    { type: 'content_block_stop', index: 1 },
+    { type: 'content_block_start', index: 2, content_block: tool },
+    { type: 'content_block_stop', index: 2 },
+    { type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 12 } },
+    { type: 'message_stop' },
+  ])
+  it.each(['stream', 'buffer', 'json'])('round trips two turns without leaking plaintext (%s)', mode => withRelay(async request => {
+    mocks.balance = 1_000_000
+    mocks.key.modelMappings = { alias: model }
+    mocks.fetch.mockResolvedValueOnce(mode === 'json' ? Response.json({ model: 'echo', id: 'm1', type: 'message',
+      content: [signed, redacted, tool], stop_reason: 'tool_use', usage: { input_tokens: 3, output_tokens: 12 } }) : history())
+    const reply = await request({ model: 'alias', messages: [first], stream: mode === 'stream' }, '/v1/chat/completions')
+    expect(reply.status).toBe(200)
+    expect(reply.body).not.toContain(signed.thinking)
+    const details = mode === 'stream' ? events(reply.body).flatMap(e => e.choices[0].delta.reasoning_details ?? [])
+      : JSON.parse(reply.body).choices[0].message.reasoning_details
+    expect(details).toMatchObject([0, 1].map(index => ({ type: 'reasoning.encrypted', format: 'anthropic-claude-v1', index })))
+    mocks.fetch.mockImplementationOnce(claudeResponse)
+    const assistant = { role: 'assistant', content: null, reasoning_content: 'plain-text', reasoning_details: details,
+      tool_calls: [{ type: 'function', id: tool.id, function: { name: tool.name, arguments: '{}' } }] }
+    await request({ model: 'alias', messages: [first, assistant, { role: 'tool', tool_call_id: tool.id, content: 'sunny' }] }, '/v1/chat/completions')
+    const sent = JSON.parse(mocks.fetch.mock.calls[1]![1].body)
+    expect(sent.messages[1].content).toEqual([signed, redacted, tool])
+    expect(sent.messages[2].content[0].tool_use_id).toBe(tool.id)
+    expect(mocks.logs.at(-1)?.[6]).not.toContain(details[0].data)
+  }))
+  it.each([['Invalid signature in thinking block', 2], ['Bad tool name', 1]] as const)(
+    'retries only a rejected signature and keeps tools intact (%s)', (message, attempts) => withRelay(async request => {
+      const detail = { type: 'reasoning.encrypted', format: 'anthropic-claude-v1',
+        data: 'anthropic-thinking-v1:' + Buffer.from(JSON.stringify(signed)).toString('base64').replace(/=+$/, '') }
+      mocks.fetch.mockImplementation(async () => Response.json({ type: 'error', error: { type: 'invalid_request_error', message } }, { status: 400 }))
+      const assistant = { role: 'assistant', content: 'keep', reasoning_details: [detail],
+        tool_calls: [{ id: tool.id, type: 'function', function: { name: tool.name, arguments: '{}' } }] }
+      const result = await request({ model, messages: [first, assistant] }, '/v1/chat/completions')
+      expect(result.status).toBe(400)
+      expect(mocks.fetch).toHaveBeenCalledTimes(attempts)
+      expect(mocks.pickAccount).toHaveBeenCalledOnce()
+      expect(JSON.parse(mocks.fetch.mock.calls[0]![1].body).messages[1].content[0]).toEqual(signed)
+      if (attempts === 2) expect(JSON.parse(mocks.fetch.mock.calls[1]![1].body).messages[1].content)
+        .toEqual([{ type: 'text', text: 'keep' }, tool])
+      expect(mocks.logs).toHaveLength(1)
+      expect(mocks.logs[0]![26]).toBe(attempts)
+    }))
+})
+
+describe('v0.2.33 Grok compaction', () => {
+  const input = [{ type: 'message', role: 'user', content: 'earlier' }, { type: 'compaction_trigger' }]
+  const complete = { object: 'response', model: 'grok-4.7', id: 'resp-compact', status: 'completed',
+    output: [{ type: 'reasoning', encrypted_content: 'opaque-upstream', summary: [] },
+      { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '<summary>context</summary>' }] }],
+    usage: { input_tokens: 21, output_tokens: 10 } }
+  it.each([true, false])('bridges a mapped compaction turn and restores history (stream=%s)', stream => withRelay(async request => {
+    mocks.balance = 1_000_000
+    mocks.key.modelMappings = { coding: 'grok-4.7' }
+    mocks.fetch.mockResolvedValueOnce(Response.json(complete))
+    const r = await request({ model: 'coding', stream, input, tools: [{ type: 'function', name: 'test', parameters: { type: 'object' } }],
+      prompt_cache_key: 'prior', tool_choice: 'auto', stream_options: { include_usage: true } }, '/v1/responses')
+    expect(r.status).toBe(200)
+    const body = JSON.parse(mocks.fetch.mock.calls[0]![1].body)
+    expect(body).toMatchObject({ stream: false, store: false, tool_choice: 'none', include: ['reasoning.encrypted_content'] })
+    expect(body).not.toHaveProperty('prompt_cache_key')
+    expect(body).not.toHaveProperty('stream_options')
+    expect(body.input).toHaveLength(2)
+    expect(body.input[0]).toEqual(input[0])
+    expect(body.input[1].content[0].text).toContain('<summary>')
+    const result = stream ? events(r.body).at(-1)?.response : JSON.parse(r.body)
+    expect(result).toMatchObject({ model: 'coding', output: [{ type: 'compaction', encrypted_content: 'opaque-upstream',
+      summary: [{ type: 'summary_text', text: '<summary>context</summary>' }] }] })
+    if (stream) expect(events(r.body)).toMatchObject([
+      { type: 'response.output_item.done', sequence_number: 0, item: result.output[0] },
+      { type: 'response.completed', sequence_number: 1 },
+    ])
+    expect(mocks.logs[0]!.slice(9, 11)).toEqual([21, 10])
+    expect(mocks.logs[0]!.slice(27, 29)).toEqual(['grok-4.7', false])
+    mocks.fetch.mockImplementationOnce(openaiResponse)
+    await request({ model: 'coding', input: [...result.output, input[0]] }, '/v1/responses')
+    const next = JSON.parse(mocks.fetch.mock.calls[1]![1].body)
+    expect(next.input[0]).toMatchObject({ type: 'reasoning', encrypted_content: 'opaque-upstream' })
+    expect(next.input[1].content[0].text).toContain('<summary>context</summary>')
+    expect(next.input[2]).toEqual(input[0])
+  }))
+  it.each(['/api/grok/v1/responses/compact', '/v1/responses/compact', '/responses/compact'])(
+    'accepts explicit compact requests with SSE upstream at %s', url => withRelay(async request => {
+      mocks.fetch.mockResolvedValueOnce(sse([{ type: 'response.completed', response: complete }]))
+      const r = await request({ model: 'grok-4.7', input: 'hi' }, url)
+      expect(JSON.parse(r.body).output[0].type).toBe('compaction')
+      expect(mocks.fetch).toHaveBeenCalledOnce()
+    }))
+  it.each([true, false])('does not fabricate a compact item or replay a paid turn when the blob is missing (%s)', stream => withRelay(async request => {
+    mocks.fetch.mockResolvedValueOnce(Response.json({ ...complete, output: complete.output.slice(1) }))
+    const r = await request({ model: 'grok-4.7', input, stream }, '/api/grok/v1/responses')
+    expect(r.body).toContain('invalid_compaction')
+    expect(r.body).not.toContain('<summary>')
+    expect(mocks.fetch).toHaveBeenCalledOnce()
+    expect(mocks.logs[0]![22]).toBe('error')
+    expect(mocks.logs[0]!.slice(9, 11)).toEqual([21, 10])
+  }))
+})
+
+describe('v0.2.33 consistent image counts', () => {
+  const item = { id: 'image-1', type: 'image_generation_call', status: 'completed', result: 'QUJD' }
+  it.each(['responses', 'images/generations'].flatMap(path =>
+    ['item-only', 'repeated', 'generating', 'empty'].map(kind => ({ path, kind }))))(
+    'keeps group mode and counts only finished images %j', ({ path, kind }) => withRelay(async request => {
+      mocks.key.imageBillingMode = 'per_image'
+      const items = kind === 'item-only' ? [{ type: 'response.output_item.done', item }] : []
+      const output = kind === 'repeated' ? [item, item] : kind === 'generating' ? [{ ...item, status: 'generating' }] : []
+      const usage = { input_tokens: 10, output_tokens: 21, output_tokens_details: { image_tokens: 20 } }
+      mocks.fetch.mockResolvedValueOnce(sse([...items, { type: 'response.completed', response: { output, usage, status: 'completed' } }]))
+      const prompt = path === 'responses' ? { model: 'gpt-6.3-astra', tools: [{ type: 'image_generation' }], input: 'draw' }
+        : { model: 'gpt-image-2', prompt: 'draw' }
+      const res = await request({ ...prompt, stream: true }, `/api/openai/v1/${path}`)
+      const count = kind === 'item-only' || kind === 'repeated' ? 1 : 0
+      expect(mocks.logs[0]![16]).toBe(count)
+      expect(JSON.parse(String(mocks.logs[0]![34])).imageBillingMode).toBe('per_image')
+      if (count) expect(res.body).toContain('QUJD')
+      if (!count && path !== 'responses') expect(res.body).toContain('image_generation_no_output')
+      expect(mocks.logs).toHaveLength(1)
+      expect(mocks.fetch).toHaveBeenCalledOnce()
+    }))
 })

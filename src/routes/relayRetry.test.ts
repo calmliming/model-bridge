@@ -269,3 +269,11 @@ describe('Sub2API v0.2.30-v0.2.31 rate-limit and stream error regressions', () =
       .toEqual({ penalty: null, retryable: false })
   })
 })
+
+it('recognizes persistent effort only for GPT-6.3 and respects explicit per-turn changes', () => {
+  const req = { model: 'gpt-6.3-astra', reasoning: { experimental: { persistent: { deadline: '24h' } } } }
+  expect(extractRequestedReasoningEffort(req)).toBe('persistent')
+  expect(extractRequestedReasoningEffort(req, 'gpt-6.2-astra')).toBeNull()
+  expect(extractRequestedReasoningEffort({ model: req.model, reasoning_effort: 'disabled' })).toBe('persistent')
+  expect(extractRequestedReasoningEffort({ ...req, input: [{ type: 'configuration_update', reasoning: { effort: 'xhigh' } }] })).toBe('xhigh')
+})

@@ -67,6 +67,15 @@ function priceRow(model: string, input: number, output: number, cacheRead: numbe
 }
 
 describe('scheduled database price overrides', () => {
+  it('inherits a Hydrogen max price from its base unless the exact card exists', async () => {
+    const base = priceRow('gemini-4-hydrogen', 9, 19, 0.8, 'antigravity')
+    mocks.query.mockResolvedValueOnce({ rows: [base] })
+    await loadPricing()
+    expect(resolvePrice('antigravity', 'gemini-4-hydrogen-max')).toMatchObject({ input: 9, output: 19 })
+    mocks.query.mockResolvedValueOnce({ rows: [base, priceRow('gemini-4-hydrogen-max', 11, 23, 0.9, 'antigravity')] })
+    await loadPricing()
+    expect(resolvePrice('antigravity', 'gemini-4-hydrogen-max')).toMatchObject({ input: 11, output: 23 })
+  })
   it('protects Flash-Lite and uses named route prices only when an exact card is missing', async () => {
     mocks.query.mockResolvedValue({ rows: [
       priceRow('gemini-3.5-flash', 1, 2, 0.2, 'gemini'),

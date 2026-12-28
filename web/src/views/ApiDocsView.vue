@@ -1535,9 +1535,9 @@ anthropic-version: 2023-06-01</code></pre>
 .docs-brand strong { @apply truncate text-base font-bold tracking-tight text-gray-950 sm:text-lg dark:text-white; }
 .docs-brand > span:last-child { @apply hidden border-l border-gray-200 pl-2.5 text-xs font-semibold text-gray-400 dark:border-dark-700 dark:text-dark-400 sm:block; }
 
-.docs-top-actions { @apply flex items-center gap-1; }
-.docs-top-actions a { @apply hidden rounded-lg px-3 py-2 text-xs font-semibold text-gray-500 transition hover:bg-gray-100 hover:text-gray-900 active:translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/30 dark:text-dark-400 dark:hover:bg-dark-800 dark:hover:text-white sm:block; }
-.docs-top-actions .docs-console-link { @apply block border border-primary-600 bg-primary-600 text-white shadow-sm hover:border-primary-700 hover:bg-primary-700 hover:text-white dark:border-dark-700 dark:bg-dark-800 dark:text-dark-100 dark:hover:border-primary-700 dark:hover:bg-primary-900/20 dark:hover:text-primary-300; }
+.docs-top-actions { @apply flex items-center gap-1.5; }
+.docs-top-actions a { @apply hidden rounded-lg px-3 py-2 text-[13px] font-medium text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900 active:translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-600/30 dark:text-dark-400 dark:hover:bg-dark-800 dark:hover:text-white sm:block; }
+.docs-top-actions .docs-console-link { @apply block border border-gray-900 bg-gray-900 font-semibold text-white shadow-sm hover:border-gray-800 hover:bg-gray-800 hover:text-white dark:border-white dark:bg-white dark:text-gray-900 dark:hover:bg-gray-200; }
 
 .docs-page-content {
   @apply px-4 pb-10 pt-6 sm:px-6 lg:px-8;
@@ -1576,21 +1576,22 @@ anthropic-version: 2023-06-01</code></pre>
 
 .docs-nav { @apply min-h-0 flex-1 space-y-6 overflow-y-auto pb-5; }
 .docs-nav-group > p { @apply mb-2 px-2 text-xs font-semibold text-gray-500 dark:text-dark-400; }
-.docs-nav-item { @apply mb-1 flex items-start gap-2 text-left w-full rounded-lg border-l-2 border-transparent px-2.5 py-2 transition duration-200 hover:bg-gray-100/80 active:translate-y-px dark:hover:bg-dark-800; }
-.docs-nav-item:focus-visible { @apply outline-none ring-2 ring-primary-500/30; }
-.docs-nav-item-active { @apply border-primary-500 bg-primary-50/80 dark:bg-primary-900/15; }
+.docs-nav-item { @apply mb-1 flex items-start gap-2 text-left w-full rounded-lg border-l-2 border-transparent px-2.5 py-2 transition-colors duration-150 hover:bg-gray-200/50 active:translate-y-px dark:hover:bg-dark-800; }
+.docs-nav-item:focus-visible { @apply outline-none ring-2 ring-primary-600/30; }
+.docs-nav-item-active { @apply border-primary-600 bg-white shadow-card dark:bg-dark-800; }
 .docs-nav-label { @apply flex items-center gap-1.5 text-[13px] font-semibold text-gray-700 dark:text-dark-200; }
-.docs-nav-item-active .docs-nav-label { @apply text-primary-700 dark:text-primary-300; }
+.docs-nav-item-active .docs-nav-label { @apply text-gray-900 dark:text-white; }
 .docs-nav-item small { @apply mt-0.5 block truncate text-xs text-gray-500 dark:text-dark-400; }
 .docs-nav-copy { @apply block min-w-0 flex-1 text-left; }
 .docs-nav-symbol { @apply mt-0.5 flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-lg text-gray-500 dark:text-dark-400; }
+.docs-nav-item-active .docs-nav-symbol { @apply text-primary-600 dark:text-primary-400; }
 .docs-nav-symbol svg { @apply h-[1.125rem] w-[1.125rem]; }
-.nav-method { @apply ml-auto shrink-0 font-mono text-[11px] font-bold text-emerald-700 dark:text-emerald-400; }
+.nav-method { @apply ml-auto shrink-0 font-mono text-[11px] font-bold text-bridge-700 dark:text-bridge-400; }
 .docs-empty { @apply px-2 py-8 text-center text-xs text-gray-400; }
 
 .docs-base-url { @apply border-t border-gray-200 pt-4 dark:border-dark-700; }
-.docs-base-url > span { @apply mb-1.5 block text-[10px] font-bold uppercase tracking-wider text-gray-400; }
-.docs-base-url button { @apply flex w-full items-center gap-2 rounded-lg bg-gray-100 px-2.5 py-2 text-left transition hover:bg-gray-200 dark:bg-dark-800 dark:hover:bg-dark-700; }
+.docs-base-url > span { @apply mb-1.5 block text-xs font-medium text-gray-500; }
+.docs-base-url button { @apply flex w-full items-center gap-2 rounded-lg border border-gray-200 bg-white px-2.5 py-2 text-left transition-colors hover:border-gray-300 dark:border-dark-700 dark:bg-dark-800 dark:hover:bg-dark-700; }
 .docs-base-url code { @apply min-w-0 flex-1 truncate text-[10px] font-semibold text-gray-600 dark:text-dark-300; }
 .docs-base-url svg { @apply h-3.5 w-3.5 flex-shrink-0 text-gray-400; }
 
@@ -1650,7 +1651,7 @@ anthropic-version: 2023-06-01</code></pre>
 .endpoint-list button > span:nth-child(3) { @apply hidden text-xs text-gray-500 dark:text-dark-400 sm:block; }
 .endpoint-list b { @apply text-gray-300 transition-transform group-hover:translate-x-1 dark:text-dark-600; }
 
-.method-post { @apply rounded-md bg-emerald-100 px-2 py-1 font-mono text-[9px] font-black tracking-wide text-emerald-700 dark:bg-emerald-900/35 dark:text-emerald-300; }
+.method-post { @apply rounded-md border border-bridge-200 bg-bridge-50 px-2 py-0.5 font-mono text-[11px] font-bold text-bridge-700 dark:border-bridge-800 dark:bg-bridge-950/60 dark:text-bridge-300; }
 .endpoint-bar { @apply flex min-w-0 items-center gap-3 overflow-x-auto rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5 text-sm dark:border-dark-700 dark:bg-dark-800/70; }
 .endpoint-bar > code { @apply min-w-0 flex-1 whitespace-nowrap font-semibold text-gray-800 dark:text-dark-100; }
 .doc-copy { @apply max-w-[68ch] text-sm leading-6 text-gray-600 dark:text-dark-300; }
@@ -1670,10 +1671,10 @@ anthropic-version: 2023-06-01</code></pre>
 .language-switch button { @apply rounded-md px-3 py-1.5 text-xs font-semibold text-gray-500 transition hover:text-gray-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/30 dark:text-dark-400 dark:hover:text-white; }
 .language-switch button.active { @apply bg-white text-gray-900 shadow-sm dark:bg-dark-700 dark:text-white; }
 
-.code-shell { @apply relative min-w-0 max-w-full overflow-hidden rounded-lg border border-slate-700 bg-slate-950; }
-.code-shell pre { @apply overflow-x-auto p-4 pr-20 text-[13px] leading-6 text-slate-200; }
-.code-shell code { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
-.copy-code { @apply absolute right-2 top-2 z-10 rounded-md border border-slate-700 bg-slate-900/90 px-2.5 py-1.5 text-xs font-semibold text-slate-300 transition hover:border-slate-500 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400; }
+.code-shell { @apply relative min-w-0 max-w-full overflow-hidden rounded-xl border border-gray-800 bg-gray-900; }
+.code-shell pre { @apply overflow-x-auto p-4 pr-20 text-[13px] leading-6 text-gray-100; }
+.code-shell code { font-family: theme('fontFamily.mono'); }
+.copy-code { @apply absolute right-2 top-2 z-10 rounded-md border border-gray-700 bg-gray-800/90 px-2.5 py-1.5 text-xs font-semibold text-gray-200 transition-colors hover:border-gray-500 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400; }
 
 .security-list { @apply divide-y divide-gray-100 border-y border-gray-100 dark:divide-dark-800 dark:border-dark-800; }
 .security-list div { @apply grid gap-1 py-4 sm:grid-cols-[9rem_1fr] sm:gap-5; }

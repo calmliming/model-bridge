@@ -295,8 +295,8 @@ onBeforeUnmount(() => {
     <div class="flex gap-2 border-b border-gray-200 dark:border-dark-800" role="group" aria-label="创作类型">
       <button
         v-for="tab in tabs" :key="tab.id" type="button" :aria-pressed="mode === tab.id"
-        class="-mb-px inline-flex items-center gap-2 border-b-2 px-3 pb-3 pt-1 text-sm font-semibold transition sm:px-5 sm:text-base"
-        :class="mode === tab.id ? 'border-primary-600 text-primary-700 dark:border-primary-400 dark:text-primary-300' : 'border-transparent text-gray-500 hover:text-gray-800 dark:text-dark-400 dark:hover:text-white'"
+        class="-mb-px inline-flex items-center gap-2 border-b-2 px-3 pb-3 pt-1 text-sm font-semibold transition-colors sm:px-5 sm:text-[15px]"
+        :class="mode === tab.id ? 'border-gray-900 text-gray-900 dark:border-white dark:text-white' : 'border-transparent text-gray-500 hover:text-gray-900 dark:text-dark-400 dark:hover:text-white'"
         @click="mode = tab.id"
       >
         <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -338,7 +338,7 @@ onBeforeUnmount(() => {
           <div v-if="!prompts[mode]" class="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-gray-500">
             <span>试试</span>
             <button v-for="example in promptExamples" :key="example.label" type="button"
-              class="rounded-md bg-gray-50 px-2 py-1.5 hover:bg-primary-50 hover:text-primary-700 dark:bg-dark-800"
+              class="rounded-md border border-gray-200 bg-gray-50 px-2.5 py-1 text-gray-700 transition-colors hover:border-gray-300 hover:bg-white hover:text-gray-900 dark:border-dark-700 dark:bg-dark-800 dark:text-dark-200"
               :title="example[mode]" @click="prompts[mode] = example[mode]">{{ example.label }}</button>
           </div>
         </div>
@@ -418,21 +418,19 @@ onBeforeUnmount(() => {
         </div>
         <div v-else class="preview-stage flex min-h-64 flex-1 flex-col items-center justify-center gap-3 rounded-xl border border-gray-200 bg-gray-50 p-6 text-center sm:min-h-80 dark:border-dark-700 dark:bg-dark-950/50" aria-live="polite">
           <span class="preview-icon">
-            <svg v-if="!result && !isSubmitting" width="104" height="78" viewBox="0 0 104 78" fill="none" aria-hidden="true">
-              <rect x="14" y="21" width="62" height="48" rx="9" transform="rotate(-13 14 21)" fill="#c4d8ff" stroke="#98b8ff"/>
-              <g transform="rotate(8 55 40)">
-                <rect x="24" y="13" width="66" height="51" rx="9" fill="white" stroke="#a2bffd" />
-                <rect x="30" y="19" width="54" height="39" rx="5" fill="#edf4ff"/>
-                <g v-if="mode === 'image'">
-                  <circle cx="69" cy="30" r="5" fill="#658fff"/>
-                  <path d="M30 49 45 34q3-3 6 0l10 10-13 14H35q-5 0-5-5Z" fill="#acc9ff"/>
-                  <path d="M43 58 64 40q3-3 7 0l13 9v4q0 5-5 5Z" fill="#5281fb"/>
-                </g>
-                <path v-else d="M51 28 68 39 51 50Z" fill="#5281fb"/>
+            <svg v-if="!result && !isSubmitting" width="96" height="72" viewBox="0 0 96 72" fill="none" aria-hidden="true">
+              <rect x="10" y="14" width="60" height="46" rx="8" fill="#eff0ec" stroke="#d5d8d0" stroke-width="1.2" />
+              <rect x="22" y="8" width="64" height="50" rx="8" fill="#ffffff" stroke="#111318" stroke-width="1.3" />
+              <rect x="28" y="14" width="52" height="38" rx="4" fill="#f7f7f5" stroke="#e2e4de" />
+              <g v-if="mode === 'image'">
+                <circle cx="67" cy="25" r="4.5" fill="#0d8a7e" />
+                <path d="M29 46 44 31l9 9 8-6 18 12v5H29z" fill="#e2e4de" />
+                <path d="M29 46 44 31l9 9 8-6 18 12" stroke="#111318" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" />
               </g>
-              <path d="M94 2v12m-6-6h12M8 51v8m-4-4h8" stroke="#4279fa" stroke-width="2" stroke-linecap="round" />
+              <path v-else d="M49 25 63 33 49 41Z" fill="#111318" />
+              <path d="M12 6H18M15 3V9M84 62H90M87 59V65" stroke="#1f4fe0" stroke-width="1.5" stroke-linecap="round" />
             </svg>
-            <svg v-else class="h-7 w-7 text-primary-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="icons[mode]" /></svg>
+            <svg v-else class="h-7 w-7 text-gray-900 dark:text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="icons[mode]" /></svg>
           </span>
           <template v-if="isSubmitting">
             <p class="text-sm font-medium text-gray-700 dark:text-dark-200">{{ mode === 'image' ? '正在生成图片' : '正在提交任务' }}</p>
@@ -494,9 +492,13 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .preview-stage {
-  background-image: radial-gradient(ellipse at center, #f6f8fc 10%, transparent 80%),
-    radial-gradient(#ccdaef 1px, transparent 1px);
-  background-size: cover, 18px 18px;
+  background-image:
+    radial-gradient(ellipse at center, #f7f7f5 12%, transparent 82%),
+    radial-gradient(#d3d6ce 1px, transparent 1px);
+  background-size: cover, 20px 20px;
 }
-.dark .preview-stage { background-image: radial-gradient(#263858 1px, transparent 1px); background-size: 18px 18px; }
+.dark .preview-stage {
+  background-image: radial-gradient(#272c35 1px, transparent 1px);
+  background-size: 20px 20px;
+}
 </style>

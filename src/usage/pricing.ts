@@ -436,7 +436,8 @@ const GEMINI_35_FLASH: TierPrice = {
   cacheWrite: 0,
   cacheRead: 0.15
 }
-const FLASH_LITE_35_MODEL = /^gemini-3\.5-flash-lite(?:$|-(?:minimal|low|medium|high|xhigh|tiered)$)/i
+const GEMINI_TIER_SUFFIX = /-(?:minimal|low|medium|high|xhigh|max|tiered)$/i
+const FLASH_LITE_35_MODEL = /^gemini-3\.5-flash-lite(?:$|-(?:minimal|low|medium|high|xhigh|max|tiered)$)/i
 function usesGeminiPriorityRates(model: string): boolean {
   return FLASH_LITE_35_MODEL.test(model) || GEMINI_4_MODEL.test(model) || NEON_MODEL.test(model) ||
     HYDROGEN_MODEL.test(model) || HELIUM_MODEL.test(model)
@@ -1457,6 +1458,15 @@ const GEMINI_ROUTE_PRICES = new Map([
   ['gemini-2.5-flash-image-preview', 'gemini-2.5-flash-image'],
 ])
 
+function pricingRule(provider: string, model: string) {
+  const direct = resolvePricingOverride(provider, model)
+  if (direct || !['gemini', 'antigravity', 'sub2api'].includes(provider)) return direct
+  const bare = model.replace(/^models\//i, '')
+  if (!bare.startsWith('gemini-') || !GEMINI_TIER_SUFFIX.test(bare)) return
+  if (loaded && priceCache.has(cacheKey(provider, model))) return
+  return resolvePricingOverride(provider, bare.replace(GEMINI_TIER_SUFFIX, ''))
+}
+
 const FAST_LANE_MODEL = /^(?:mimo-v2[.-]6-pro-ultraspeed|glm-5[.-]3-flashx|kimi-k2[.-]7-code-highspeed|(?:xai\/)?grok-4[.-]7-(?:build-)?fast)(?:$|-)/
 
 /**
@@ -1466,7 +1476,7 @@ const FAST_LANE_MODEL = /^(?:mimo-v2[.-]6-pro-ultraspeed|glm-5[.-]3-flashx|kimi-
  * back to the built-in tiers.
  */
 export function resolvePrice(provider: string, model: string, atMs = Date.now()): TierPrice | null {
-  const override = resolvePricingOverride(provider, model)
+  const override = pricingRule(provider, model)
   if (override?.price) return { ...override.price }
   model = override?.alias_of ?? model
   // 1) exact match
@@ -1535,7 +1545,7 @@ export function resolvePrice(provider: string, model: string, atMs = Date.now())
   }
   const bareGemini = normalizedModel.replace(/^models\//, '')
   const canonicalModel = bareGemini.replace(/^claude-haiku-5\.5(?=$|-)/, 'claude-haiku-5-5')
-    .replace(/-(?:minimal|low|medium|high|xhigh|tiered)$/, '')
+    .replace(GEMINI_TIER_SUFFIX, '')
     .replace(/^gemini-neon$/, 'gemini-4-neon')
     .replace(/^gemini-4-helium$/, 'gemini-helium')
   const dedicatedGemini = usesGeminiPriorityRates(bareGemini)
@@ -1592,7 +1602,7 @@ export function resolvePrice(provider: string, model: string, atMs = Date.now())
 
 /** Effective rates for the full request, including configured tier/effort rules. */
 export function resolveUsagePrice(provider: string, model: string, usage: UsageData, atMs = Date.now()): TierPrice | null {
-  const override = resolvePricingOverride(provider, model)
+  const override = pricingRule(provider, model)
   const effortPrices = override?.effortPrices as Record<string, TierPrice> | undefined
   const base = (usage.reasoningEffort && effortPrices?.[usage.reasoningEffort]) || resolvePrice(provider, model, atMs)
   if (!base) return null
@@ -1693,16 +1703,17 @@ export function calculateUsageCost(provider: string, model: string, usage: Usage
   if (!p) return 0
   const imagePrice = priceSnapshot ?? (usage.imageModel ? resolvePrice(provider, usage.imageModel, atMs) : p)
   const imageMode = usage.imageBillingMode ?? 'both'
-  const tokenFactor = imageMode === 'per_image' && p.imageRequest != null ? 0 : 1
-  const cost = tokenFactor *
-    (usage.inputTokens * p.input +
-      usage.outputTokens * p.output +
-      cacheWriteCostMicros(usage, p) +
-      usage.cacheReadTokens * p.cacheRead +
-      (usage.imageInputTokens ?? 0) * (imagePrice?.imageInput ?? 0) +
-      (usage.imageCacheReadTokens ?? 0) * (imagePrice?.imageCacheRead ?? imagePrice?.cacheRead ?? 0) +
-      (usage.imageOutputTokens ?? 0) * (imagePrice?.imageOutput ?? 0)) /
-    1_000_000
+  const perImage = usage.imageTool ? imagePrice?.imageRequest ?? p.imageRequest : p.imageRequest
+  // Bill only confirmed final images. When a mixed Responses request uses
+  // flat image pricing the main model's text/cache usage is still independent.
+  const flat = imageMode === 'per_image' && perImage != null
+  const tokenFactor = flat && !usage.imageTool ? 0 : 1
+  const textCost = usage.inputTokens * p.input + usage.outputTokens * p.output +
+    cacheWriteCostMicros(usage, p) + usage.cacheReadTokens * p.cacheRead
+  const imageCost = (usage.imageInputTokens ?? 0) * (imagePrice?.imageInput ?? 0) +
+    (usage.imageCacheReadTokens ?? 0) * (imagePrice?.imageCacheRead ?? imagePrice?.cacheRead ?? 0) +
+    (usage.imageOutputTokens ?? 0) * (imagePrice?.imageOutput ?? 0)
+  const cost = (tokenFactor * textCost + (flat ? 0 : imageCost)) / 1_000_000
   const videoRate = usage.videoResolution === '1080p' ? p.videoSecond1080
     : usage.videoResolution === '768p' ? p.videoSecond768 : p.videoSecond480
   const svg = usage.svgUsage
@@ -1713,7 +1724,7 @@ export function calculateUsageCost(provider: string, model: string, usage: Usage
   const searchCost = provider === 'gemini' && !usage.imageCount && search && Number.isSafeInteger(search.count) &&
     search.count > 0 && Number.isFinite(search.pricePer1k) && search.pricePer1k > 0
     ? search.count * search.pricePer1k / 1000 : 0
-  return cost + svgCost + searchCost + (provider === 'grsai' ? Number((usage.imageCount ?? 0) > 0) : Math.max(0, usage.imageCount ?? 0)) * (imageMode === 'tokens' ? 0 : (p.imageRequest ?? 0))
+  return cost + svgCost + searchCost + (provider === 'grsai' ? Number((usage.imageCount ?? 0) > 0) : Math.max(0, usage.imageCount ?? 0)) * (imageMode === 'tokens' ? 0 : (perImage ?? 0))
     + Math.max(0, usage.videoSeconds ?? 0) * (videoRate ?? 0)
 }
 

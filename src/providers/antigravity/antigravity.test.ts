@@ -1,3 +1,4 @@
+import { gunzipSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { messagesToGemini, prepareAntigravityGemini } from './converter'
 import { antigravitySseToMessages, createAntigravityMessagesTransform } from './response'
@@ -304,6 +305,19 @@ describe('Antigravity transport and model quota', () => {
     ])
   })
 
+  it.each(['streamGenerateContent', 'generateContent', 'countTokens'])('compresses only stream requests (%s)', async action => {
+    mocks.fetch.mockResolvedValueOnce(Response.json({}))
+    const body = { contents: [{ role: 'user', parts: [{ text: '你好'.repeat(2000) }] }] }
+    await relayAntigravity('token', body, { ...scope, project: 'project', action })
+    const init = mocks.fetch.mock.calls[0]![1]
+    const streaming = action === 'streamGenerateContent'
+    expect(init.headers['content-encoding']).toBe(streaming ? 'gzip' : undefined)
+    expect(init.headers['content-type']).toBe('application/json')
+    const payload = streaming ? gunzipSync(init.body).toString('utf8') : init.body
+    expect(JSON.parse(payload).request.contents).toEqual(body.contents)
+    if (streaming) expect(init.body.length).toBeLessThan(Buffer.byteLength(payload))
+  })
+
   it('sends the native envelope directly to Google with isolated sessions', async () => {
     mocks.fetch.mockResolvedValue(new Response('{}'))
     const body = { contents: [{ role: 'user', parts: [{ text: 'Hello' }] }], stream: true }
@@ -311,11 +325,12 @@ describe('Antigravity transport and model quota', () => {
     const [url, init] = mocks.fetch.mock.calls[0]!
     expect(url).toBe('https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse')
     expect(init.headers['user-agent']).toMatch(/^antigravity\/hub\/2\.42\.0 \(aidev_client; os_type=\w+; arch=\w+; cl=1047352452\)$/)
-    const request = JSON.parse(init.body)
+    expect(init.headers['content-encoding']).toBe('gzip')
+    const request = JSON.parse(gunzipSync(init.body).toString('utf8'))
     expect(request).toMatchObject({ project: 'project-1', model: scope.model, userAgent: 'antigravity', requestType: 'agent', request: { contents: body.contents, toolConfig: { functionCallingConfig: { mode: 'VALIDATED' } } } })
     expect(request.request.stream).toBeUndefined()
     await relayAntigravity('token', body, { ...scope, apiKeyId: 'key-2', project: 'project-1', action: 'messages' })
-    expect(JSON.parse(mocks.fetch.mock.calls[1]![1].body).request.sessionId).not.toBe(request.request.sessionId)
+    expect(JSON.parse(gunzipSync(mocks.fetch.mock.calls[1]![1].body).toString('utf8')).request.sessionId).not.toBe(request.request.sessionId)
   })
 
   it('keeps quota exhaustion model scoped and persists a readable snapshot', () => {

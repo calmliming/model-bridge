@@ -72,6 +72,22 @@ describe.runIf(database)('durable usage settlement in PostgreSQL', () => {
     return { record, state }
   }
 
+  it('settles a mixed Responses turn once and reconciles its flat image fees against text and markup', async () => {
+    const { record, state } = await fixture()
+    const priced = {
+      ...record,
+      priceSnapshot: { ...record.priceSnapshot, imageOutput: 20, imageRequest: 0.2 },
+      usage: { ...record.usage, imageTool: true, imageBillingMode: 'per_image' as const,
+        imageOutputTokens: 10_000, imageCount: 2, imageModel: 'gpt-image-2' },
+    }
+    expect(await recordStreamUsage(priced)).toBe(true)
+    expect(await recordStreamUsage(priced)).toBe(true)
+    expect(await state()).toMatchObject({ balance_micros: 2_900_000, quota_used: 2.1, logs: 1, debits: 1 })
+    const saved = await pool.query('SELECT id FROM usage_logs WHERE api_key_id=$1', [record.apiKeyId])
+    const log = (await dashboardRecentLogs(1, 50)).logs.find(row => row.id === saved.rows[0].id)
+    expect(log).toMatchObject({ inputCost: 1, imageRequestCost: 0.4, imageOutputCost: 0, baseCost: 1.4, cost: 2.1 })
+  })
+
   it('recovers a database outage from the encrypted spool with the original amount and timestamp', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {})
     try {

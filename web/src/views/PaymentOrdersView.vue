@@ -107,26 +107,37 @@ function cancelOrder(row: PaymentOrder) {
 }
 
 const columns: TableColumn<PaymentOrder>[] = [
-  { title: '时间', key: 'createdAt', minWidth: 145, render: (row) => formatTime(row.createdAt) },
-  { title: '用户', key: 'user', minWidth: 210, render: (row) => h('div', [h('strong', row.userName || '—'), h('span', { class: 'subtext' }, row.userEmail || row.id)]) },
-  { title: '金额', key: 'amount', width: 110, render: (row) => h('strong', { class: 'amount' }, formatUsd(row.amount)) },
-  { title: '状态', key: 'status', width: 110, render: (row) => h(UiTag, { size: 'small', type: statusType[row.status], bordered: false }, { default: () => statusLabel[row.status] }) },
-  { title: '通道', key: 'provider', width: 100, render: row => providerLabel(row.provider) },
-  { title: '过期时间', key: 'expiresAt', minWidth: 145, render: (row) => formatTime(row.expiresAt) },
-  { title: '入账时间', key: 'paidAt', minWidth: 145, render: (row) => row.paidAt ? formatTime(row.paidAt) : '—' },
+  { title: '时间', key: 'createdAt', minWidth: 148, render: (row) => formatTime(row.createdAt) },
+  {
+    title: '用户',
+    key: 'user',
+    minWidth: 210,
+    fixed: 'left',
+    render: (row) => h('div', [
+      h('strong', { class: 'order-user-name' }, row.userName || '—'),
+      h('span', { class: 'subtext' }, row.userEmail || row.id),
+    ]),
+  },
+  { title: '金额', key: 'amount', width: 116, align: 'right', render: (row) => h('strong', { class: 'amount' }, formatUsd(row.amount)) },
+  { title: '状态', key: 'status', width: 108, align: 'center', render: (row) => h(UiTag, { size: 'small', type: statusType[row.status], bordered: false }, { default: () => statusLabel[row.status] }) },
+  { title: '通道', key: 'provider', minWidth: 112, render: row => h('span', { class: 'whitespace-nowrap' }, providerLabel(row.provider)) },
+  { title: '过期时间', key: 'expiresAt', minWidth: 148, render: (row) => formatTime(row.expiresAt) },
+  { title: '入账时间', key: 'paidAt', minWidth: 148, render: (row) => row.paidAt ? formatTime(row.paidAt) : '—' },
   { title: '备注', key: 'note', minWidth: 160, render: (row) => row.note || '—' },
   {
     title: '操作',
     key: 'actions',
-    width: 150,
+    width: 148,
+    align: 'right',
+    fixed: 'right',
     render: (row) => row.status === 'pending'
-      ? h(UiSpace, { size: 4, wrap: false }, {
+      ? h(UiSpace, { size: 4, wrap: false, justify: 'end' }, {
         default: () => [
-          h(UiButton, { size: 'small', type: 'primary', quaternary: true, onClick: () => confirmOrder(row) }, { default: () => '入账' }),
+          h(UiButton, { size: 'small', type: 'primary', onClick: () => confirmOrder(row) }, { default: () => '入账' }),
           h(UiButton, { size: 'small', type: 'error', quaternary: true, onClick: () => cancelOrder(row) }, { default: () => '取消' }),
         ],
       })
-      : '—',
+      : h('span', { class: 'subtext inline' }, '—'),
   },
 ]
 
@@ -179,14 +190,23 @@ onMounted(load)
 @media (max-width: 1279px) {
   .order-filters > div:last-child { grid-column: 1 / -1; }
 }
-.amount {
-  color: #16a34a;
+:deep(.order-user-name) {
+  display: block;
+  @apply text-[13.5px] font-semibold text-gray-900 dark:text-white;
+}
+
+:deep(.amount) {
+  @apply font-semibold tabular-nums text-bridge-700 dark:text-bridge-400;
 }
 
 :deep(.subtext) {
   display: block;
-  margin-top: 3px;
-  color: rgba(15, 23, 42, 0.48);
-  font-size: 12px;
+  margin-top: 2px;
+  @apply text-xs text-gray-500 dark:text-dark-400;
+}
+
+:deep(.subtext.inline) {
+  display: inline;
+  margin-top: 0;
 }
 </style>

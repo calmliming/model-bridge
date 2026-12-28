@@ -438,11 +438,11 @@ onBeforeUnmount(removeListeners)
 }
 
 .select-trigger.is-open {
-  @apply border-primary-500 ring-2 ring-primary-500/30;
+  @apply border-gray-900 ring-[3px] ring-gray-900/10 dark:border-primary-400 dark:ring-primary-400/20;
 }
 
 .select-trigger.input-error.is-open {
-  @apply border-red-500 ring-red-500/30;
+  @apply border-red-500 ring-red-500/25;
 }
 
 .select-trigger.is-small {

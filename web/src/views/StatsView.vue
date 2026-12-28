@@ -194,24 +194,24 @@ const dailyOption = computed(() => {
   return {
     grid: { left: 46, right: 36, top: 64, bottom: 36 },
     tooltip: { trigger: 'axis' },
-    legend: { type: 'scroll', left: 0, right: 0, top: 0, textStyle: { color: '#475569' } },
+    legend: { type: 'scroll', left: 0, right: 0, top: 0, textStyle: { color: '#49505b' } },
     xAxis: {
       type: 'category',
       data: series.map((d) => d.day.slice(5)), // MM-DD
-      axisLine: { lineStyle: { color: '#cbd5e1' } },
-      axisLabel: { color: '#64748b', fontSize: 11 },
+      axisLine: { lineStyle: { color: '#e2e4de' } },
+      axisLabel: { color: '#636a75', fontSize: 11 },
     },
     yAxis: [
       {
         type: 'value',
         name: 'Tokens',
-        axisLabel: { color: '#64748b', fontSize: 11 },
-        splitLine: { lineStyle: { color: '#e2e8f0' } },
+        axisLabel: { color: '#636a75', fontSize: 11 },
+        splitLine: { lineStyle: { color: '#e9ebe5', type: 'dashed' } },
       },
       {
         type: 'value',
         name: '请求',
-        axisLabel: { color: '#64748b', fontSize: 11 },
+        axisLabel: { color: '#636a75', fontSize: 11 },
         splitLine: { show: false },
       },
     ],
@@ -222,9 +222,9 @@ const dailyOption = computed(() => {
         smooth: true,
         symbol: 'none',
         data: series.map((d) => d.inputTokens),
-        areaStyle: { opacity: 0.08, color: '#2563eb' },
-        lineStyle: { color: '#2563eb', width: 2 },
-        itemStyle: { color: '#2563eb' },
+        areaStyle: { opacity: 0.08, color: '#1f4fe0' },
+        lineStyle: { color: '#1f4fe0', width: 2 },
+        itemStyle: { color: '#1f4fe0' },
       },
       {
         name: '输出 Token',
@@ -232,8 +232,8 @@ const dailyOption = computed(() => {
         smooth: true,
         symbol: 'none',
         data: series.map((d) => d.outputTokens),
-        lineStyle: { color: '#14b8a6', width: 2 },
-        itemStyle: { color: '#14b8a6' },
+        lineStyle: { color: '#0d8a7e', width: 2 },
+        itemStyle: { color: '#0d8a7e' },
       },
       {
         name: '缓存写入',
@@ -302,45 +302,53 @@ const modelColumns = computed<TableColumn<ModelStat>[]>(() => [
   {
     title: '模型',
     key: 'model',
-    minWidth: 180,
+    minWidth: 190,
+    fixed: 'left',
     render: (row) =>
       h('div', { class: 'model-name-cell' }, [
         h('strong', null, row.model),
         h(UiTag, { size: 'small', bordered: false, type: 'info' }, { default: () => modelFamily(row.model) }),
       ]),
   },
-  { title: '请求数', key: 'requests', minWidth: 90, render: (row) => formatNumber(row.requests) },
-  { title: '费用', key: 'cost', minWidth: 100, render: (row) => formatUsd(row.cost) },
-  { title: 'Token', key: 'tokens', minWidth: 110, render: (row) => compactNumber(row.tokens) },
-  { title: '输入', key: 'inputTokens', minWidth: 100, render: (row) => compactNumber(row.inputTokens) },
-  { title: '输出', key: 'outputTokens', minWidth: 100, render: (row) => compactNumber(row.outputTokens) },
-  { title: '缓存写入', key: 'cacheCreateTokens', minWidth: 100, render: (row) => compactNumber(row.cacheCreateTokens) },
-  { title: '缓存读取', key: 'cacheReadTokens', minWidth: 100, render: (row) => compactNumber(row.cacheReadTokens) },
-  { title: `${metricLabel.value}占比`, key: 'share', minWidth: 100, render: (row) => breakdownTotal.value ? percent(breakdownValue(row), breakdownTotal.value) : '—' },
+  { title: '请求数', key: 'requests', minWidth: 92, align: 'right', render: (row) => formatNumber(row.requests) },
+  { title: '费用', key: 'cost', minWidth: 100, align: 'right', render: (row) => formatUsd(row.cost) },
+  { title: 'Token', key: 'tokens', minWidth: 104, align: 'right', render: (row) => compactNumber(row.tokens) },
+  { title: '输入', key: 'inputTokens', minWidth: 96, align: 'right', render: (row) => compactNumber(row.inputTokens) },
+  { title: '输出', key: 'outputTokens', minWidth: 96, align: 'right', render: (row) => compactNumber(row.outputTokens) },
+  { title: '缓存写入', key: 'cacheCreateTokens', minWidth: 96, align: 'right', render: (row) => compactNumber(row.cacheCreateTokens) },
+  { title: '缓存读取', key: 'cacheReadTokens', minWidth: 96, align: 'right', render: (row) => compactNumber(row.cacheReadTokens) },
+  { title: `${metricLabel.value}占比`, key: 'share', minWidth: 100, align: 'right', render: (row) => breakdownTotal.value ? percent(breakdownValue(row), breakdownTotal.value) : '—' },
 ])
 
 const topModelRows = computed(() => [...(summary.value?.byModel ?? [])].sort((a, b) => breakdownValue(b) - breakdownValue(a)).slice(0, 6))
 
 const keyColumns: TableColumn<KeyStat>[] = [
-  { title: '名称', key: 'name' },
+  { title: '名称', key: 'name', minWidth: 132, fixed: 'left' },
   {
     title: '持有者',
     key: 'ownerLabel',
+    minWidth: 96,
     render: (row) => row.ownerLabel ?? '—',
   },
   {
     title: '请求数',
     key: 'requests',
+    width: 82,
+    align: 'right',
     render: (row) => formatNumber(row.requests),
   },
   {
     title: 'Token',
     key: 'tokens',
+    width: 102,
+    align: 'right',
     render: (row) => formatNumber(row.tokens),
   },
   {
     title: '估算成本',
     key: 'cost',
+    width: 96,
+    align: 'right',
     render: (row) => formatCost(row.cost),
   },
 ]
@@ -463,7 +471,7 @@ const rangeLabel = (d: number) => (d === 1 ? '今天' : `${d} 天`)
           :data="summary?.byKey ?? []"
           :loading="loading"
           :bordered="false"
-          :scroll-x="680"
+          :scroll-x="520"
         />
       </UiCard>
     </div>

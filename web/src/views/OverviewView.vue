@@ -300,24 +300,24 @@ const dailyOption = computed(() => {
   return {
     grid: { left: 6, right: 8, top: 44, bottom: 8, containLabel: true },
     tooltip: { trigger: 'axis' },
-    legend: { left: 0, top: 0, icon: 'circle', itemGap: 18, itemWidth: 9, itemHeight: 9, textStyle: { color: '#52617b' } },
+    legend: { left: 0, top: 0, icon: 'circle', itemGap: 18, itemWidth: 8, itemHeight: 8, textStyle: { color: '#49505b', fontSize: 12 } },
     xAxis: {
       type: 'category',
       data: series.map((d) => d.day.slice(5)),
-      axisLine: { lineStyle: { color: '#cbd5e1' } },
-      axisLabel: { color: '#64748b', fontSize: 11 },
+      axisLine: { lineStyle: { color: '#e2e4de' } },
+      axisLabel: { color: '#636a75', fontSize: 11 },
     },
     yAxis: [
       {
         type: 'value',
         minInterval: 1,
-        axisLabel: { color: '#64748b', fontSize: 11, formatter: formatTokens },
-        splitLine: { lineStyle: { color: '#dfe5ef', type: 'dashed' } },
+        axisLabel: { color: '#636a75', fontSize: 11, formatter: formatTokens },
+        splitLine: { lineStyle: { color: '#e9ebe5', type: 'dashed' } },
       },
       {
         type: 'value',
         minInterval: 1,
-        axisLabel: { color: '#64748b', fontSize: 11, formatter: formatTokens },
+        axisLabel: { color: '#636a75', fontSize: 11, formatter: formatTokens },
         splitLine: { show: false },
       },
     ],
@@ -326,9 +326,9 @@ const dailyOption = computed(() => {
         name: '请求',
         type: 'bar',
         data: series.map((d) => d.requests),
-        barMaxWidth: 24,
-        barWidth: '48%',
-        itemStyle: { color: '#4776f8', borderRadius: [5, 5, 0, 0] },
+        barMaxWidth: 22,
+        barWidth: '44%',
+        itemStyle: { color: '#1f4fe0', borderRadius: [4, 4, 0, 0] },
       },
       {
         name: 'Tokens',
@@ -337,8 +337,8 @@ const dailyOption = computed(() => {
         symbol: 'none',
         yAxisIndex: 1,
         data: series.map((d) => d.inputTokens + d.outputTokens),
-        lineStyle: { color: '#0cb4a4', width: 2.5 },
-        itemStyle: { color: '#0cb4a4' },
+        lineStyle: { color: '#0d8a7e', width: 2.2 },
+        itemStyle: { color: '#0d8a7e' },
       },
     ],
   }
@@ -522,6 +522,7 @@ function costBreakdown(row: DashboardRecentLog): { label: string; value: string;
   if (row.geminiSearchCount) rows.push({ label: `Google 搜索（${row.geminiSearchCount} 次）`, value: formatLogCost(row.geminiSearchCost ?? 0) })
   if (row.cacheCreateCost > 0) rows.push({ label: '缓存写入费用', value: formatLogCost(row.cacheCreateCost) })
   if (row.cacheReadCost > 0) rows.push({ label: '缓存读取费用', value: formatLogCost(row.cacheReadCost) })
+  if (row.imageRequestCost > 0) rows.push({ label: `图片生成（${row.imageCount} 张）`, value: formatLogCost(row.imageRequestCost) })
   if (row.imageInputCost > 0) rows.push({ label: '图片输入费用', value: formatLogCost(row.imageInputCost) })
   if (row.imageOutputCost > 0) rows.push({ label: '图片输出费用', value: formatLogCost(row.imageOutputCost) })
   if (row.imageCacheReadCost > 0) rows.push({ label: '图片缓存费用', value: formatLogCost(row.imageCacheReadCost) })
@@ -626,12 +627,12 @@ function openRequestInput(row: DashboardRecentLog) {
         </div>
         <div class="flex items-center gap-3 max-md:w-full max-md:justify-between">
           <UiButton size="small" quaternary :loading="recentLoading" @click="loadRecentLogs">刷新</UiButton>
-          <router-link class="text-blue-600 text-[13px] font-bold no-underline" to="/stats">详细统计</router-link>
+          <router-link class="text-primary-600 text-[13px] font-semibold no-underline hover:underline" to="/stats">详细统计</router-link>
         </div>
       </div>
 
-      <div class="mb-4 grid items-end gap-3 rounded-[14px] border border-accent-900/7 bg-accent-50/80 p-3 md:grid-cols-[minmax(150px,0.75fr)_minmax(180px,1fr)_minmax(180px,1fr)_auto]">
-        <label class="grid gap-1.5 text-xs font-[720] text-accent-900/55">
+      <div class="mb-4 grid items-end gap-3 rounded-xl border border-gray-200 bg-gray-50 p-3.5 dark:border-dark-700 dark:bg-dark-800/60 md:grid-cols-[minmax(150px,0.75fr)_minmax(180px,1fr)_minmax(180px,1fr)_auto]">
+        <label class="grid gap-1.5 text-xs font-semibold text-gray-600 dark:text-dark-300">
           模型厂商
           <UiSelect
             v-model:value="recentProviderFilter"
@@ -640,7 +641,7 @@ function openRequestInput(row: DashboardRecentLog) {
             placeholder="全部厂商"
           />
         </label>
-        <label class="grid gap-1.5 text-xs font-[720] text-accent-900/55">
+        <label class="grid gap-1.5 text-xs font-semibold text-gray-600 dark:text-dark-300">
           具体模型
           <UiInput
             v-model:value="recentModelFilter"
@@ -648,7 +649,7 @@ function openRequestInput(row: DashboardRecentLog) {
             @keyup.enter="applyRecentFilters"
           />
         </label>
-        <label class="grid gap-1.5 text-xs font-[720] text-accent-900/55">
+        <label class="grid gap-1.5 text-xs font-semibold text-gray-600 dark:text-dark-300">
           Key
           <UiInput
             v-model:value="recentKeyFilter"
@@ -661,17 +662,18 @@ function openRequestInput(row: DashboardRecentLog) {
           <UiButton size="small" quaternary :disabled="!hasRecentFilters" @click="resetRecentFilters">重置</UiButton>
         </div>
         <div class="flex flex-wrap items-center gap-2 md:col-span-full">
-          <button type="button" class="px-3 py-1.5 rounded-lg border text-xs font-bold" :class="recentFailureOnly ? 'border-red-500 bg-red-50 text-red-600' : 'border-accent-900/10 bg-white text-accent-900/55'" @click="recentFailureOnly = !recentFailureOnly; applyRecentFilters()">仅看失败</button>
-          <button type="button" class="px-3 py-1.5 rounded-lg border text-xs font-bold" :class="recentMismatchOnly ? 'border-amber-500 bg-amber-50 text-amber-700' : 'border-accent-900/10 bg-white text-accent-900/55'" @click="recentMismatchOnly = !recentMismatchOnly; applyRecentFilters()">模型不一致</button>
+          <button type="button" class="rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors" :class="recentFailureOnly ? 'border-red-300 bg-red-50 text-red-700' : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300 hover:text-gray-900 dark:border-dark-600 dark:bg-dark-800 dark:text-dark-300'" @click="recentFailureOnly = !recentFailureOnly; applyRecentFilters()">仅看失败</button>
+          <button type="button" class="rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors" :class="recentMismatchOnly ? 'border-amber-300 bg-amber-50 text-amber-800' : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300 hover:text-gray-900 dark:border-dark-600 dark:bg-dark-800 dark:text-dark-300'" @click="recentMismatchOnly = !recentMismatchOnly; applyRecentFilters()">模型不一致</button>
         </div>
       </div>
 
-      <div v-if="recentLogs.length" class="grid gap-2.5 min-w-0">
-        <div
-          v-for="row in recentLogs"
-          :key="row.id"
-          class="grid items-center gap-2.5 p-3 border border-accent-900/7 rounded-[14px] bg-white grid-cols-[76px_minmax(0,0.95fr)_minmax(0,1.05fr)_minmax(0,1.2fr)_minmax(0,0.8fr)_minmax(0,0.82fr)_minmax(0,0.8fr)_auto] max-xl:grid-cols-[minmax(0,1fr)_auto] max-xl:items-start"
-        >
+      <div v-if="recentLogs.length" class="min-w-0 space-y-3">
+        <div class="overflow-hidden rounded-xl border border-gray-200 divide-y divide-gray-100 bg-white dark:border-dark-700 dark:divide-dark-800 dark:bg-dark-900">
+          <div
+            v-for="row in recentLogs"
+            :key="row.id"
+            class="grid items-center gap-3 px-4 py-3 tabular-nums transition-colors hover:bg-gray-50/70 dark:hover:bg-dark-800/40 grid-cols-[76px_minmax(0,0.95fr)_minmax(0,1.05fr)_minmax(0,1.2fr)_minmax(0,0.8fr)_minmax(0,0.82fr)_minmax(0,0.8fr)_auto] max-xl:grid-cols-[minmax(0,1fr)_auto] max-xl:items-start"
+          >
           <div class="flex flex-col items-start gap-[7px] min-w-0">
             <UiTag size="small" :type="logStatusType(row.status)" :bordered="false">
               {{ logStatusLabel(row.status) }}
@@ -833,6 +835,7 @@ function openRequestInput(row: DashboardRecentLog) {
 
           <UiButton class="justify-self-end max-xl:col-start-2 max-xl:row-start-1" size="small" secondary @click="openRequestInput(row)">查看</UiButton>
         </div>
+        </div>
         <div class="flex justify-end pt-0.5">
           <UiPagination
             v-model:page="recentPage"
@@ -863,7 +866,7 @@ function openRequestInput(row: DashboardRecentLog) {
           <strong class="font-[780] text-amber-900">尝试 {{ selectedLog?.attemptCount }} 次 · 账号 {{ selectedLog?.accountId || '—' }}</strong>
           <span class="text-amber-800">声明模型：{{ selectedLog?.upstreamModel || '未声明' }}</span>
           <span v-if="selectedLog?.upstreamRequestId" class="text-amber-800 break-all">上游请求 ID：{{ selectedLog.upstreamRequestId }}</span>
-          <span v-if="selectedLog?.serviceTier || selectedLog?.reasoningEffort" class="text-amber-800">服务层级：{{ selectedLog.serviceTier || '未报告' }} · 推理强度：{{ selectedLog.reasoningEffort || '默认' }}</span>
+          <span v-if="selectedLog?.serviceTier || selectedLog?.reasoningEffort" class="text-amber-800">服务层级：{{ selectedLog.serviceTier || '未报告' }} · 推理强度：{{ selectedLog.reasoningEffort === 'persistent' ? '持续推理（Persistent）' : selectedLog.reasoningEffort || '默认' }}</span>
         </div>
       </div>
       <div v-if="selectedLog?.sessionKeyHash" class="grid grid-cols-2 gap-2 mb-3 text-xs">
@@ -889,9 +892,9 @@ function openRequestInput(row: DashboardRecentLog) {
 <style scoped>
 .overview-page > * { min-width: 0; }
 .resource-list { @apply grid grid-cols-2 overflow-hidden lg:grid-cols-4; }
-.resource-list a { @apply min-w-0 p-4 text-gray-600 transition-colors hover:bg-primary-50 hover:text-primary-700 focus-visible:outline-offset-[-2px] dark:text-dark-300 dark:hover:bg-dark-800 sm:px-5; }
+.resource-list a { @apply min-w-0 p-4 text-gray-600 transition-colors hover:bg-gray-50 hover:text-gray-900 focus-visible:outline-offset-[-2px] dark:text-dark-300 dark:hover:bg-dark-800 sm:px-5; }
 .resource-list a + a { @apply border-gray-100 dark:border-dark-700 lg:border-l; }
-.resource-list strong { @apply my-1 block text-xl font-semibold tabular-nums text-gray-900 dark:text-white; overflow-wrap: anywhere; }
+.resource-list strong { @apply my-1.5 block text-xl font-bold tracking-[-0.02em] tabular-nums text-gray-900 dark:text-white; overflow-wrap: anywhere; }
 .resource-list small { @apply block text-xs text-gray-500 dark:text-dark-400; }
 @media (max-width: 1023px) {
   .resource-list a:nth-child(even) { border-left-width: 1px; }

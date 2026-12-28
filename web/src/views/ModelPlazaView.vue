@@ -289,22 +289,18 @@ function openDetail(model: PlazaModel) {
           {{ model.description }}
         </p>
 
-        <div class="mb-4 mt-3 flex flex-wrap gap-1.5">
-          <span v-if="model.badge" class="shrink-0 rounded bg-primary-50 px-1.5 py-0.5 text-[10px] font-semibold text-primary-700">
+        <div class="mb-4 mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gray-500 dark:text-dark-400">
+          <span v-if="model.badge" class="font-semibold text-primary-600 dark:text-primary-400">
             {{ badgeLabel(model.badge) }}
           </span>
           <span
             v-if="mediaBillingLabel(model)"
-            class="rounded-md bg-primary-50 px-2 py-0.5 text-[11px] font-medium text-primary-600 dark:bg-primary-500/10 dark:text-primary-300"
+            class="font-medium text-bridge-700 dark:text-bridge-300"
           >
             {{ mediaBillingLabel(model) }}
           </span>
-          <span
-            v-for="tag in model.tags"
-            :key="tag"
-            class="rounded-md bg-gray-100 px-2 py-0.5 text-[11px] font-medium text-gray-500 dark:bg-dark-800 dark:text-dark-300"
-          >
-            {{ tag }}
+          <span v-if="model.tags.length" class="truncate">
+            {{ model.tags.join(' · ') }}
           </span>
         </div>
 
@@ -338,16 +334,16 @@ function openDetail(model: PlazaModel) {
       <UiButton class="mt-3" secondary @click="search = ''; activeCategory = 'all'; activeProvider = 'all'">清空筛选</UiButton>
     </div>
 
-    <div v-if="compareModels.length" class="compare-bar card">
+    <div v-if="compareModels.length" class="compare-bar">
       <div class="flex min-w-0 flex-1 flex-wrap gap-2">
         <button v-for="model in compareModels" :key="`${model.provider}:${model.id}`" type="button"
-          class="badge badge-primary min-w-0 max-w-full py-1.5 hover:bg-primary-100" :aria-label="`移除 ${model.name}`" @click="toggleCompare(model)">
+          class="compare-chip" :aria-label="`移除 ${model.name}`" @click="toggleCompare(model)">
           <span class="truncate">{{ model.name }}</span> ×
         </button>
       </div>
-      <div class="flex shrink-0 items-center gap-1">
-        <UiButton size="small" quaternary @click="compareIds = []">清空</UiButton>
-        <UiButton size="small" type="primary" :disabled="compareModels.length < 2" @click="showCompare = true">对比模型（{{ compareModels.length }}/3）</UiButton>
+      <div class="flex shrink-0 items-center gap-2">
+        <button type="button" class="rounded-lg px-2.5 py-1.5 text-xs font-medium text-gray-300 transition-colors hover:text-white" @click="compareIds = []">清空</button>
+        <button type="button" class="rounded-lg bg-white px-3.5 py-1.5 text-xs font-semibold text-gray-900 transition-colors hover:bg-gray-100 disabled:opacity-45" :disabled="compareModels.length < 2" @click="showCompare = true">对比模型（{{ compareModels.length }}/3）</button>
       </div>
     </div>
 
@@ -478,28 +474,32 @@ function openDetail(model: PlazaModel) {
 </template>
 
 <style scoped>
-.catalog-head { @apply flex flex-col-reverse justify-between gap-3 border-b border-gray-100 pt-4 dark:border-dark-700 xl:flex-row xl:items-center xl:pt-0; }
+.catalog-head { @apply flex flex-col-reverse justify-between gap-3 border-b border-gray-200/80 pt-4 dark:border-dark-700 xl:flex-row xl:items-center xl:pt-0; }
 .categories { @apply flex gap-5 overflow-x-auto; scrollbar-width: thin; }
-.categories button { @apply shrink-0 border-b-2 border-transparent py-3 text-sm font-medium text-gray-600 hover:text-primary-600 focus-visible:outline-offset-[-2px] dark:text-dark-300 xl:py-5; }
-.categories button[aria-pressed="true"] { @apply border-primary-600 font-semibold text-primary-600 dark:text-primary-300; }
-.manufacturers { @apply mt-4 hidden flex-wrap gap-2 sm:flex; }
-.manufacturers button { @apply flex items-center gap-1.5 rounded-lg border border-transparent bg-gray-50 px-2.5 py-1.5 text-[13px] text-gray-700 transition-colors hover:border-primary-200 dark:bg-dark-800 dark:text-dark-300; }
-.manufacturers button[aria-pressed="true"] { @apply border-primary-200 bg-primary-50 font-medium text-primary-700 dark:bg-primary-900 dark:text-primary-300; }
-.model-card { @apply relative flex flex-col p-4 transition-shadow hover:border-primary-300 hover:shadow-card-hover sm:p-5; }
-.model-logo { @apply grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-gray-100 bg-white shadow-card; }
-.model-title { overflow-wrap: anywhere; @apply min-w-0 text-left text-[15px] font-semibold text-gray-900 hover:text-primary-700 dark:text-white; }
+.categories button { @apply -mb-px shrink-0 border-b-2 border-transparent py-3 text-sm font-medium text-gray-500 transition-colors hover:text-gray-900 focus-visible:outline-offset-[-2px] dark:text-dark-400 dark:hover:text-white xl:py-4; }
+.categories button[aria-pressed="true"] { @apply border-gray-900 font-semibold text-gray-900 dark:border-white dark:text-white; }
+.manufacturers { @apply mt-4 hidden flex-wrap gap-1.5 sm:flex; }
+.manufacturers button { @apply flex items-center gap-1.5 rounded-lg border border-gray-200 bg-gray-50 px-2.5 py-1.5 text-[13px] font-medium text-gray-700 transition-colors hover:border-gray-300 hover:bg-white hover:text-gray-900 dark:border-dark-700 dark:bg-dark-800 dark:text-dark-300; }
+.manufacturers button[aria-pressed="true"] { @apply border-gray-900 bg-gray-900 text-white dark:border-white dark:bg-white dark:text-gray-900; }
+.manufacturers button[aria-pressed="true"] span { @apply text-gray-300 dark:text-gray-600; }
+.model-card { @apply relative flex flex-col p-4 sm:p-5; transition: border-color 180ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1); }
+.model-card:hover { @apply border-gray-300 shadow-card-hover dark:border-dark-500; }
+.model-logo { @apply grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-gray-200/90 bg-gray-50 dark:border-dark-700 dark:bg-dark-800; }
+.model-title { overflow-wrap: anywhere; @apply min-w-0 text-left text-[15px] font-bold tracking-[-0.015em] text-gray-900 hover:text-primary-600 dark:text-white; }
 .model-title::after { content: ''; position: absolute; inset: 0; }
-.model-card:has(.model-title:focus-visible) { @apply ring-2 ring-primary-400; }
-.copy-model, .compare-button { @apply relative flex shrink-0 items-center justify-center gap-1 rounded-md text-xs text-gray-500 hover:bg-primary-50 hover:text-primary-700 dark:text-dark-300; }
+.model-card:has(.model-title:focus-visible) { @apply ring-2 ring-primary-500/40; }
+.copy-model, .compare-button { @apply relative flex shrink-0 items-center justify-center gap-1 rounded-md text-xs font-medium text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:text-dark-300 dark:hover:bg-dark-800; }
 .copy-model { @apply -my-1 h-6 w-6; }
-.compare-button { @apply border border-gray-200 px-2 py-1.5 dark:border-dark-700; }
-.compare-button[aria-pressed="true"] { @apply border-primary-200 bg-primary-50 text-primary-700; }
-.compare-bar { @apply sticky bottom-3 z-10 mt-4 flex flex-col gap-3 border-primary-200 p-3 shadow-lg sm:flex-row sm:items-center; }
+.compare-button { @apply border border-gray-200 bg-white px-2.5 py-1 dark:border-dark-700 dark:bg-dark-800; }
+.compare-button[aria-pressed="true"] { @apply border-gray-900 bg-gray-900 text-white dark:border-white dark:bg-white dark:text-gray-900; }
+.compare-bar { @apply sticky bottom-3 z-20 mt-4 flex flex-col gap-3 rounded-xl border border-gray-800 bg-gray-900 p-3 text-white shadow-elevated sm:flex-row sm:items-center; }
+.compare-chip { @apply inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-md border border-white/15 bg-white/10 px-2.5 py-1 text-xs font-medium text-gray-100 transition-colors hover:bg-white/20; }
 @media (max-width: 639px) {
   .compare-bar { @apply items-end; }
   .compare-bar > div:first-child { @apply w-full flex-nowrap; }
 }
 
-.model-card-price > span { font-size: 12px; color: #64748b; }
-.model-card-price strong { font-size: 14px; }
+.model-card-price > span { font-size: 12px; color: #636a75; font-variant-numeric: tabular-nums; }
+.model-card-price strong { font-size: 13px; color: #111318; }
+.dark .model-card-price strong { color: #f7f7f5; }
 </style>

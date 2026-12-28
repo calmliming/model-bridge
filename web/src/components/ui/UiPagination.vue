@@ -101,11 +101,11 @@ watch(
 
 <style scoped>
 .pg-btn {
-  @apply flex h-8 min-w-[2rem] items-center justify-center rounded-lg border border-gray-200 bg-white px-2 text-sm text-gray-600 transition-colors hover:border-gray-300 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-dark-600 dark:bg-dark-800 dark:text-gray-300 dark:hover:bg-dark-700;
+  @apply flex h-8 min-w-[2rem] items-center justify-center rounded-lg border border-gray-200 bg-white px-2 text-sm tabular-nums text-gray-600 transition-colors hover:border-gray-300 hover:bg-gray-50 hover:text-gray-900 disabled:cursor-not-allowed disabled:opacity-40 dark:border-dark-600 dark:bg-dark-800 dark:text-gray-300 dark:hover:bg-dark-700;
 }
 
 .pg-btn.is-active {
-  @apply border-primary-600 bg-primary-600 text-white shadow-sm hover:border-primary-600 hover:bg-primary-600;
+  @apply border-gray-900 bg-gray-900 text-white hover:border-gray-900 hover:bg-gray-900 dark:border-white dark:bg-white dark:text-gray-900;
 }
 
 .pg-jump {

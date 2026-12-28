@@ -1,4 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { promisify } from 'node:util'
+import { constants, gzip } from 'node:zlib'
 import { config } from '../../config'
 import { prepareAntigravityGemini } from './converter'
 import { antigravityHeaders, fetchAntigravity, object } from './client'
@@ -6,7 +8,9 @@ import { recallToolSignature, type SignatureScope } from './signatures'
 import { resolveAntigravityModel } from './model'
 import { antigravityThinking } from './thinking'
 
-export function relayAntigravity(token: string, body: Record<string, unknown>, scope: SignatureScope & {
+const compress = promisify(gzip)
+
+export async function relayAntigravity(token: string, body: Record<string, unknown>, scope: SignatureScope & {
   project: string; action: string; models?: unknown; thinkingLevel?: string; thinkingExplicit?: boolean; preserveModel?: boolean
 }): Promise<Response> {
   const { stream: _stream, model: _model, metadata: _metadata, ...input } = body
@@ -32,9 +36,13 @@ export function relayAntigravity(token: string, body: Record<string, unknown>, s
   const action = scope.action === 'messages' ? 'streamGenerateContent' : scope.action
   const streaming = action === 'streamGenerateContent'
   const requestType = Array.isArray(request.tools) && request.tools.some(tool => object(tool)?.googleSearch) ? 'web_search' : 'agent'
+  const payload = JSON.stringify({ model, project: scope.project, userAgent: 'antigravity', requestType,
+    requestId: `agent-${randomUUID()}`, request: { ...request, contents, sessionId } })
+  const wireBody = streaming ? await compress(payload, { level: constants.Z_BEST_SPEED }) : payload
   return fetchAntigravity(`https://${config.ANTIGRAVITY_API_HOST}/v1internal:${action}${streaming ? '?alt=sse' : ''}`, {
-    method: 'POST', headers: { ...antigravityHeaders(token), accept: streaming ? 'text/event-stream' : 'application/json' },
-    body: JSON.stringify({ model, project: scope.project, userAgent: 'antigravity', requestType,
-      requestId: `agent-${randomUUID()}`, request: { ...request, contents, sessionId } }),
+    method: 'POST',
+    headers: { ...antigravityHeaders(token), accept: streaming ? 'text/event-stream' : 'application/json',
+      ...(streaming ? { 'content-encoding': 'gzip' } : {}) },
+    body: wireBody,
   }, 60_000)
 }

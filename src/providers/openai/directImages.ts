@@ -1,4 +1,5 @@
 import { readBoundedText } from '../../http/bodyLimits'
+import { isFinalImage } from './imageOutput'
 import { createHash, randomUUID } from 'node:crypto'
 import { fetchWithConnectTimeout } from '../../http/upstream'
 import { CODEX_ORIGINATOR, CODEX_USER_AGENT } from './constants'
@@ -116,7 +117,7 @@ export function createNativeImagesUsageParser(request: OpenAIImagesRequestBody) 
       const svgUsage = parseSvgUsage(row.svg_usage)
       if (svgUsage) usage.svgUsage = svgUsage
       failure ??= failureFrom(row)
-      if (text(row.type) === `${prefix(request)}.completed` && text(row.b64_json)) finals.add(imageKey(row))
+      if (text(row.type) === `${prefix(request)}.completed` && isFinalImage(row) && text(row.b64_json)) finals.add(imageKey(row))
       if (text(row.size)) size = text(row.size)
     },
     result: (): UsageData => ({ ...usage, imageCount: finals.size, imageSize: size || undefined, imageModel: request.model }),
@@ -138,6 +139,7 @@ export function createNativeImagesStreamTransform(request: OpenAIImagesRequestBo
       const type = text(row.type)
       if (![`${prefix(request)}.partial_image`, `${prefix(request)}.completed`].includes(type) || !text(row.b64_json)) return []
       if (type.endsWith('.completed')) {
+        if (!isFinalImage(row)) return []
         const key = imageKey(row)
         if (emitted.has(key)) return []
         emitted.add(key)
@@ -158,7 +160,12 @@ export function convertNativeImageResponse(textBody: string, request: OpenAIImag
   const events: Record<string, unknown>[] = []
   try { root = object(JSON.parse(textBody)) } catch { /* Streaming transcript is parsed below. */ }
   if (root) {
-    const entries = Array.isArray(root.data) ? root.data.map(object).filter((row): row is Record<string, unknown> => !!row && !!text(row.b64_json)) : []
+    const outputs = new Map<string, Record<string, unknown>>()
+    for (const raw of Array.isArray(root.data) ? root.data : []) {
+      const row = object(raw)
+      if (row && isFinalImage(row) && text(row.b64_json).trim()) outputs.set(imageKey(row), row)
+    }
+    const entries = [...outputs.values()]
     const svgUsage = parseSvgUsage(root.svg_usage)
     const usage = { ...parseNativeImageUsage(root.usage), ...(svgUsage ? { svgUsage } : {}),
       imageCount: entries.length, imageModel: request.model, imageSize: text(root.size) || text(request.size) || undefined }
@@ -184,7 +191,7 @@ export function convertNativeImageResponse(textBody: string, request: OpenAIImag
     parser.feed(row)
     if (row.usage) last.usage = row.usage
     if (row.svg_usage) last.svg_usage = row.svg_usage
-    if (row.type !== `${prefix(request)}.completed` || !text(row.b64_json)) continue
+    if (row.type !== `${prefix(request)}.completed` || !isFinalImage(row) || !text(row.b64_json)) continue
     last = { ...last, ...row }
     images.set(imageKey(row), request.response_format === 'url'
       ? { url: dataUrl(row, request) } : { b64_json: row.b64_json })

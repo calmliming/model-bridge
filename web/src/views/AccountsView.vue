@@ -1818,7 +1818,7 @@ function renderToggle(row: Account) {
 }
 
 function renderActions(row: Account) {
-  return h(UiSpace, { size: 4 }, { default: () => [
+  return h(UiSpace, { size: 4, wrap: false, justify: 'end' }, { default: () => [
     h(UiButton, { size: 'small', quaternary: true, loading: testingId.value === row.id,
       title: '测试连通性', onClick: () => testConnectivity(row) }, { default: () => '测试' }),
     row.provider === 'openai' || row.provider === 'claude'
@@ -1834,15 +1834,15 @@ function renderActions(row: Account) {
 }
 
 const columns = computed<TableColumn<Account>[]>(() => [
-  { title: '账户', key: 'name', minWidth: 200, fixed: 'left', render: renderAccount },
-  { title: '分组', key: 'group', width: 240, render: renderGroupCell },
+  { title: '账户', key: 'name', minWidth: 204, fixed: 'left', render: renderAccount },
+  { title: '分组', key: 'group', width: 236, render: renderGroupCell },
   {
     title: '状态',
     key: 'status',
-    width: 110,
+    width: 112,
     render: renderStatus,
   },
-  { title: '健康分', key: 'health', width: 92, render: renderHealth },
+  { title: '健康分', key: 'health', width: 88, align: 'center', render: renderHealth },
   { title: '访问令牌刷新', key: 'tokenExpiresAt', minWidth: 150, render: (row) => formatTime(row.tokenExpiresAt) },
   { title: '余额 / 配额', key: 'quota', minWidth: 330, render: renderQuota },
   { title: '停调阈值', key: 'autopause', width: 116, render: renderAutopause },
@@ -1850,8 +1850,8 @@ const columns = computed<TableColumn<Account>[]>(() => [
   { title: '优先级', key: 'weight', width: 110, render: renderPriority },
   { title: '备注', key: 'notes', minWidth: 170, render: renderNotes },
   { title: '最后使用', key: 'lastUsedAt', minWidth: 150, render: (row) => formatTime(row.lastUsedAt) },
-  { title: '调度', key: 'toggle', width: 86, render: renderToggle },
-  { title: '操作', key: 'actions', width: 180, fixed: 'right', render: renderActions },
+  { title: '调度', key: 'toggle', width: 80, align: 'center', render: renderToggle },
+  { title: '操作', key: 'actions', width: 204, align: 'right', fixed: 'right', render: renderActions },
 ])
 
 const OAUTH_TOKEN_PROVIDERS = new Set<Provider>(['claude', 'openai', 'gemini', 'antigravity'])
@@ -2200,6 +2200,7 @@ onBeforeUnmount(() => {
         <UiDataTable
           v-if="viewMode === 'table'"
           class="account-table"
+          compact
           :columns="columnsForProvider(group.provider)"
           :data="group.accounts"
           :loading="loading"
@@ -3083,60 +3084,17 @@ onBeforeUnmount(() => {
   border-color: rgba(71, 85, 105, 0.55);
 }
 
-.bulk-actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin: -8px -12px 16px;
-  padding: 10px 16px;
-  border-bottom: 1px solid rgba(37, 99, 235, 0.14);
-  background: rgba(239, 246, 255, 0.85);
-}
-
-.fade-enter-active,
-.fade-leave-active {
-  transition: opacity 0.2s ease, transform 0.2s ease;
-}
-
-.fade-enter-from,
-.fade-leave-to {
-  opacity: 0;
-  transform: translateY(-10px);
-}
-
-.bulk-summary {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  color: #0f172a;
-  font-size: 13px;
-}
-
-.bulk-summary strong {
-  color: #0f172a;
-  font-size: 13px;
-  font-weight: 800;
-  white-space: nowrap;
-}
-
 .bulk-hidden-hint {
   color: #b45309;
   font-size: 12px;
   white-space: nowrap;
 }
 
-.bulk-selection-tools,
-.bulk-buttons {
+.bulk-selection-tools {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-}
-
-.bulk-buttons {
-  justify-content: flex-end;
 }
 
 .bulk-edit {
@@ -3186,15 +3144,17 @@ onBeforeUnmount(() => {
 
 .account-group-card {
   overflow: hidden;
-  border-radius: 8px;
+  border-radius: 14px;
 }
 
 .account-group-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 12px;
-  padding: 12px 14px 10px;
+  padding: 12px 16px;
+  @apply border-b border-gray-200/80 bg-white dark:border-dark-700 dark:bg-dark-900;
 }
 
 .account-group-title {
@@ -3204,18 +3164,15 @@ onBeforeUnmount(() => {
 }
 
 .account-group-title strong {
-  color: #1e293b;
-  font-size: 15px;
-  font-weight: 800;
+  @apply text-sm font-bold text-gray-900 dark:text-white;
+  font-variant-numeric: tabular-nums;
 }
 
 .account-group-meta {
   display: flex;
   align-items: center;
-  gap: 12px;
-  color: #64748b;
-  font-size: 12px;
-  font-weight: 500;
+  gap: 14px;
+  @apply text-xs font-medium tabular-nums text-gray-500 dark:text-dark-400;
 }
 
 .account-group-meta span {
@@ -3231,13 +3188,12 @@ onBeforeUnmount(() => {
   border-radius: 50%;
 }
 
-.account-group-meta span:nth-child(1)::before { background: #10b981; }
-.account-group-meta span:nth-child(2)::before { background: #f59e0b; }
-.account-group-meta span:nth-child(3)::before { background: #94a3b8; }
+.account-group-meta span:nth-child(1)::before { background: #0d8a7e; }
+.account-group-meta span:nth-child(2)::before { background: #d97706; }
+.account-group-meta span:nth-child(3)::before { background: #8b919c; }
 
 :deep(.muted-cell) {
-  color: rgba(15, 23, 42, 0.52);
-  font-size: 12px;
+  @apply text-xs text-gray-500 dark:text-dark-400;
   line-height: 1.35;
 }
 
@@ -3254,9 +3210,7 @@ onBeforeUnmount(() => {
 
 :deep(.account-name) {
   overflow: hidden;
-  color: #0f172a;
-  font-size: 14px;
-  font-weight: 700;
+  @apply text-[13.5px] font-semibold text-gray-900 dark:text-white;
   line-height: 1.35;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3307,23 +3261,21 @@ onBeforeUnmount(() => {
 }
 
 :deep(.upstream-balance-remaining) {
-  color: #18a058;
-  font-size: 13px;
-  font-weight: 700;
+  @apply text-[13px] font-semibold tabular-nums text-bridge-700 dark:text-bridge-400;
   line-height: 1.35;
   white-space: nowrap;
 }
 
 :deep(.upstream-balance-remaining.is-error) {
-  color: #d03050;
+  @apply text-red-600 dark:text-red-400;
 }
 
 :deep(.upstream-balance-remaining.is-warning) {
-  color: #d97706;
+  @apply text-amber-700 dark:text-amber-400;
 }
 
 :deep(.upstream-balance-remaining.is-default) {
-  color: #64748b;
+  @apply text-gray-500 dark:text-dark-400;
 }
 
 :deep(.upstream-balance-detail) {
@@ -3398,33 +3350,33 @@ onBeforeUnmount(() => {
 :deep(.quota-bar-track) {
   display: block;
   width: 48px;
-  height: 6px;
+  height: 5px;
   overflow: hidden;
   border-radius: 999px;
-  background: rgba(15, 23, 42, 0.1);
+  @apply bg-gray-200 dark:bg-dark-700;
 }
 
 :deep(.quota-bar-fill) {
   display: block;
   height: 100%;
   border-radius: inherit;
-  transition: width 0.2s ease;
+  transition: width 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 :deep(.quota-bar-fill.is-success) {
-  background: #18a058;
+  background: #0d8a7e;
 }
 
 :deep(.quota-bar-fill.is-warning) {
-  background: #f0a020;
+  background: #d97706;
 }
 
 :deep(.quota-bar-fill.is-error) {
-  background: #d03050;
+  background: #dc2626;
 }
 
 :deep(.quota-percent) {
-  color: rgba(15, 23, 42, 0.68);
+  @apply text-gray-600 dark:text-dark-300;
   font-weight: 650;
   font-variant-numeric: tabular-nums;
   text-align: right;
@@ -3432,15 +3384,15 @@ onBeforeUnmount(() => {
 }
 
 :deep(.quota-percent.is-success) {
-  color: #18a058;
+  @apply text-bridge-700 dark:text-bridge-400;
 }
 
 :deep(.quota-percent.is-warning) {
-  color: #f0a020;
+  @apply text-amber-700 dark:text-amber-400;
 }
 
 :deep(.quota-percent.is-error) {
-  color: #d03050;
+  @apply text-red-600 dark:text-red-400;
 }
 
 :deep(.quota-reset),
@@ -3559,11 +3511,11 @@ onBeforeUnmount(() => {
 }
 
 :deep(.account-table .data-table th) {
-  padding: 8px 12px;
+  padding: 9px 12px;
 }
 
 :deep(.account-table .data-table td) {
-  padding: 7px 12px;
+  padding: 8px 12px;
 }
 
 .account-table-shell {
@@ -3623,16 +3575,19 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 16px;
   padding: 14px 16px;
-  border: 1px solid rgba(148, 163, 184, 0.2);
+  border: 1px solid #e2e4de;
   border-radius: 12px;
-  background: white;
-  transition: all 0.2s ease;
+  background: #ffffff;
+  transition:
+    border-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .group-item:hover {
-  border-color: rgba(37, 99, 235, 0.3);
-  background: rgba(248, 250, 252, 0.8);
-  box-shadow: 0 4px 12px -2px rgba(15, 23, 42, 0.04);
+  border-color: #ced1c8;
+  background: #fafaf8;
+  box-shadow: 0 6px 18px -10px rgba(17, 19, 24, 0.12);
 }
 
 .group-main {
